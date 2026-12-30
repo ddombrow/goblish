@@ -1,0 +1,49 @@
+let swap c = if c >= 'a' && c <= 'z' then 'a' + 'z' - c else c
+
+let decode text =
+    Str.to_lower text
+    |> Str.bytes
+    |> Bytes.to_list
+    |> List.filter (fun c -> c >= 'a' && c <= 'z' || c >= '0' && c <= '9')
+    |> List.map swap
+    |> Bytes.of_list
+    |> Bytes.to_str
+
+let rec in_groups size text =
+    if Str.len text <= size then [text] else Str.take size text :: in_groups size (Str.drop size text)
+
+let encode text = decode text |> in_groups 5 |> Str.join " "
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = encode "yes" = "bvh"
+let test_2 () = encode "no" = "ml"
+let test_3 () = encode "OMG" = "lnt"
+let test_4 () = encode "O M G" = "lnt"
+let test_5 () = encode "mindblowingly" = "nrmwy oldrm tob"
+let test_6 () = encode "Testing,1 2 3, testing." = "gvhgr mt123 gvhgr mt"
+let test_7 () = encode "Truth is fiction." = "gifgs rhurx grlm"
+let test_8 () = encode "The quick brown fox jumps over the lazy dog." = "gsvjf rxpyi ldmul cqfnk hlevi gsvoz abwlt"
+let test_9 () = decode "vcvix rhn" = "exercism"
+let test_10 () = decode "zmlyh gzxov rhlug vmzhg vkkrm thglm v" = "anobstacleisoftenasteppingstone"
+let test_11 () = decode "gvhgr mt123 gvhgr mt" = "testing123testing"
+let test_12 () = decode "gsvjf rxpyi ldmul cqfnk hlevi gsvoz abwlt" = "thequickbrownfoxjumpsoverthelazydog"
+let test_13 () = decode "vc vix    r hn" = "exercism"
+let test_14 () = decode "zmlyhgzxovrhlugvmzhgvkkrmthglmv" = "anobstacleisoftenasteppingstone"
+
+let tests = [
+    ("Encode yes", test_1),
+    ("Encode no", test_2),
+    ("Encode OMG", test_3),
+    ("Encode spaces", test_4),
+    ("Encode mindblowingly", test_5),
+    ("Encode numbers", test_6),
+    ("Encode deep thought", test_7),
+    ("Encode all the letters", test_8),
+    ("Decode exercism", test_9),
+    ("Decode a sentence", test_10),
+    ("Decode numbers", test_11),
+    ("Decode all the letters", test_12),
+    ("Decode with too many spaces", test_13),
+    ("Decode with no spaces", test_14)
+]

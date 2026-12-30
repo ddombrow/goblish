@@ -22,13 +22,13 @@ let total shapes = shapes |> List.map area |> List.sum
 
 ## Pin a version
 
-In `package.blood` of a program, or with `blood pkg add github:ddombrow/heme@v0.1.0 --path heme`:
+In `package.blood` of a program, or with `blood pkg add github:ddombrow/heme@v0.1.1 --path heme`:
 
 ```blood
 deps: [
-    Dep { name: "heme", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.1.0", path: "heme" }, caps: [] }
+    Dep { name: "heme", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.1.1", path: "heme" }, caps: [] }
     // Only for scripts that wait for several things at once
-    Dep { name: "heme_tasks", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.1.0", path: "tasks" }, caps: [.Clock, .Scheduler] }
+    Dep { name: "heme_tasks", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.1.1", path: "tasks" }, caps: [.Clock, .Scheduler] }
 ]
 ```
 
@@ -200,6 +200,7 @@ tools/get-blood.sh                                 # the Blood compiler for this
 | [`filter`](examples/filter) | Turn one table into another, also a large one | `./blood run filter.main -- examples/filter/slow.heme < examples/filter/log.csv` |
 | [`web`](examples/web) | Answer the requests to a web server | `cd examples/web && ./blood run web.main` |
 | [`tasks`](examples/tasks) | Load pages one by one, at the same time, and with a timeout | `./blood run tasks.main` |
+| [`exercism`](examples/exercism) | 39 exercises from [Exercism](https://github.com/exercism/fsharp)'s F# track, with their tests | `./blood test -k exercism` |
 | [`goblin`](examples/goblin) | Commands for a text editor. Only the scripts: the program is goblin | `./blood test -k goblin` |
 
 `web` needs Blood's `http` package, so it has a script of its own for `blood`, which downloads that the first time.

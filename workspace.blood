@@ -1,1 +1,1 @@
-Workspace { members: ["heme", "cli", "tasks", "examples/hello", "examples/config", "examples/rules", "examples/filter", "examples/game", "examples/tasks"], toolchain: "0.0.25" }
+Workspace { members: ["heme", "cli", "tasks", "examples/hello", "examples/config", "examples/rules", "examples/filter", "examples/game", "examples/tasks", "examples/exercism"], toolchain: "0.0.25" }

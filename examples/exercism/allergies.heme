@@ -1,0 +1,117 @@
+type Allergen = Eggs | Peanuts | Shellfish | Strawberries | Tomatoes | Chocolate | Pollen | Cats
+
+let all = [Eggs, Peanuts, Shellfish, Strawberries, Tomatoes, Chocolate, Pollen, Cats]
+
+let list score =
+    all
+    |> List.mapi (fun i allergen -> (Int.shift_left i 1, allergen))
+    |> List.filter (fun (bit, _) -> Int.bit_and score bit <> 0)
+    |> List.map snd
+
+let allergic_to score allergen = List.contains allergen (list score)
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = not (allergic_to 0 Eggs)
+let test_2 () = allergic_to 1 Eggs
+let test_3 () = allergic_to 3 Eggs
+let test_4 () = not (allergic_to 2 Eggs)
+let test_5 () = allergic_to 255 Eggs
+let test_6 () = not (allergic_to 0 Peanuts)
+let test_7 () = allergic_to 2 Peanuts
+let test_8 () = allergic_to 7 Peanuts
+let test_9 () = not (allergic_to 5 Peanuts)
+let test_10 () = allergic_to 255 Peanuts
+let test_11 () = not (allergic_to 0 Shellfish)
+let test_12 () = allergic_to 4 Shellfish
+let test_13 () = allergic_to 14 Shellfish
+let test_14 () = not (allergic_to 10 Shellfish)
+let test_15 () = allergic_to 255 Shellfish
+let test_16 () = not (allergic_to 0 Strawberries)
+let test_17 () = allergic_to 8 Strawberries
+let test_18 () = allergic_to 28 Strawberries
+let test_19 () = not (allergic_to 20 Strawberries)
+let test_20 () = allergic_to 255 Strawberries
+let test_21 () = not (allergic_to 0 Tomatoes)
+let test_22 () = allergic_to 16 Tomatoes
+let test_23 () = allergic_to 56 Tomatoes
+let test_24 () = not (allergic_to 40 Tomatoes)
+let test_25 () = allergic_to 255 Tomatoes
+let test_26 () = not (allergic_to 0 Chocolate)
+let test_27 () = allergic_to 32 Chocolate
+let test_28 () = allergic_to 112 Chocolate
+let test_29 () = not (allergic_to 80 Chocolate)
+let test_30 () = allergic_to 255 Chocolate
+let test_31 () = not (allergic_to 0 Pollen)
+let test_32 () = allergic_to 64 Pollen
+let test_33 () = allergic_to 224 Pollen
+let test_34 () = not (allergic_to 160 Pollen)
+let test_35 () = allergic_to 255 Pollen
+let test_36 () = not (allergic_to 0 Cats)
+let test_37 () = allergic_to 128 Cats
+let test_38 () = allergic_to 192 Cats
+let test_39 () = not (allergic_to 64 Cats)
+let test_40 () = allergic_to 255 Cats
+let test_41 () = list 0 = []
+let test_42 () = list 1 = [Eggs]
+let test_43 () = list 2 = [Peanuts]
+let test_44 () = list 8 = [Strawberries]
+let test_45 () = list 3 = [Eggs, Peanuts]
+let test_46 () = list 5 = [Eggs, Shellfish]
+let test_47 () = list 248 = [Strawberries, Tomatoes, Chocolate, Pollen, Cats]
+let test_48 () = list 255 = [Eggs, Peanuts, Shellfish, Strawberries, Tomatoes, Chocolate, Pollen, Cats]
+let test_49 () = list 509 = [Eggs, Shellfish, Strawberries, Tomatoes, Chocolate, Pollen, Cats]
+let test_50 () = list 257 = [Eggs]
+
+let tests = [
+    ("Testing for eggs allergy - not allergic to anything", test_1),
+    ("Testing for eggs allergy - allergic only to eggs", test_2),
+    ("Testing for eggs allergy - allergic to eggs and something else", test_3),
+    ("Testing for eggs allergy - allergic to something, but not eggs", test_4),
+    ("Testing for eggs allergy - allergic to everything", test_5),
+    ("Testing for peanuts allergy - not allergic to anything", test_6),
+    ("Testing for peanuts allergy - allergic only to peanuts", test_7),
+    ("Testing for peanuts allergy - allergic to peanuts and something else", test_8),
+    ("Testing for peanuts allergy - allergic to something, but not peanuts", test_9),
+    ("Testing for peanuts allergy - allergic to everything", test_10),
+    ("Testing for shellfish allergy - not allergic to anything", test_11),
+    ("Testing for shellfish allergy - allergic only to shellfish", test_12),
+    ("Testing for shellfish allergy - allergic to shellfish and something else", test_13),
+    ("Testing for shellfish allergy - allergic to something, but not shellfish", test_14),
+    ("Testing for shellfish allergy - allergic to everything", test_15),
+    ("Testing for strawberries allergy - not allergic to anything", test_16),
+    ("Testing for strawberries allergy - allergic only to strawberries", test_17),
+    ("Testing for strawberries allergy - allergic to strawberries and something else", test_18),
+    ("Testing for strawberries allergy - allergic to something, but not strawberries", test_19),
+    ("Testing for strawberries allergy - allergic to everything", test_20),
+    ("Testing for tomatoes allergy - not allergic to anything", test_21),
+    ("Testing for tomatoes allergy - allergic only to tomatoes", test_22),
+    ("Testing for tomatoes allergy - allergic to tomatoes and something else", test_23),
+    ("Testing for tomatoes allergy - allergic to something, but not tomatoes", test_24),
+    ("Testing for tomatoes allergy - allergic to everything", test_25),
+    ("Testing for chocolate allergy - not allergic to anything", test_26),
+    ("Testing for chocolate allergy - allergic only to chocolate", test_27),
+    ("Testing for chocolate allergy - allergic to chocolate and something else", test_28),
+    ("Testing for chocolate allergy - allergic to something, but not chocolate", test_29),
+    ("Testing for chocolate allergy - allergic to everything", test_30),
+    ("Testing for pollen allergy - not allergic to anything", test_31),
+    ("Testing for pollen allergy - allergic only to pollen", test_32),
+    ("Testing for pollen allergy - allergic to pollen and something else", test_33),
+    ("Testing for pollen allergy - allergic to something, but not pollen", test_34),
+    ("Testing for pollen allergy - allergic to everything", test_35),
+    ("Testing for cats allergy - not allergic to anything", test_36),
+    ("Testing for cats allergy - allergic only to cats", test_37),
+    ("Testing for cats allergy - allergic to cats and something else", test_38),
+    ("Testing for cats allergy - allergic to something, but not cats", test_39),
+    ("Testing for cats allergy - allergic to everything", test_40),
+    ("List - no allergies", test_41),
+    ("List - just eggs", test_42),
+    ("List - just peanuts", test_43),
+    ("List - just strawberries", test_44),
+    ("List - eggs and peanuts", test_45),
+    ("List - more than eggs but not peanuts", test_46),
+    ("List - lots of stuff", test_47),
+    ("List - everything", test_48),
+    ("List - no allergen score parts", test_49),
+    ("List - no allergen score parts without highest valid score", test_50)
+]

@@ -1,0 +1,49 @@
+let encode input =
+    let add runs c =
+        match runs with
+        | (n, last) :: rest when last = c -> (n + 1, last) :: rest
+        | _ -> (1, c) :: runs
+    Str.split "" input
+    |> List.fold add []
+    |> List.rev
+    |> List.map (fun (n, c) -> if n = 1 then c else $"{n}{c}")
+    |> Str.concat
+
+let decode input =
+    let add (out, count) c =
+        match Int.parse c with
+        | Some digit -> (out, count * 10 + digit)
+        | None -> (out + Str.repeat (max count 1) c, 0)
+    Str.split "" input |> List.fold add ("", 0) |> fst
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = encode "" = ""
+let test_2 () = encode "XYZ" = "XYZ"
+let test_3 () = encode "AABBBCCCC" = "2A3B4C"
+let test_4 () = encode "WWWWWWWWWWWWBWWWWWWWWWWWWBBBWWWWWWWWWWWWWWWWWWWWWWWWB" = "12WB12W3B24WB"
+let test_5 () = encode "  hsqq qww  " = "2 hs2q q2w2 "
+let test_6 () = encode "aabbbcccc" = "2a3b4c"
+let test_7 () = decode "" = ""
+let test_8 () = decode "XYZ" = "XYZ"
+let test_9 () = decode "2A3B4C" = "AABBBCCCC"
+let test_10 () = decode "12WB12W3B24WB" = "WWWWWWWWWWWWBWWWWWWWWWWWWBBBWWWWWWWWWWWWWWWWWWWWWWWWB"
+let test_11 () = decode "2 hs2q q2w2 " = "  hsqq qww  "
+let test_12 () = decode "2a3b4c" = "aabbbcccc"
+let test_13 () = "zzz ZZ  zZ" |> encode |> decode = "zzz ZZ  zZ"
+
+let tests = [
+    ("Encode empty string", test_1),
+    ("Encode single characters only are encoded without count", test_2),
+    ("Encode string with no single characters", test_3),
+    ("Encode single characters mixed with repeated characters", test_4),
+    ("Encode multiple whitespace mixed in string", test_5),
+    ("Encode lowercase characters", test_6),
+    ("Decode empty string", test_7),
+    ("Decode single characters only", test_8),
+    ("Decode string with no single characters", test_9),
+    ("Decode single characters with repeated characters", test_10),
+    ("Decode multiple whitespace mixed in string", test_11),
+    ("Decode lowercase string", test_12),
+    ("Encode followed by decode gives original string", test_13)
+]

@@ -1,0 +1,67 @@
+let response input =
+    let said = Str.trim input
+    let is_question = Str.ends_with "?" said
+    let is_yell = Str.to_upper said = said && Str.to_lower said <> said
+    if said = "" then "Fine. Be that way!"
+    else if is_yell && is_question then "Calm down, I know what I'm doing!"
+    else if is_yell then "Whoa, chill out!"
+    else if is_question then "Sure."
+    else "Whatever."
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = response "Does this cryogenic chamber make me look fat?" = "Sure."
+let test_2 () = response "WATCH OUT!" = "Whoa, chill out!"
+let test_3 () = response "WHAT'S GOING ON?" = "Calm down, I know what I'm doing!"
+let test_4 () = response "" = "Fine. Be that way!"
+let test_5 () = response "Tom-ay-to, tom-aaaah-to." = "Whatever."
+let test_6 () = response "You are, what, like 15?" = "Sure."
+let test_7 () = response "fffbbcbeab?" = "Sure."
+let test_8 () = response "4?" = "Sure."
+let test_9 () = response ":) ?" = "Sure."
+let test_10 () = response "Wait! Hang on. Are you going to be OK?" = "Sure."
+let test_11 () = response "Okay if like my  spacebar  quite a bit?   " = "Sure."
+let test_12 () = response "\nDoes this cryogenic chamber make\n me look fat?" = "Sure."
+let test_13 () = response "FCECDFCAAB" = "Whoa, chill out!"
+let test_14 () = response "DO LIONS EAT PEOPLE? AHHHHH." = "Whoa, chill out!"
+let test_15 () = response "1, 2, 3 GO!" = "Whoa, chill out!"
+let test_16 () = response "ZOMG THE %^*@#$(*^ ZOMBIES ARE COMING!!11!!1!" = "Whoa, chill out!"
+let test_17 () = response "I HATE THE DENTIST" = "Whoa, chill out!"
+let test_18 () = response "          " = "Fine. Be that way!"
+let test_19 () = response "\t\t\t\t\t\t\t\t\t\t" = "Fine. Be that way!"
+let test_20 () = response "\n\r \t" = "Fine. Be that way!"
+let test_21 () = response "Hi there!" = "Whatever."
+let test_22 () = response "It's OK if you don't want to go work for NASA." = "Whatever."
+let test_23 () = response "1, 2, 3" = "Whatever."
+let test_24 () = response "Ending with ? means a question." = "Whatever."
+let test_25 () = response "         hmmmmmmm..." = "Whatever."
+let test_26 () = response "This is a statement ending with whitespace      " = "Whatever."
+
+let tests = [
+    ("Asking a question", test_1),
+    ("Shouting", test_2),
+    ("Forceful question", test_3),
+    ("Silence", test_4),
+    ("Stating something", test_5),
+    ("Asking a numeric question", test_6),
+    ("Asking gibberish", test_7),
+    ("Question with no letters", test_8),
+    ("Non-letters with question", test_9),
+    ("Prattling on", test_10),
+    ("Ending with whitespace", test_11),
+    ("Multiple line question", test_12),
+    ("Shouting gibberish", test_13),
+    ("Shouting a statement containing a question mark", test_14),
+    ("Shouting numbers", test_15),
+    ("Shouting with special characters", test_16),
+    ("Shouting with no exclamation mark", test_17),
+    ("Prolonged silence", test_18),
+    ("Alternate silence", test_19),
+    ("Other whitespace", test_20),
+    ("Talking forcefully", test_21),
+    ("Using acronyms in regular speech", test_22),
+    ("No letters", test_23),
+    ("Statement containing question mark", test_24),
+    ("Starting with whitespace", test_25),
+    ("Non-question ending with whitespace", test_26)
+]

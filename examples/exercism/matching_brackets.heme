@@ -1,0 +1,57 @@
+let is_paired input =
+    let rec go open chars =
+        match (chars, open) with
+        | ([], _) -> List.is_empty open
+        | ("(" :: rest, _) -> go (")" :: open) rest
+        | ("[" :: rest, _) -> go ("]" :: open) rest
+        | ("{" :: rest, _) -> go ("}" :: open) rest
+        | (c :: rest, want :: others) when c = want -> go others rest
+        | (")" :: _, _) | ("]" :: _, _) | ("}" :: _, _) -> false
+        | (_ :: rest, _) -> go open rest
+    go [] (Str.split "" input)
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = is_paired "[]"
+let test_2 () = is_paired ""
+let test_3 () = not (is_paired "[[")
+let test_4 () = not (is_paired "}{")
+let test_5 () = not (is_paired "{]")
+let test_6 () = is_paired "{ }"
+let test_7 () = not (is_paired "{[])")
+let test_8 () = is_paired "{[]}"
+let test_9 () = is_paired "{}[]"
+let test_10 () = is_paired "([{}({}[])])"
+let test_11 () = not (is_paired "{[)][]}")
+let test_12 () = not (is_paired "([{])")
+let test_13 () = not (is_paired "[({]})")
+let test_14 () = not (is_paired "[({}])")
+let test_15 () = not (is_paired "{}[")
+let test_16 () = not (is_paired "[]]")
+let test_17 () = not (is_paired ")()")
+let test_18 () = not (is_paired "{)()")
+let test_19 () = is_paired "(((185 + 223.85) * 15) - 543)/2"
+let test_20 () = is_paired "\\left(\\begin{array}{cc} \\frac{1}{3} & x\\ \\mathrm{e}^{x} &... x^2 \\end{array}\right)"
+
+let tests = [
+    ("Paired square brackets", test_1),
+    ("Empty string", test_2),
+    ("Unpaired brackets", test_3),
+    ("Wrong ordered brackets", test_4),
+    ("Wrong closing bracket", test_5),
+    ("Paired with whitespace", test_6),
+    ("Partially paired brackets", test_7),
+    ("Simple nested brackets", test_8),
+    ("Several paired brackets", test_9),
+    ("Paired and nested brackets", test_10),
+    ("Unopened closing brackets", test_11),
+    ("Unpaired and nested brackets", test_12),
+    ("Paired and wrong nested brackets", test_13),
+    ("Paired and wrong nested brackets but innermost are correct", test_14),
+    ("Paired and incomplete brackets", test_15),
+    ("Too many closing brackets", test_16),
+    ("Early unexpected brackets", test_17),
+    ("Early mismatched brackets", test_18),
+    ("Math expression", test_19),
+    ("Complex latex expression", test_20)
+]

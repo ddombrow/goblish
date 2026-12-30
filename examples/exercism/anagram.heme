@@ -1,0 +1,82 @@
+let letters word = Str.split "" word |> List.sort
+
+let find_anagrams sources target =
+    let target = Str.to_lower target
+    sources |> List.filter (fun source ->
+        let source = Str.to_lower source
+        source <> target && letters source = letters target)
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let candidates = ["hello", "world", "zombies", "pants"]
+    find_anagrams candidates "diaper" = []
+let test_2 () =
+    let candidates = ["lemons", "cherry", "melons"]
+    find_anagrams candidates "solemn" = ["lemons", "melons"]
+let test_3 () =
+    let candidates = ["dog", "goody"]
+    find_anagrams candidates "good" = []
+let test_4 () =
+    let candidates = ["enlists", "google", "inlets", "banana"]
+    find_anagrams candidates "listen" = ["inlets"]
+let test_5 () =
+    let candidates = ["gallery", "ballerina", "regally", "clergy", "largely", "leading"]
+    find_anagrams candidates "allergy" = ["gallery", "regally", "largely"]
+let test_6 () =
+    let candidates = ["Eons", "ONES"]
+    find_anagrams candidates "nose" = ["Eons", "ONES"]
+let test_7 () =
+    let candidates = ["last"]
+    find_anagrams candidates "mass" = []
+let test_8 () =
+    let candidates = ["cashregister", "Carthorse", "radishes"]
+    find_anagrams candidates "Orchestra" = ["Carthorse"]
+let test_9 () =
+    let candidates = ["cashregister", "carthorse", "radishes"]
+    find_anagrams candidates "Orchestra" = ["carthorse"]
+let test_10 () =
+    let candidates = ["cashregister", "Carthorse", "radishes"]
+    find_anagrams candidates "orchestra" = ["Carthorse"]
+let test_11 () =
+    let candidates = ["goGoGO"]
+    find_anagrams candidates "go" = []
+let test_12 () =
+    let candidates = ["patter"]
+    find_anagrams candidates "tapper" = []
+let test_13 () =
+    let candidates = ["BANANA"]
+    find_anagrams candidates "BANANA" = []
+let test_14 () =
+    let candidates = ["Banana"]
+    find_anagrams candidates "BANANA" = []
+let test_15 () =
+    let candidates = ["banana"]
+    find_anagrams candidates "BANANA" = []
+let test_16 () =
+    let candidates = ["LISTEN", "Silent"]
+    find_anagrams candidates "LISTEN" = ["Silent"]
+// Not here: `test_17` has Greek letters, and `Str.to_lower` only knows ASCII.
+let test_18 () =
+    let candidates = ["€a"]
+    find_anagrams candidates "a⬂" = []
+
+let tests = [
+    ("No matches", test_1),
+    ("Detects two anagrams", test_2),
+    ("Does not detect anagram subsets", test_3),
+    ("Detects anagram", test_4),
+    ("Detects three anagrams", test_5),
+    ("Detects multiple anagrams with different case", test_6),
+    ("Does not detect non-anagrams with identical checksum", test_7),
+    ("Detects anagrams case-insensitively", test_8),
+    ("Detects anagrams using case-insensitive subject", test_9),
+    ("Detects anagrams using case-insensitive possible matches", test_10),
+    ("Does not detect an anagram if the original word is repeated", test_11),
+    ("Anagrams must use all letters exactly once", test_12),
+    ("Words are not anagrams of themselves", test_13),
+    ("Words are not anagrams of themselves even if letter case is partially different", test_14),
+    ("Words are not anagrams of themselves even if letter case is completely different", test_15),
+    ("Words other than themselves can be anagrams", test_16),
+    ("Different characters may have the same bytes", test_18)
+]

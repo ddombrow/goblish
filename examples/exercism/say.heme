@@ -1,0 +1,62 @@
+let small = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+    "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+]
+let tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+let scales = [(1000000000, "billion"), (1000000, "million"), (1000, "thousand"), (100, "hundred")]
+
+let name i names = List.get i names |> Option.default ""
+
+let rec words n =
+    match List.find (fun (size, _) -> size <= n) scales with
+    | Some (size, scale) ->
+        let rest = if n % size = 0 then "" else " " + words (n % size)
+        $"{words (n / size)} {scale}{rest}"
+    | None when n < 20 -> name n small
+    | None -> name (n / 10) tens + (if n % 10 = 0 then "" else "-" + name (n % 10) small)
+
+let say number = if number < 0 || number >= 1000000000000 then None else Some (words number)
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = say 0 = Some "zero"
+let test_2 () = say 1 = Some "one"
+let test_3 () = say 14 = Some "fourteen"
+let test_4 () = say 20 = Some "twenty"
+let test_5 () = say 22 = Some "twenty-two"
+let test_6 () = say 30 = Some "thirty"
+let test_7 () = say 99 = Some "ninety-nine"
+let test_8 () = say 100 = Some "one hundred"
+let test_9 () = say 123 = Some "one hundred twenty-three"
+let test_10 () = say 200 = Some "two hundred"
+let test_11 () = say 999 = Some "nine hundred ninety-nine"
+let test_12 () = say 1000 = Some "one thousand"
+let test_13 () = say 1234 = Some "one thousand two hundred thirty-four"
+let test_14 () = say 1000000 = Some "one million"
+let test_15 () = say 1002345 = Some "one million two thousand three hundred forty-five"
+let test_16 () = say 1000000000 = Some "one billion"
+let test_17 () = say 987654321123 = Some "nine hundred eighty-seven billion six hundred fifty-four million three hundred twenty-one thousand one hundred twenty-three"
+let test_18 () = say -1 = None
+let test_19 () = say 1000000000000 = None
+
+let tests = [
+    ("Zero", test_1),
+    ("One", test_2),
+    ("Fourteen", test_3),
+    ("Twenty", test_4),
+    ("Twenty-two", test_5),
+    ("Thirty", test_6),
+    ("Ninety-nine", test_7),
+    ("One hundred", test_8),
+    ("One hundred twenty-three", test_9),
+    ("Two hundred", test_10),
+    ("Nine hundred ninety-nine", test_11),
+    ("One thousand", test_12),
+    ("One thousand two hundred thirty-four", test_13),
+    ("One million", test_14),
+    ("One million two thousand three hundred forty-five", test_15),
+    ("One billion", test_16),
+    ("A big number", test_17),
+    ("Numbers below zero are out of range", test_18),
+    ("Numbers above 999,999,999,999 are out of range", test_19)
+]

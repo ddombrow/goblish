@@ -1,0 +1,57 @@
+let is_part c = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c = '\''
+
+let count_words phrase =
+    Str.to_lower phrase
+    |> Str.bytes
+    |> Bytes.to_list
+    |> List.map (fun c -> if is_part c then c else ' ')
+    |> Bytes.of_list
+    |> Bytes.to_str
+    |> Str.split " "
+    |> List.map (fun word -> word |> Str.drop_prefix "'" |> Str.drop_suffix "'")
+    |> List.filter (fun word -> word <> "")
+    |> List.fold (fun counts word -> Map.set word (1 + (Map.get word counts |> Option.default 0)) counts) Map.empty
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = count_words "word" = ([("word", 1)] |> Map.of_list)
+let test_2 () = count_words "one of each" = ([("one", 1), ("of", 1), ("each", 1)] |> Map.of_list)
+let test_3 () =
+    count_words "one fish two fish red fish blue fish" = ([("one", 1), ("fish", 4), ("two", 1), ("red", 1), ("blue",
+        1)] |> Map.of_list)
+let test_4 () = count_words "one,two,three" = ([("one", 1), ("two", 1), ("three", 1)] |> Map.of_list)
+let test_5 () = count_words "one,\ntwo,\nthree" = ([("one", 1), ("two", 1), ("three", 1)] |> Map.of_list)
+let test_6 () =
+    count_words "car: carpet as java: javascript!!&@$%^&" = ([("car", 1), ("carpet", 1), ("as", 1), ("java", 1),
+        ("javascript", 1)] |> Map.of_list)
+let test_7 () = count_words "testing, 1, 2 testing" = ([("testing", 2), ("1", 1), ("2", 1)] |> Map.of_list)
+let test_8 () = count_words "go Go GO Stop stop" = ([("go", 3), ("stop", 2)] |> Map.of_list)
+let test_9 () =
+    count_words "'First: don't laugh. Then: don't cry. You're getting it.'" = ([("first", 1), ("don't", 2), ("laugh", 1),
+        ("then", 1), ("cry", 1), ("you're", 1), ("getting", 1), ("it", 1)] |> Map.of_list)
+let test_10 () =
+    count_words "Joe can't tell between 'large' and large." = ([("joe", 1), ("can't", 1), ("tell", 1), ("between", 1),
+        ("large", 2), ("and", 1)] |> Map.of_list)
+let test_11 () =
+    count_words "Joe can't tell between app, apple and a." = ([("joe", 1), ("can't", 1), ("tell", 1), ("between", 1),
+        ("app", 1), ("apple", 1), ("and", 1), ("a", 1)] |> Map.of_list)
+let test_12 () = count_words " multiple   whitespaces" = ([("multiple", 1), ("whitespaces", 1)] |> Map.of_list)
+let test_13 () = count_words ",\n,one,\n ,two \n 'three'" = ([("one", 1), ("two", 1), ("three", 1)] |> Map.of_list)
+let test_14 () = count_words "can, can't, 'can't'" = ([("can", 1), ("can't", 2)] |> Map.of_list)
+
+let tests = [
+    ("Count one word", test_1),
+    ("Count one of each word", test_2),
+    ("Multiple occurrences of a word", test_3),
+    ("Handles cramped lists", test_4),
+    ("Handles expanded lists", test_5),
+    ("Ignore punctuation", test_6),
+    ("Include numbers", test_7),
+    ("Normalize case", test_8),
+    ("With apostrophes", test_9),
+    ("With quotations", test_10),
+    ("Substrings from the beginning", test_11),
+    ("Multiple spaces not detected as a word", test_12),
+    ("Alternating word separators not detected as a word", test_13),
+    ("Quotation for word with apostrophe", test_14)
+]

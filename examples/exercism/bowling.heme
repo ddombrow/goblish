@@ -1,0 +1,193 @@
+let new_game () = []
+
+let roll pins game = List.push pins game
+
+let roll_many rolls game = List.append game rolls
+
+let is_pins n = n >= 0 && n <= 10
+
+let rec frames n rolls =
+    match rolls with
+    | [] when n > 10 -> Some 0
+    | [10, a, b] when n = 10 -> if is_pins a && is_pins b && (a = 10 || a + b <= 10) then Some (10 + a + b) else None
+    | [a, b, c] when n = 10 -> if is_pins a && is_pins b && is_pins c && a + b = 10 then Some (10 + c) else None
+    | [a, b] when n = 10 -> if is_pins a && is_pins b && a + b < 10 then Some (a + b) else None
+    | 10 :: a :: b :: rest when n < 10 -> frames (n + 1) (a :: b :: rest) |> Option.map (fun sum -> sum + 10 + a + b)
+    | a :: b :: c :: rest when n < 10 && is_pins a && is_pins b && a + b = 10 ->
+        frames (n + 1) (c :: rest) |> Option.map (fun sum -> sum + 10 + c)
+    | a :: b :: rest when n < 10 && is_pins a && is_pins b && a + b < 10 ->
+        frames (n + 1) rest |> Option.map (fun sum -> sum + a + b)
+    | _ -> None
+
+let score game = frames 1 game
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let game = roll_many rolls (new_game())
+    score game = Some 0
+let test_2 () =
+    let rolls = [3, 6, 3, 6, 3, 6, 3, 6, 3, 6, 3, 6, 3, 6, 3, 6, 3, 6, 3, 6]
+    let game = roll_many rolls (new_game())
+    score game = Some 90
+let test_3 () =
+    let rolls = [6, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let game = roll_many rolls (new_game())
+    score game = Some 10
+let test_4 () =
+    let rolls = [6, 4, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let game = roll_many rolls (new_game())
+    score game = Some 16
+let test_5 () =
+    let rolls = [5, 5, 3, 7, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let game = roll_many rolls (new_game())
+    score game = Some 31
+let test_6 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 3, 7]
+    let game = roll_many rolls (new_game())
+    score game = Some 17
+let test_7 () =
+    let rolls = [10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let game = roll_many rolls (new_game())
+    score game = Some 10
+let test_8 () =
+    let rolls = [10, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let game = roll_many rolls (new_game())
+    score game = Some 26
+let test_9 () =
+    let rolls = [10, 10, 10, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let game = roll_many rolls (new_game())
+    score game = Some 81
+let test_10 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 7, 1]
+    let game = roll_many rolls (new_game())
+    score game = Some 18
+let test_11 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 7, 3]
+    let game = roll_many rolls (new_game())
+    score game = Some 20
+let test_12 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 10]
+    let game = roll_many rolls (new_game())
+    score game = Some 30
+let test_13 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 0, 1]
+    let game = roll_many rolls (new_game())
+    score game = Some 31
+let test_14 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 3, 10]
+    let game = roll_many rolls (new_game())
+    score game = Some 20
+let test_15 () =
+    let rolls = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
+    let game = roll_many rolls (new_game())
+    score game = Some 300
+let test_16 () =
+    let rolls = []
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll -1 starting_rolls
+    score game = None
+let test_17 () =
+    let rolls = []
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 11 starting_rolls
+    score game = None
+let test_18 () =
+    let rolls = [5]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 6 starting_rolls
+    score game = None
+let test_19 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 11 starting_rolls
+    score game = None
+let test_20 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 5]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 6 starting_rolls
+    score game = None
+let test_21 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 6]
+    let game = roll_many rolls (new_game())
+    score game = Some 26
+let test_22 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 6]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 10 starting_rolls
+    score game = None
+let test_23 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 11 starting_rolls
+    score game = None
+let test_24 () =
+    let rolls = []
+    let game = roll_many rolls (new_game())
+    score game = None
+let test_25 () =
+    let rolls = [0, 0]
+    let game = roll_many rolls (new_game())
+    score game = None
+let test_26 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 0 starting_rolls
+    score game = None
+let test_27 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10]
+    let game = roll_many rolls (new_game())
+    score game = None
+let test_28 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10]
+    let game = roll_many rolls (new_game())
+    score game = None
+let test_29 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 3]
+    let game = roll_many rolls (new_game())
+    score game = None
+let test_30 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 3, 2]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 2 starting_rolls
+    score game = None
+let test_31 () =
+    let rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 3, 2]
+    let starting_rolls = roll_many rolls (new_game())
+    let game = roll 2 starting_rolls
+    score game = None
+
+let tests = [
+    ("Should be able to score a game with all zeros", test_1),
+    ("Should be able to score a game with no strikes or spares", test_2),
+    ("A spare followed by zeros is worth ten points", test_3),
+    ("Points scored in the roll after a spare are counted twice", test_4),
+    ("Consecutive spares each get a one roll bonus", test_5),
+    ("A spare in the last frame gets a one roll bonus that is counted once", test_6),
+    ("A strike earns ten points in a frame with a single roll", test_7),
+    ("Points scored in the two rolls after a strike are counted twice as a bonus", test_8),
+    ("Consecutive strikes each get the two roll bonus", test_9),
+    ("A strike in the last frame gets a two roll bonus that is counted once", test_10),
+    ("Rolling a spare with the two roll bonus does not get a bonus roll", test_11),
+    ("Strikes with the two roll bonus do not get bonus rolls", test_12),
+    ("Last two strikes followed by only last bonus with non strike points", test_13),
+    ("A strike with the one roll bonus after a spare in the last frame does not get a bonus", test_14),
+    ("All strikes is a perfect game", test_15),
+    ("Rolls cannot score negative points", test_16),
+    ("A roll cannot score more than 10 points", test_17),
+    ("Two rolls in a frame cannot score more than 10 points", test_18),
+    ("Bonus roll after a strike in the last frame cannot score more than 10 points", test_19),
+    ("Two bonus rolls after a strike in the last frame cannot score more than 10 points", test_20),
+    ("Two bonus rolls after a strike in the last frame can score more than 10 points if one is a strike", test_21),
+    ("The second bonus rolls after a strike in the last frame cannot be a strike if the first one is not a strike", test_22),
+    ("Second bonus roll after a strike in the last frame cannot score more than 10 points", test_23),
+    ("An unstarted game cannot be scored", test_24),
+    ("An incomplete game cannot be scored", test_25),
+    ("Cannot roll if game already has ten frames", test_26),
+    ("Bonus rolls for a strike in the last frame must be rolled before score can be calculated", test_27),
+    ("Both bonus rolls for a strike in the last frame must be rolled before score can be calculated", test_28),
+    ("Bonus roll for a spare in the last frame must be rolled before score can be calculated", test_29),
+    ("Cannot roll after bonus roll for spare", test_30),
+    ("Cannot roll after bonus rolls for strike", test_31)
+]

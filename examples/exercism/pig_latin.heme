@@ -1,0 +1,66 @@
+let is_vowel c = List.contains c ["a", "e", "i", "o", "u"]
+
+let word text =
+    // How many letters move to the end.
+    let rec moves n chars =
+        match chars with
+        | "q" :: "u" :: _ -> n + 2
+        | "y" :: _ when n > 0 -> n
+        | c :: rest when not (is_vowel c) -> moves (n + 1) rest
+        | _ -> n
+    let n = if Str.starts_with "xr" text || Str.starts_with "yt" text then 0 else moves 0 (Str.split "" text)
+    Str.drop n text + Str.take n text + "ay"
+
+let translate text = Str.split " " text |> List.map word |> Str.join " "
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = translate "apple" = "appleay"
+let test_2 () = translate "ear" = "earay"
+let test_3 () = translate "igloo" = "iglooay"
+let test_4 () = translate "object" = "objectay"
+let test_5 () = translate "under" = "underay"
+let test_6 () = translate "equal" = "equalay"
+let test_7 () = translate "pig" = "igpay"
+let test_8 () = translate "koala" = "oalakay"
+let test_9 () = translate "xenon" = "enonxay"
+let test_10 () = translate "qat" = "atqay"
+let test_11 () = translate "liquid" = "iquidlay"
+let test_12 () = translate "chair" = "airchay"
+let test_13 () = translate "queen" = "eenquay"
+let test_14 () = translate "square" = "aresquay"
+let test_15 () = translate "therapy" = "erapythay"
+let test_16 () = translate "thrush" = "ushthray"
+let test_17 () = translate "school" = "oolschay"
+let test_18 () = translate "yttria" = "yttriaay"
+let test_19 () = translate "xray" = "xrayay"
+let test_20 () = translate "yellow" = "ellowyay"
+let test_21 () = translate "rhythm" = "ythmrhay"
+let test_22 () = translate "my" = "ymay"
+let test_23 () = translate "why do squids enjoy xrays" = "ywhay oday idssquay enjoyay xraysay"
+
+let tests = [
+    ("Word beginning with a", test_1),
+    ("Word beginning with e", test_2),
+    ("Word beginning with i", test_3),
+    ("Word beginning with o", test_4),
+    ("Word beginning with u", test_5),
+    ("Word beginning with a vowel and followed by a qu", test_6),
+    ("Word beginning with p", test_7),
+    ("Word beginning with k", test_8),
+    ("Word beginning with x", test_9),
+    ("Word beginning with q without a following u", test_10),
+    ("Word beginning with consonant and vowel containing qu", test_11),
+    ("Word beginning with ch", test_12),
+    ("Word beginning with qu", test_13),
+    ("Word beginning with qu and a preceding consonant", test_14),
+    ("Word beginning with th", test_15),
+    ("Word beginning with thr", test_16),
+    ("Word beginning with sch", test_17),
+    ("Word beginning with yt", test_18),
+    ("Word beginning with xr", test_19),
+    ("Y is treated like a consonant at the beginning of a word", test_20),
+    ("Y is treated like a vowel at the end of a consonant cluster", test_21),
+    ("Y as second letter in two letter word", test_22),
+    ("A whole phrase", test_23)
+]

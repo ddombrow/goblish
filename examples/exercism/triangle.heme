@@ -1,0 +1,64 @@
+let is_triangle (sides: List<Float>) =
+    match List.sort sides with
+    | [a, b, c] -> a > 0.0 && a + b >= c
+    | _ -> false
+
+let equilateral sides =
+    match sides with
+    | [a, b, c] -> is_triangle sides && a = b && b = c
+    | _ -> false
+
+let isosceles sides =
+    match sides with
+    | [a, b, c] -> is_triangle sides && (a = b || b = c || a = c)
+    | _ -> false
+
+let scalene sides = is_triangle sides && not (isosceles sides)
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = equilateral [2.0, 2.0, 2.0]
+let test_2 () = not (equilateral [2.0, 3.0, 2.0])
+let test_3 () = not (equilateral [5.0, 4.0, 6.0])
+let test_4 () = not (equilateral [0.0, 0.0, 0.0])
+let test_5 () = equilateral [0.5, 0.5, 0.5]
+let test_6 () = isosceles [3.0, 4.0, 4.0]
+let test_7 () = isosceles [4.0, 4.0, 3.0]
+let test_8 () = isosceles [4.0, 3.0, 4.0]
+let test_9 () = isosceles [4.0, 4.0, 4.0]
+let test_10 () = not (isosceles [2.0, 3.0, 4.0])
+let test_11 () = not (isosceles [1.0, 1.0, 3.0])
+let test_12 () = not (isosceles [1.0, 3.0, 1.0])
+let test_13 () = not (isosceles [3.0, 1.0, 1.0])
+let test_14 () = isosceles [0.5, 0.4, 0.5]
+let test_15 () = scalene [5.0, 4.0, 6.0]
+let test_16 () = not (scalene [4.0, 4.0, 4.0])
+let test_17 () = not (scalene [4.0, 4.0, 3.0])
+let test_18 () = not (scalene [3.0, 4.0, 3.0])
+let test_19 () = not (scalene [4.0, 3.0, 3.0])
+let test_20 () = not (scalene [7.0, 3.0, 2.0])
+let test_21 () = scalene [0.5, 0.4, 0.6]
+
+let tests = [
+    ("Equilateral returns all sides are equal", test_1),
+    ("Equilateral returns any side is unequal", test_2),
+    ("Equilateral returns no sides are equal", test_3),
+    ("Equilateral returns all zero sides is not a triangle", test_4),
+    ("Equilateral returns sides may be floats", test_5),
+    ("Isosceles returns last two sides are equal", test_6),
+    ("Isosceles returns first two sides are equal", test_7),
+    ("Isosceles returns first and last sides are equal", test_8),
+    ("Equilateral triangles are also isosceles", test_9),
+    ("Isosceles returns no sides are equal", test_10),
+    ("Isosceles returns first triangle inequality violation", test_11),
+    ("Isosceles returns second triangle inequality violation", test_12),
+    ("Isosceles returns third triangle inequality violation", test_13),
+    ("Isosceles returns sides may be floats", test_14),
+    ("Scalene returns no sides are equal", test_15),
+    ("Scalene returns all sides are equal", test_16),
+    ("Scalene returns first and second sides are equal", test_17),
+    ("Scalene returns first and third sides are equal", test_18),
+    ("Scalene returns second and third sides are equal", test_19),
+    ("Scalene returns may not violate triangle inequality", test_20),
+    ("Scalene returns sides may be floats", test_21)
+]

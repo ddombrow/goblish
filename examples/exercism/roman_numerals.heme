@@ -1,0 +1,69 @@
+let numerals = [
+    (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+    (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")
+]
+
+let rec roman number =
+    match List.find (fun (value, _) -> value <= number) numerals with
+    | Some (value, numeral) -> numeral + roman (number - value)
+    | None -> ""
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = roman 1 = "I"
+let test_2 () = roman 2 = "II"
+let test_3 () = roman 3 = "III"
+let test_4 () = roman 4 = "IV"
+let test_5 () = roman 5 = "V"
+let test_6 () = roman 6 = "VI"
+let test_7 () = roman 9 = "IX"
+let test_8 () = roman 16 = "XVI"
+let test_9 () = roman 27 = "XXVII"
+let test_10 () = roman 48 = "XLVIII"
+let test_11 () = roman 49 = "XLIX"
+let test_12 () = roman 59 = "LIX"
+let test_13 () = roman 66 = "LXVI"
+let test_14 () = roman 93 = "XCIII"
+let test_15 () = roman 141 = "CXLI"
+let test_16 () = roman 163 = "CLXIII"
+let test_17 () = roman 166 = "CLXVI"
+let test_18 () = roman 402 = "CDII"
+let test_19 () = roman 575 = "DLXXV"
+let test_20 () = roman 666 = "DCLXVI"
+let test_21 () = roman 911 = "CMXI"
+let test_22 () = roman 1024 = "MXXIV"
+let test_23 () = roman 1666 = "MDCLXVI"
+let test_24 () = roman 3000 = "MMM"
+let test_25 () = roman 3001 = "MMMI"
+let test_26 () = roman 3888 = "MMMDCCCLXXXVIII"
+let test_27 () = roman 3999 = "MMMCMXCIX"
+
+let tests = [
+    ("1 is I", test_1),
+    ("2 is II", test_2),
+    ("3 is III", test_3),
+    ("4 is IV", test_4),
+    ("5 is V", test_5),
+    ("6 is VI", test_6),
+    ("9 is IX", test_7),
+    ("16 is XVI", test_8),
+    ("27 is XXVII", test_9),
+    ("48 is XLVIII", test_10),
+    ("49 is XLIX", test_11),
+    ("59 is LIX", test_12),
+    ("66 is LXVI", test_13),
+    ("93 is XCIII", test_14),
+    ("141 is CXLI", test_15),
+    ("163 is CLXIII", test_16),
+    ("166 is CLXVI", test_17),
+    ("402 is CDII", test_18),
+    ("575 is DLXXV", test_19),
+    ("666 is DCLXVI", test_20),
+    ("911 is CMXI", test_21),
+    ("1024 is MXXIV", test_22),
+    ("1666 is MDCLXVI", test_23),
+    ("3000 is MMM", test_24),
+    ("3001 is MMMI", test_25),
+    ("3888 is MMMDCCCLXXXVIII", test_26),
+    ("3999 is MMMCMXCIX", test_27)
+]

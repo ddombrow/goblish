@@ -1,0 +1,35 @@
+let is_letter c = Str.to_upper c <> Str.to_lower c || c = "'"
+
+let abbreviate phrase =
+    Str.split "" phrase
+    |> List.map (fun c -> if is_letter c then c else " ")
+    |> Str.concat
+    |> Str.replace "'" ""
+    |> Str.split " "
+    |> List.map (Str.take 1)
+    |> Str.concat
+    |> Str.to_upper
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = abbreviate "Portable Network Graphics" = "PNG"
+let test_2 () = abbreviate "Ruby on Rails" = "ROR"
+let test_3 () = abbreviate "First In, First Out" = "FIFO"
+let test_4 () = abbreviate "GNU Image Manipulation Program" = "GIMP"
+let test_5 () = abbreviate "Complementary metal-oxide semiconductor" = "CMOS"
+let test_6 () = abbreviate "Rolling On The Floor Laughing So Hard That My Dogs Came Over And Licked Me" = "ROTFLSHTMDCOALM"
+let test_7 () = abbreviate "Something - I made up from thin air" = "SIMUFTA"
+let test_8 () = abbreviate "Halley's Comet" = "HC"
+let test_9 () = abbreviate "The Road _Not_ Taken" = "TRNT"
+
+let tests = [
+    ("Basic", test_1),
+    ("Lowercase words", test_2),
+    ("Punctuation", test_3),
+    ("All caps word", test_4),
+    ("Punctuation without whitespace", test_5),
+    ("Very long abbreviation", test_6),
+    ("Consecutive delimiters", test_7),
+    ("Apostrophes", test_8),
+    ("Underscore emphasis", test_9)
+]

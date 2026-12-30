@@ -1,0 +1,241 @@
+let day = 24 * 60
+
+let create hours minutes = ((hours * 60 + minutes) % day + day) % day
+
+let add minutes clock = create 0 (clock + minutes)
+
+let subtract minutes clock = create 0 (clock - minutes)
+
+let two_digits n = if n < 10 then $"0{n}" else $"{n}"
+
+let display clock = $"{two_digits (clock / 60)}:{two_digits (clock % 60)}"
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let clock = create 8 0
+    display clock = "08:00"
+let test_2 () =
+    let clock = create 11 9
+    display clock = "11:09"
+let test_3 () =
+    let clock = create 24 0
+    display clock = "00:00"
+let test_4 () =
+    let clock = create 25 0
+    display clock = "01:00"
+let test_5 () =
+    let clock = create 100 0
+    display clock = "04:00"
+let test_6 () =
+    let clock = create 1 60
+    display clock = "02:00"
+let test_7 () =
+    let clock = create 0 160
+    display clock = "02:40"
+let test_8 () =
+    let clock = create 0 1723
+    display clock = "04:43"
+let test_9 () =
+    let clock = create 25 160
+    display clock = "03:40"
+let test_10 () =
+    let clock = create 201 3001
+    display clock = "11:01"
+let test_11 () =
+    let clock = create 72 8640
+    display clock = "00:00"
+let test_12 () =
+    let clock = create -1 15
+    display clock = "23:15"
+let test_13 () =
+    let clock = create -25 0
+    display clock = "23:00"
+let test_14 () =
+    let clock = create -91 0
+    display clock = "05:00"
+let test_15 () =
+    let clock = create 1 -40
+    display clock = "00:20"
+let test_16 () =
+    let clock = create 1 -160
+    display clock = "22:20"
+let test_17 () =
+    let clock = create 1 -4820
+    display clock = "16:40"
+let test_18 () =
+    let clock = create 2 -60
+    display clock = "01:00"
+let test_19 () =
+    let clock = create -25 -160
+    display clock = "20:20"
+let test_20 () =
+    let clock = create -121 -5810
+    display clock = "22:10"
+let test_21 () =
+    let clock = create 10 0
+    add 3 clock |> display = "10:03"
+let test_22 () =
+    let clock = create 6 41
+    add 0 clock |> display = "06:41"
+let test_23 () =
+    let clock = create 0 45
+    add 40 clock |> display = "01:25"
+let test_24 () =
+    let clock = create 10 0
+    add 61 clock |> display = "11:01"
+let test_25 () =
+    let clock = create 0 45
+    add 160 clock |> display = "03:25"
+let test_26 () =
+    let clock = create 23 59
+    add 2 clock |> display = "00:01"
+let test_27 () =
+    let clock = create 5 32
+    add 1500 clock |> display = "06:32"
+let test_28 () =
+    let clock = create 1 1
+    add 3500 clock |> display = "11:21"
+let test_29 () =
+    let clock = create 10 3
+    subtract 3 clock |> display = "10:00"
+let test_30 () =
+    let clock = create 10 3
+    subtract 30 clock |> display = "09:33"
+let test_31 () =
+    let clock = create 10 3
+    subtract 70 clock |> display = "08:53"
+let test_32 () =
+    let clock = create 0 3
+    subtract 4 clock |> display = "23:59"
+let test_33 () =
+    let clock = create 0 0
+    subtract 160 clock |> display = "21:20"
+let test_34 () =
+    let clock = create 6 15
+    subtract 160 clock |> display = "03:35"
+let test_35 () =
+    let clock = create 5 32
+    subtract 1500 clock |> display = "04:32"
+let test_36 () =
+    let clock = create 2 20
+    subtract 3000 clock |> display = "00:20"
+let test_37 () =
+    let clock1 = create 15 37
+    let clock2 = create 15 37
+    clock1 = clock2
+let test_38 () =
+    let clock1 = create 15 36
+    let clock2 = create 15 37
+    not (clock1 = clock2)
+let test_39 () =
+    let clock1 = create 14 37
+    let clock2 = create 15 37
+    not (clock1 = clock2)
+let test_40 () =
+    let clock1 = create 10 37
+    let clock2 = create 34 37
+    clock1 = clock2
+let test_41 () =
+    let clock1 = create 3 11
+    let clock2 = create 99 11
+    clock1 = clock2
+let test_42 () =
+    let clock1 = create 22 40
+    let clock2 = create -2 40
+    clock1 = clock2
+let test_43 () =
+    let clock1 = create 17 3
+    let clock2 = create -31 3
+    clock1 = clock2
+let test_44 () =
+    let clock1 = create 13 49
+    let clock2 = create -83 49
+    clock1 = clock2
+let test_45 () =
+    let clock1 = create 0 1
+    let clock2 = create 0 1441
+    clock1 = clock2
+let test_46 () =
+    let clock1 = create 2 2
+    let clock2 = create 2 4322
+    clock1 = clock2
+let test_47 () =
+    let clock1 = create 2 40
+    let clock2 = create 3 -20
+    clock1 = clock2
+let test_48 () =
+    let clock1 = create 4 10
+    let clock2 = create 5 -1490
+    clock1 = clock2
+let test_49 () =
+    let clock1 = create 6 15
+    let clock2 = create 6 -4305
+    clock1 = clock2
+let test_50 () =
+    let clock1 = create 7 32
+    let clock2 = create -12 -268
+    clock1 = clock2
+let test_51 () =
+    let clock1 = create 18 7
+    let clock2 = create -54 -11513
+    clock1 = clock2
+let test_52 () =
+    let clock1 = create 24 0
+    let clock2 = create 0 0
+    clock1 = clock2
+
+let tests = [
+    ("On the hour", test_1),
+    ("Past the hour", test_2),
+    ("Midnight is zero hours", test_3),
+    ("Hour rolls over", test_4),
+    ("Hour rolls over continuously", test_5),
+    ("Sixty minutes is next hour", test_6),
+    ("Minutes roll over", test_7),
+    ("Minutes roll over continuously", test_8),
+    ("Hour and minutes roll over", test_9),
+    ("Hour and minutes roll over continuously", test_10),
+    ("Hour and minutes roll over to exactly midnight", test_11),
+    ("Negative hour", test_12),
+    ("Negative hour rolls over", test_13),
+    ("Negative hour rolls over continuously", test_14),
+    ("Negative minutes", test_15),
+    ("Negative minutes roll over", test_16),
+    ("Negative minutes roll over continuously", test_17),
+    ("Negative sixty minutes is previous hour", test_18),
+    ("Negative hour and minutes both roll over", test_19),
+    ("Negative hour and minutes both roll over continuously", test_20),
+    ("Add minutes", test_21),
+    ("Add no minutes", test_22),
+    ("Add to next hour", test_23),
+    ("Add more than one hour", test_24),
+    ("Add more than two hours with carry", test_25),
+    ("Add across midnight", test_26),
+    ("Add more than one day (1500 min = 25 hrs)", test_27),
+    ("Add more than two days", test_28),
+    ("Subtract minutes", test_29),
+    ("Subtract to previous hour", test_30),
+    ("Subtract more than an hour", test_31),
+    ("Subtract across midnight", test_32),
+    ("Subtract more than two hours", test_33),
+    ("Subtract more than two hours with borrow", test_34),
+    ("Subtract more than one day (1500 min = 25 hrs)", test_35),
+    ("Subtract more than two days", test_36),
+    ("Clocks with same time", test_37),
+    ("Clocks a minute apart", test_38),
+    ("Clocks an hour apart", test_39),
+    ("Clocks with hour overflow", test_40),
+    ("Clocks with hour overflow by several days", test_41),
+    ("Clocks with negative hour", test_42),
+    ("Clocks with negative hour that wraps", test_43),
+    ("Clocks with negative hour that wraps multiple times", test_44),
+    ("Clocks with minute overflow", test_45),
+    ("Clocks with minute overflow by several days", test_46),
+    ("Clocks with negative minute", test_47),
+    ("Clocks with negative minute that wraps", test_48),
+    ("Clocks with negative minute that wraps multiple times", test_49),
+    ("Clocks with negative hours and minutes", test_50),
+    ("Clocks with negative hours and minutes that wrap", test_51),
+    ("Full clock and zeroed clock", test_52)
+]

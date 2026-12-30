@@ -1,0 +1,140 @@
+let rec to_digits base number digits =
+    if number = 0 then digits else to_digits base (number / base) (number % base :: digits)
+
+let rebase digits input_base output_base =
+    if input_base < 2 || output_base < 2 || List.any (fun d -> d < 0 || d >= input_base) digits then None
+    else
+        let number = List.fold (fun sum d -> sum * input_base + d) 0 digits
+        if number = 0 then Some [0] else Some (to_digits output_base number [])
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let digits = [1]
+    let input_base = 2
+    let output_base = 10
+    rebase digits input_base output_base = Some [1]
+let test_2 () =
+    let digits = [1, 0, 1]
+    let input_base = 2
+    let output_base = 10
+    rebase digits input_base output_base = Some [5]
+let test_3 () =
+    let digits = [5]
+    let input_base = 10
+    let output_base = 2
+    rebase digits input_base output_base = Some [1, 0, 1]
+let test_4 () =
+    let digits = [1, 0, 1, 0, 1, 0]
+    let input_base = 2
+    let output_base = 10
+    rebase digits input_base output_base = Some [4, 2]
+let test_5 () =
+    let digits = [4, 2]
+    let input_base = 10
+    let output_base = 2
+    rebase digits input_base output_base = Some [1, 0, 1, 0, 1, 0]
+let test_6 () =
+    let digits = [1, 1, 2, 0]
+    let input_base = 3
+    let output_base = 16
+    rebase digits input_base output_base = Some [2, 10]
+let test_7 () =
+    let digits = [2, 10]
+    let input_base = 16
+    let output_base = 3
+    rebase digits input_base output_base = Some [1, 1, 2, 0]
+let test_8 () =
+    let digits = [3, 46, 60]
+    let input_base = 97
+    let output_base = 73
+    rebase digits input_base output_base = Some [6, 10, 45]
+let test_9 () =
+    let digits = []
+    let input_base = 2
+    let output_base = 10
+    rebase digits input_base output_base = Some [0]
+let test_10 () =
+    let digits = [0]
+    let input_base = 10
+    let output_base = 2
+    rebase digits input_base output_base = Some [0]
+let test_11 () =
+    let digits = [0, 0, 0]
+    let input_base = 10
+    let output_base = 2
+    rebase digits input_base output_base = Some [0]
+let test_12 () =
+    let digits = [0, 6, 0]
+    let input_base = 7
+    let output_base = 10
+    rebase digits input_base output_base = Some [4, 2]
+let test_13 () =
+    let digits = [0]
+    let input_base = 1
+    let output_base = 10
+    rebase digits input_base output_base = None
+let test_14 () =
+    let digits = []
+    let input_base = 0
+    let output_base = 10
+    rebase digits input_base output_base = None
+let test_15 () =
+    let digits = [1]
+    let input_base = -2
+    let output_base = 10
+    rebase digits input_base output_base = None
+let test_16 () =
+    let digits = [1, -1, 1, 0, 1, 0]
+    let input_base = 2
+    let output_base = 10
+    rebase digits input_base output_base = None
+let test_17 () =
+    let digits = [1, 2, 1, 0, 1, 0]
+    let input_base = 2
+    let output_base = 10
+    rebase digits input_base output_base = None
+let test_18 () =
+    let digits = [1, 0, 1, 0, 1, 0]
+    let input_base = 2
+    let output_base = 1
+    rebase digits input_base output_base = None
+let test_19 () =
+    let digits = [7]
+    let input_base = 10
+    let output_base = 0
+    rebase digits input_base output_base = None
+let test_20 () =
+    let digits = [1]
+    let input_base = 2
+    let output_base = -7
+    rebase digits input_base output_base = None
+let test_21 () =
+    let digits = [1]
+    let input_base = -2
+    let output_base = -7
+    rebase digits input_base output_base = None
+
+let tests = [
+    ("Single bit one to decimal", test_1),
+    ("Binary to single decimal", test_2),
+    ("Single decimal to binary", test_3),
+    ("Binary to multiple decimal", test_4),
+    ("Decimal to binary", test_5),
+    ("Trinary to hexadecimal", test_6),
+    ("Hexadecimal to trinary", test_7),
+    ("15-bit integer", test_8),
+    ("Empty list", test_9),
+    ("Single zero", test_10),
+    ("Multiple zeros", test_11),
+    ("Leading zeros", test_12),
+    ("Input base is one", test_13),
+    ("Input base is zero", test_14),
+    ("Input base is negative", test_15),
+    ("Negative digit", test_16),
+    ("Invalid positive digit", test_17),
+    ("Output base is one", test_18),
+    ("Output base is zero", test_19),
+    ("Output base is negative", test_20),
+    ("Both bases are negative", test_21)
+]

@@ -1,0 +1,199 @@
+let rank card =
+    match Str.drop_suffix (Str.drop (Str.len card - 1) card) card with
+    | "A" -> 14
+    | "K" -> 13
+    | "Q" -> 12
+    | "J" -> 11
+    | n -> Int.parse n |> Option.default 0
+
+let suit card = Str.drop (Str.len card - 1) card
+
+// How often each rank is there, the most and highest first: (3, 9) is three nines.
+let groups ranks =
+    List.range 2 15
+    |> List.map (fun r -> (List.len (List.filter (fun x -> x = r) ranks), r))
+    |> List.filter (fun (n, _) -> n > 0)
+    |> List.sort_with (fun (n, a) (m, b) -> if n <> m then m - n else b - a)
+
+// A hand as one number: what kind it is, and then the ranks in their order, each with 4 bits.
+let value hand =
+    let cards = Str.split " " hand
+    let groups = groups (List.map rank cards)
+    let ranks = List.map snd groups
+    let is_flush = List.all (fun c -> suit c = suit hand) cards
+    let (is_straight, ranks) =
+        match ranks with
+        | [14, 5, 4, 3, 2] -> (true, [5, 4, 3, 2, 1])
+        | [a, _, _, _, e] -> (a - e = 4, ranks)
+        | _ -> (false, ranks)
+    let kind =
+        match List.map fst groups with
+        | _ when is_straight && is_flush -> 8
+        | [4, 1] -> 7
+        | [3, 2] -> 6
+        | _ when is_flush -> 5
+        | _ when is_straight -> 4
+        | [3, 1, 1] -> 3
+        | [2, 2, 1] -> 2
+        | [2, 1, 1, 1] -> 1
+        | _ -> 0
+    let padded = List.take 5 (List.append ranks [0, 0, 0, 0, 0])
+    List.fold (fun sum r -> sum * 16 + r) kind padded
+
+let best_hands hands =
+    let best = List.map value hands |> List.max
+    List.filter (fun hand -> Some (value hand) = best) hands
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let hands = ["4S 5S 7H 8D JC"]
+    best_hands hands = ["4S 5S 7H 8D JC"]
+let test_2 () =
+    let hands = ["4D 5S 6S 8D 3C", "2S 4C 7S 9H 10H", "3S 4S 5D 6H JH"]
+    best_hands hands = ["3S 4S 5D 6H JH"]
+let test_3 () =
+    let hands = ["4D 5S 6S 8D 3C", "2S 4C 7S 9H 10H", "3S 4S 5D 6H JH", "3H 4H 5C 6C JD"]
+    best_hands hands = ["3S 4S 5D 6H JH", "3H 4H 5C 6C JD"]
+let test_4 () =
+    let hands = ["3S 5H 6S 8D 7H", "2S 5D 6D 8C 7S"]
+    best_hands hands = ["3S 5H 6S 8D 7H"]
+let test_5 () =
+    let hands = ["2S 5H 6S 8D 7H", "3S 4D 6D 8C 7S"]
+    best_hands hands = ["2S 5H 6S 8D 7H"]
+let test_6 () =
+    let hands = ["4S 5H 6C 8D KH", "2S 4H 6S 4D JH"]
+    best_hands hands = ["2S 4H 6S 4D JH"]
+let test_7 () =
+    let hands = ["4S 2H 6S 2D JH", "2S 4H 6C 4D JD"]
+    best_hands hands = ["2S 4H 6C 4D JD"]
+let test_8 () =
+    let hands = ["4H 4S AH JC 3D", "4C 4D AS 5D 6C"]
+    best_hands hands = ["4H 4S AH JC 3D"]
+let test_9 () =
+    let hands = ["2S 8H 6S 8D JH", "4S 5H 4C 8C 5C"]
+    best_hands hands = ["4S 5H 4C 8C 5C"]
+let test_10 () =
+    let hands = ["2S 8H 2D 8D 3H", "4S 5H 4C 8S 5D"]
+    best_hands hands = ["2S 8H 2D 8D 3H"]
+let test_11 () =
+    let hands = ["2S QS 2C QD JH", "JD QH JS 8D QC"]
+    best_hands hands = ["JD QH JS 8D QC"]
+let test_12 () =
+    let hands = ["JD QH JS 8D QC", "JS QS JC 2D QD"]
+    best_hands hands = ["JD QH JS 8D QC"]
+let test_13 () =
+    let hands = ["6S 6H 3S 3H AS", "7H 7S 2H 2S AC"]
+    best_hands hands = ["7H 7S 2H 2S AC"]
+let test_14 () =
+    let hands = ["5C 2S 5S 4H 4C", "6S 2S 6H 7C 2C"]
+    best_hands hands = ["6S 2S 6H 7C 2C"]
+let test_15 () =
+    let hands = ["2S 8H 2H 8D JH", "4S 5H 4C 8S 4H"]
+    best_hands hands = ["4S 5H 4C 8S 4H"]
+let test_16 () =
+    let hands = ["2S 2H 2C 8D JH", "4S AH AS 8C AD"]
+    best_hands hands = ["4S AH AS 8C AD"]
+let test_17 () =
+    let hands = ["5S AH AS 7C AD", "4S AH AS 8C AD"]
+    best_hands hands = ["4S AH AS 8C AD"]
+let test_18 () =
+    let hands = ["4S 5H 4C 8D 4H", "3S 4D 2S 6D 5C"]
+    best_hands hands = ["3S 4D 2S 6D 5C"]
+let test_19 () =
+    let hands = ["4S 5H 4C 8D 4H", "10D JH QS KD AC"]
+    best_hands hands = ["10D JH QS KD AC"]
+let test_20 () =
+    let hands = ["4S 5H 4C 8D 4H", "4D AH 3S 2D 5C"]
+    best_hands hands = ["4D AH 3S 2D 5C"]
+let test_21 () =
+    let hands = ["2C 3D 7H 5H 2S", "QS KH AC 2D 3S"]
+    best_hands hands = ["2C 3D 7H 5H 2S"]
+let test_22 () =
+    let hands = ["4S 6C 7S 8D 5H", "5S 7H 8S 9D 6H"]
+    best_hands hands = ["5S 7H 8S 9D 6H"]
+let test_23 () =
+    let hands = ["2H 3C 4D 5D 6H", "4S AH 3S 2D 5H"]
+    best_hands hands = ["2H 3C 4D 5D 6H"]
+let test_24 () =
+    let hands = ["4C 6H 7D 8D 5H", "2S 4S 5S 6S 7S"]
+    best_hands hands = ["2S 4S 5S 6S 7S"]
+let test_25 () =
+    let hands = ["2H 7H 8H 9H 6H", "3S 5S 6S 7S 8S"]
+    best_hands hands = ["2H 7H 8H 9H 6H"]
+let test_26 () =
+    let hands = ["3H 6H 7H 8H 5H", "4S 5H 4C 5D 4H"]
+    best_hands hands = ["4S 5H 4C 5D 4H"]
+let test_27 () =
+    let hands = ["4H 4S 4D 9S 9D", "5H 5S 5D 8S 8D"]
+    best_hands hands = ["5H 5S 5D 8S 8D"]
+let test_28 () =
+    let hands = ["5H 5S 5D 9S 9D", "5H 5S 5D 8S 8D"]
+    best_hands hands = ["5H 5S 5D 9S 9D"]
+let test_29 () =
+    let hands = ["4S 5H 4D 5D 4H", "3S 3H 2S 3D 3C"]
+    best_hands hands = ["3S 3H 2S 3D 3C"]
+let test_30 () =
+    let hands = ["2S 2H 2C 8D 2D", "4S 5H 5S 5D 5C"]
+    best_hands hands = ["4S 5H 5S 5D 5C"]
+let test_31 () =
+    let hands = ["3S 3H 2S 3D 3C", "3S 3H 4S 3D 3C"]
+    best_hands hands = ["3S 3H 4S 3D 3C"]
+let test_32 () =
+    let hands = ["4S 5H 5S 5D 5C", "7S 8S 9S 6S 10S"]
+    best_hands hands = ["7S 8S 9S 6S 10S"]
+let test_33 () =
+    let hands = ["KC AH AS AD AC", "10C JC QC KC AC"]
+    best_hands hands = ["10C JC QC KC AC"]
+let test_34 () =
+    let hands = ["KS AH AS AD AC", "4H AH 3H 2H 5H"]
+    best_hands hands = ["4H AH 3H 2H 5H"]
+let test_35 () =
+    let hands = ["2C AC QC 10C KC", "QH KH AH 2H 3H"]
+    best_hands hands = ["2C AC QC 10C KC"]
+let test_36 () =
+    let hands = ["4H 6H 7H 8H 5H", "5S 7S 8S 9S 6S"]
+    best_hands hands = ["5S 7S 8S 9S 6S"]
+let test_37 () =
+    let hands = ["2H 3H 4H 5H 6H", "4D AD 3D 2D 5D"]
+    best_hands hands = ["2H 3H 4H 5H 6H"]
+
+let tests = [
+    ("Single hand always wins", test_1),
+    ("Highest card out of all hands wins", test_2),
+    ("A tie has multiple winners", test_3),
+    ("Multiple hands with the same high cards, tie compares next highest ranked, down to last card", test_4),
+    ("Winning high card hand also has the lowest card", test_5),
+    ("One pair beats high card", test_6),
+    ("Highest pair wins", test_7),
+    ("Both hands have the same pair, high card wins", test_8),
+    ("Two pairs beats one pair", test_9),
+    ("Both hands have two pairs, highest ranked pair wins", test_10),
+    ("Both hands have two pairs, with the same highest ranked pair, tie goes to low pair", test_11),
+    ("Both hands have two identically ranked pairs, tie goes to remaining card (kicker)", test_12),
+    ("Both hands have two pairs that add to the same value, win goes to highest pair", test_13),
+    ("Two pairs first ranked by largest pair", test_14),
+    ("Three of a kind beats two pair", test_15),
+    ("Both hands have three of a kind, tie goes to highest ranked triplet", test_16),
+    ("With multiple decks, two players can have same three of a kind, ties go to highest remaining cards", test_17),
+    ("A straight beats three of a kind", test_18),
+    ("Aces can end a straight (10 J Q K A)", test_19),
+    ("Aces can start a straight (A 2 3 4 5)", test_20),
+    ("Aces cannot be in the middle of a straight (Q K A 2 3)", test_21),
+    ("Both hands with a straight, tie goes to highest ranked card", test_22),
+    ("Even though an ace is usually high, a 5-high straight is the lowest-scoring straight", test_23),
+    ("Flush beats a straight", test_24),
+    ("Both hands have a flush, tie goes to high card, down to the last one if necessary", test_25),
+    ("Full house beats a flush", test_26),
+    ("Both hands have a full house, tie goes to highest-ranked triplet", test_27),
+    ("With multiple decks, both hands have a full house with the same triplet, tie goes to the pair", test_28),
+    ("Four of a kind beats a full house", test_29),
+    ("Both hands have four of a kind, tie goes to high quad", test_30),
+    ("With multiple decks, both hands with identical four of a kind, tie determined by kicker", test_31),
+    ("Straight flush beats four of a kind", test_32),
+    ("Aces can end a straight flush (10 J Q K A)", test_33),
+    ("Aces can start a straight flush (A 2 3 4 5)", test_34),
+    ("Aces cannot be in the middle of a straight flush (Q K A 2 3)", test_35),
+    ("Both hands have a straight flush, tie goes to highest-ranked card", test_36),
+    ("Even though an ace is usually high, a 5-high straight flush is the lowest-scoring straight flush", test_37)
+]

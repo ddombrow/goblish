@@ -1,0 +1,30 @@
+// The first row, and then what's left, turned to the left.
+let spiral_matrix size =
+    let rec go from width height =
+        if height = 0 then []
+        else
+            let inner = go (from + width) (height - 1) width
+            let turned = List.range 0 (height - 1) |> List.map (fun y ->
+                List.range 0 width |> List.map (fun x ->
+                    List.get x inner |> Option.bind (List.get (height - 2 - y)) |> Option.default 0))
+            List.range from (from + width) :: List.rev (List.map List.rev turned)
+    go 1 size size
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = spiral_matrix 0 = []
+let test_2 () = spiral_matrix 1 = [[1]]
+let test_3 () = spiral_matrix 2 = [[1, 2], [4, 3]]
+let test_4 () = spiral_matrix 3 = [[1, 2, 3], [8, 9, 4], [7, 6, 5]]
+let test_5 () = spiral_matrix 4 = [[1, 2, 3, 4], [12, 13, 14, 5], [11, 16, 15, 6], [10, 9, 8, 7]]
+let test_6 () =
+    spiral_matrix 5 = [[1, 2, 3, 4, 5], [16, 17, 18, 19, 6], [15, 24, 25, 20, 7], [14, 23, 22, 21, 8], [13, 12, 11, 10, 9]]
+
+let tests = [
+    ("Empty spiral", test_1),
+    ("Trivial spiral", test_2),
+    ("Spiral of size 2", test_3),
+    ("Spiral of size 3", test_4),
+    ("Spiral of size 4", test_5),
+    ("Spiral of size 5", test_6)
+]

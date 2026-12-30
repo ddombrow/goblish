@@ -1,0 +1,105 @@
+type Direction = North | East | South | West
+
+type Robot = { direction: Direction, position: Int * Int }
+
+let create direction position = { direction = direction, position = position }
+
+let right direction =
+    match direction with
+    | North -> East
+    | East -> South
+    | South -> West
+    | West -> North
+
+let advance robot =
+    let (x, y) = robot.position
+    let position =
+        match robot.direction with
+        | North -> (x, y + 1)
+        | East -> (x + 1, y)
+        | South -> (x, y - 1)
+        | West -> (x - 1, y)
+    { robot with position = position }
+
+let step robot instruction =
+    match instruction with
+    | "R" -> { robot with direction = right robot.direction }
+    | "L" -> { robot with direction = right (right (right robot.direction)) }
+    | "A" -> advance robot
+    | _ -> robot
+
+let move instructions robot = Str.split "" instructions |> List.fold step robot
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = create North (0, 0) = create North (0, 0)
+let test_2 () = create South (-1, -1) = create South (-1, -1)
+let test_3 () =
+    let robot = create North (0, 0)
+    move "R" robot = create East (0, 0)
+let test_4 () =
+    let robot = create East (0, 0)
+    move "R" robot = create South (0, 0)
+let test_5 () =
+    let robot = create South (0, 0)
+    move "R" robot = create West (0, 0)
+let test_6 () =
+    let robot = create West (0, 0)
+    move "R" robot = create North (0, 0)
+let test_7 () =
+    let robot = create North (0, 0)
+    move "L" robot = create West (0, 0)
+let test_8 () =
+    let robot = create West (0, 0)
+    move "L" robot = create South (0, 0)
+let test_9 () =
+    let robot = create South (0, 0)
+    move "L" robot = create East (0, 0)
+let test_10 () =
+    let robot = create East (0, 0)
+    move "L" robot = create North (0, 0)
+let test_11 () =
+    let robot = create North (0, 0)
+    move "A" robot = create North (0, 1)
+let test_12 () =
+    let robot = create South (0, 0)
+    move "A" robot = create South (0, -1)
+let test_13 () =
+    let robot = create East (0, 0)
+    move "A" robot = create East (1, 0)
+let test_14 () =
+    let robot = create West (0, 0)
+    move "A" robot = create West (-1, 0)
+let test_15 () =
+    let robot = create North (7, 3)
+    move "RAALAL" robot = create West (9, 4)
+let test_16 () =
+    let robot = create North (0, 0)
+    move "LAAARALA" robot = create West (-4, 1)
+let test_17 () =
+    let robot = create East (2, -7)
+    move "RRAAAAALA" robot = create South (-3, -8)
+let test_18 () =
+    let robot = create South (8, 4)
+    move "LAAARRRALLLL" robot = create North (11, 5)
+
+let tests = [
+    ("At origin facing north", test_1),
+    ("At negative position facing south", test_2),
+    ("Changes north to east", test_3),
+    ("Changes east to south", test_4),
+    ("Changes south to west", test_5),
+    ("Changes west to north", test_6),
+    ("Changes north to west", test_7),
+    ("Changes west to south", test_8),
+    ("Changes south to east", test_9),
+    ("Changes east to north", test_10),
+    ("Facing north increments Y", test_11),
+    ("Facing south decrements Y", test_12),
+    ("Facing east increments X", test_13),
+    ("Facing west decrements X", test_14),
+    ("Moving east and north from README", test_15),
+    ("Moving west and north", test_16),
+    ("Moving west and south", test_17),
+    ("Moving east and north", test_18)
+]

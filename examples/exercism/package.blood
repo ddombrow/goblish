@@ -1,0 +1,7 @@
+/// Exercises from Exercism's F# track, solved in Heme. The tests are theirs: see `LICENSE`.
+Package {
+    name: "exercism"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: "../../heme" } }]
+    test_caps: [.Fs]
+}

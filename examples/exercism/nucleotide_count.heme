@@ -1,0 +1,31 @@
+let none = Map.of_list [("A", 0), ("C", 0), ("G", 0), ("T", 0)]
+
+let nucleotide_counts strand =
+    Str.split "" strand |> List.fold (fun counts c ->
+        counts |> Option.bind (fun map -> Map.get c map |> Option.map (fun n -> Map.set c (n + 1) map))) (Some none)
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let strand = ""
+    nucleotide_counts strand = ([("A", 0), ("C", 0), ("G", 0), ("T", 0)] |> Map.of_list |> Some)
+let test_2 () =
+    let strand = "G"
+    nucleotide_counts strand = ([("A", 0), ("C", 0), ("G", 1), ("T", 0)] |> Map.of_list |> Some)
+let test_3 () =
+    let strand = "GGGGGGG"
+    nucleotide_counts strand = ([("A", 0), ("C", 0), ("G", 7), ("T", 0)] |> Map.of_list |> Some)
+let test_4 () =
+    let strand = "AGCTTTTCATTCTGACTGCAACGGGCAATATGTCTCTGTGTGGATTAAAAAAAGAGTGTCTGATAGCAGC"
+    nucleotide_counts strand = ([("A", 20), ("C", 12), ("G", 17), ("T", 21)] |> Map.of_list |> Some)
+let test_5 () =
+    let strand = "AGXXACT"
+    nucleotide_counts strand = None
+
+let tests = [
+    ("Empty strand", test_1),
+    ("Can count one nucleotide in single-character input", test_2),
+    ("Strand with repeated nucleotide", test_3),
+    ("Strand with multiple nucleotides", test_4),
+    ("Strand with invalid nucleotides", test_5)
+]

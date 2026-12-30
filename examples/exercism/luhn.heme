@@ -1,0 +1,56 @@
+let double n = if n > 4 then n * 2 - 9 else n * 2
+
+let valid number =
+    let digits = Str.replace " " "" number |> Str.split "" |> List.map Int.parse |> List.rev
+    let value i digit = digit |> Option.map (if i % 2 = 1 then double else (fun n -> n)) |> Option.default 0
+    List.len digits > 1 && List.all Option.is_some digits && List.sum (List.mapi value digits) % 10 = 0
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = not (valid "1")
+let test_2 () = not (valid "0")
+let test_3 () = valid "059"
+let test_4 () = valid "59"
+let test_5 () = valid "055 444 285"
+let test_6 () = not (valid "055 444 286")
+let test_7 () = not (valid "8273 1232 7352 0569")
+let test_8 () = not (valid "1 2345 6789 1234 5678 9012")
+let test_9 () = not (valid "1 2345 6789 1234 5678 9013")
+let test_10 () = valid "095 245 88"
+let test_11 () = valid "234 567 891 234"
+let test_12 () = not (valid "059a")
+let test_13 () = not (valid "055-444-285")
+let test_14 () = not (valid "055# 444$ 285")
+let test_15 () = not (valid " 0")
+let test_16 () = valid "0000 0"
+let test_17 () = valid "091"
+let test_18 () = valid "9999999999 9999999999 9999999999 9999999999"
+let test_19 () = valid "109"
+let test_20 () = not (valid "055b 444 285")
+let test_21 () = not (valid ":9")
+let test_22 () = not (valid "59%59")
+
+let tests = [
+    ("Single digit strings can not be valid", test_1),
+    ("A single zero is invalid", test_2),
+    ("A simple valid SIN that remains valid if reversed", test_3),
+    ("A simple valid SIN that becomes invalid if reversed", test_4),
+    ("A valid Canadian SIN", test_5),
+    ("Invalid Canadian SIN", test_6),
+    ("Invalid credit card", test_7),
+    ("Invalid long number with an even remainder", test_8),
+    ("Invalid long number with a remainder divisible by 5", test_9),
+    ("Valid number with an even number of digits", test_10),
+    ("Valid number with an odd number of spaces", test_11),
+    ("Valid strings with a non-digit added at the end become invalid", test_12),
+    ("Valid strings with punctuation included become invalid", test_13),
+    ("Valid strings with symbols included become invalid", test_14),
+    ("Single zero with space is invalid", test_15),
+    ("More than a single zero is valid", test_16),
+    ("Input digit 9 is correctly converted to output digit 9", test_17),
+    ("Very long input is valid", test_18),
+    ("Valid luhn with an odd number of digits and non zero first digit", test_19),
+    ("Using ascii value for non-doubled non-digit isn't allowed", test_20),
+    ("Using ascii value for doubled non-digit isn't allowed", test_21),
+    ("Non-numeric, non-space char in the middle with a sum that's divisible by 10 isn't allowed", test_22)
+]

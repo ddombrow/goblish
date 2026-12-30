@@ -1,0 +1,29 @@
+let transform by_score =
+    by_score
+    |> List.flat_map (fun (score, letters) -> List.map (fun letter -> (Str.to_lower letter, score)) letters)
+    |> Map.of_list
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let letters_by_score = [(1, ["A"])]
+    transform letters_by_score = ([("a", 1)] |> Map.of_list)
+let test_2 () =
+    let letters_by_score = [(1, ["A", "E", "I", "O", "U"])]
+    transform letters_by_score = ([("a", 1), ("e", 1), ("i", 1), ("o", 1), ("u", 1)] |> Map.of_list)
+let test_3 () =
+    let letters_by_score = [(1, ["A", "E"]), (2, ["D", "G"])]
+    transform letters_by_score = ([("a", 1), ("d", 2), ("e", 1), ("g", 2)] |> Map.of_list)
+let test_4 () =
+    let letters_by_score = [(1, ["A", "E", "I", "O", "U", "L", "N", "R", "S", "T"]), (2, ["D", "G"]), (3, ["B", "C", "M",
+        "P"]), (4, ["F", "H", "V", "W", "Y"]), (5, ["K"]), (8, ["J", "X"]), (10, ["Q", "Z"])]
+    transform letters_by_score = ([("a", 1), ("b", 3), ("c", 3), ("d", 2), ("e", 1), ("f", 4), ("g", 2), ("h", 4), ("i",
+        1), ("j", 8), ("k", 5), ("l", 1), ("m", 3), ("n", 1), ("o", 1), ("p", 3), ("q", 10), ("r", 1), ("s", 1), ("t",
+        1), ("u", 1), ("v", 4), ("w", 4), ("x", 8), ("y", 4), ("z", 10)] |> Map.of_list)
+
+let tests = [
+    ("Single letter", test_1),
+    ("Single score with multiple letters", test_2),
+    ("Multiple scores with multiple letters", test_3),
+    ("Multiple scores with differing numbers of letters", test_4)
+]

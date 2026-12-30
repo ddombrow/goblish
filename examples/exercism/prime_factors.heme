@@ -1,0 +1,37 @@
+let factors number =
+    let rec go divisor n =
+        if n = 1 then []
+        else if divisor * divisor > n then [n]
+        else if n % divisor = 0 then divisor :: go divisor (n / divisor)
+        else go (divisor + 1) n
+    go 2 number
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = factors 1 = []
+let test_2 () = factors 2 = [2]
+let test_3 () = factors 3 = [3]
+let test_4 () = factors 9 = [3, 3]
+let test_5 () = factors 4 = [2, 2]
+let test_6 () = factors 8 = [2, 2, 2]
+let test_7 () = factors 27 = [3, 3, 3]
+let test_8 () = factors 625 = [5, 5, 5, 5]
+let test_9 () = factors 6 = [2, 3]
+let test_10 () = factors 12 = [2, 2, 3]
+let test_11 () = factors 901255 = [5, 17, 23, 461]
+let test_12 () = factors 93819012551 = [11, 9539, 894119]
+
+let tests = [
+    ("No factors", test_1),
+    ("Prime number", test_2),
+    ("Another prime number", test_3),
+    ("Square of a prime", test_4),
+    ("Product of first prime", test_5),
+    ("Cube of a prime", test_6),
+    ("Product of second prime", test_7),
+    ("Product of third prime", test_8),
+    ("Product of first and second prime", test_9),
+    ("Product of primes and non-primes", test_10),
+    ("Product of primes", test_11),
+    ("Factors include a large prime", test_12)
+]

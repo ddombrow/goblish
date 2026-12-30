@@ -1,0 +1,64 @@
+let is_digit c = Option.is_some (Int.parse c)
+let is_letter c = Str.to_upper c <> Str.to_lower c
+
+let clean input =
+    let chars = Str.split "" input
+    let digits = List.filter is_digit chars
+    let start = List.len digits - 10
+    let exchange_error name at =
+        match List.get (start + at) digits with
+        | Some "0" -> Some $"{name} code cannot start with zero"
+        | Some "1" -> Some $"{name} code cannot start with one"
+        | _ -> None
+    let has_other = List.any (fun c -> not (is_digit c || Str.contains c " ()+-.")) chars
+    if List.any is_letter chars then Error "letters not permitted"
+    else if has_other then Error "punctuations not permitted"
+    else if start < 0 then Error "must not be fewer than 10 digits"
+    else if start > 1 then Error "must not be greater than 11 digits"
+    else if start = 1 && List.first digits <> Some "1" then Error "11 digits must start with 1"
+    else
+        match (exchange_error "area" 0, exchange_error "exchange" 3) with
+        | (Some why, _) | (None, Some why) -> Error why
+        | _ -> List.drop start digits |> Str.concat |> Int.parse |> Option.default 0 |> Ok
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = clean "(223) 456-7890" = Ok 2234567890
+let test_2 () = clean "223.456.7890" = Ok 2234567890
+let test_3 () = clean "223 456   7890   " = Ok 2234567890
+let test_4 () = clean "123456789" = Error "must not be fewer than 10 digits"
+let test_5 () = clean "22234567890" = Error "11 digits must start with 1"
+let test_6 () = clean "12234567890" = Ok 2234567890
+let test_7 () = clean "+1 (223) 456-7890" = Ok 2234567890
+let test_8 () = clean "321234567890" = Error "must not be greater than 11 digits"
+let test_9 () = clean "523-abc-7890" = Error "letters not permitted"
+let test_10 () = clean "523-@:!-7890" = Error "punctuations not permitted"
+let test_11 () = clean "(023) 456-7890" = Error "area code cannot start with zero"
+let test_12 () = clean "(123) 456-7890" = Error "area code cannot start with one"
+let test_13 () = clean "(223) 056-7890" = Error "exchange code cannot start with zero"
+let test_14 () = clean "(223) 156-7890" = Error "exchange code cannot start with one"
+let test_15 () = clean "1 (023) 456-7890" = Error "area code cannot start with zero"
+let test_16 () = clean "1 (123) 456-7890" = Error "area code cannot start with one"
+let test_17 () = clean "1 (223) 056-7890" = Error "exchange code cannot start with zero"
+let test_18 () = clean "1 (223) 156-7890" = Error "exchange code cannot start with one"
+
+let tests = [
+    ("Cleans the number", test_1),
+    ("Cleans numbers with dots", test_2),
+    ("Cleans numbers with multiple spaces", test_3),
+    ("Invalid when 9 digits", test_4),
+    ("Invalid when 11 digits does not start with a 1", test_5),
+    ("Valid when 11 digits and starting with 1", test_6),
+    ("Valid when 11 digits and starting with 1 even with punctuation", test_7),
+    ("Invalid when more than 11 digits", test_8),
+    ("Invalid with letters", test_9),
+    ("Invalid with punctuations", test_10),
+    ("Invalid if area code starts with 0", test_11),
+    ("Invalid if area code starts with 1", test_12),
+    ("Invalid if exchange code starts with 0", test_13),
+    ("Invalid if exchange code starts with 1", test_14),
+    ("Invalid if area code starts with 0 on valid 11-digit number", test_15),
+    ("Invalid if area code starts with 1 on valid 11-digit number", test_16),
+    ("Invalid if exchange code starts with 0 on valid 11-digit number", test_17),
+    ("Invalid if exchange code starts with 1 on valid 11-digit number", test_18)
+]

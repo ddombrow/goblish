@@ -1,0 +1,24 @@
+let steps number =
+    let rec go count n =
+        if n = 1 then Some count
+        else if n % 2 = 0 then go (count + 1) (n / 2)
+        else go (count + 1) (n * 3 + 1)
+    if number < 1 then None else go 0 number
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = steps 1 = Some 0
+let test_2 () = steps 16 = Some 4
+let test_3 () = steps 12 = Some 9
+let test_4 () = steps 1000000 = Some 152
+let test_5 () = steps 0 = None
+let test_6 () = steps -15 = None
+
+let tests = [
+    ("Zero steps for one", test_1),
+    ("Divide if even", test_2),
+    ("Even and odd steps", test_3),
+    ("Large number of even and odd steps", test_4),
+    ("Zero is an error", test_5),
+    ("Negative value is an error", test_6)
+]

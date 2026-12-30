@@ -1,0 +1,108 @@
+type Die = One | Two | Three | Four | Five | Six
+
+type Category =
+    | Ones
+    | Twos
+    | Threes
+    | Fours
+    | Fives
+    | Sixes
+    | FullHouse
+    | FourOfAKind
+    | LittleStraight
+    | BigStraight
+    | Choice
+    | Yacht
+
+let pips die =
+    match die with
+    | One -> 1
+    | Two -> 2
+    | Three -> 3
+    | Four -> 4
+    | Five -> 5
+    | Six -> 6
+
+let score category dice =
+    let dice = List.map pips dice |> List.sort
+    let count n = List.len (List.filter (fun d -> d = n) dice)
+    let only n = n * count n
+    // How often each number is there, the fewest first.
+    let counts = List.range 1 7 |> List.map count |> List.filter (fun n -> n > 0) |> List.sort
+    match category with
+    | Ones -> only 1
+    | Twos -> only 2
+    | Threes -> only 3
+    | Fours -> only 4
+    | Fives -> only 5
+    | Sixes -> only 6
+    | FullHouse -> if counts = [2, 3] then List.sum dice else 0
+    | FourOfAKind -> 4 * (List.range 1 7 |> List.find (fun n -> count n >= 4) |> Option.default 0)
+    | LittleStraight -> if dice = [1, 2, 3, 4, 5] then 30 else 0
+    | BigStraight -> if dice = [2, 3, 4, 5, 6] then 30 else 0
+    | Choice -> List.sum dice
+    | Yacht -> if List.len counts = 1 then 50 else 0
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = score Yacht [Five, Five, Five, Five, Five] = 50
+let test_2 () = score Yacht [One, Three, Three, Two, Five] = 0
+let test_3 () = score Ones [One, One, One, Three, Five] = 3
+let test_4 () = score Ones [Three, One, One, Five, One] = 3
+let test_5 () = score Ones [Four, Three, Six, Five, Five] = 0
+let test_6 () = score Twos [Two, Three, Four, Five, Six] = 2
+let test_7 () = score Fours [One, Four, One, Four, One] = 8
+let test_8 () = score Threes [Three, Three, Three, Three, Three] = 15
+let test_9 () = score Fives [Three, Three, Three, Three, Three] = 0
+let test_10 () = score Fives [One, Five, Three, Five, Three] = 10
+let test_11 () = score Sixes [Two, Three, Four, Five, Six] = 6
+let test_12 () = score FullHouse [Two, Two, Four, Four, Four] = 16
+let test_13 () = score FullHouse [Five, Three, Three, Five, Three] = 19
+let test_14 () = score FullHouse [Two, Two, Four, Four, Five] = 0
+let test_15 () = score FullHouse [One, Four, Four, Four, Four] = 0
+let test_16 () = score FullHouse [Two, Two, Two, Two, Two] = 0
+let test_17 () = score FourOfAKind [Six, Six, Four, Six, Six] = 24
+let test_18 () = score FourOfAKind [Three, Three, Three, Three, Three] = 12
+let test_19 () = score FourOfAKind [Three, Three, Three, Five, Five] = 0
+let test_20 () = score LittleStraight [Three, Five, Four, One, Two] = 30
+let test_21 () = score BigStraight [One, Two, Three, Four, Five] = 0
+let test_22 () = score LittleStraight [One, One, Two, Three, Four] = 0
+let test_23 () = score LittleStraight [One, Two, Three, Four, Six] = 0
+let test_24 () = score LittleStraight [One, One, Three, Four, Five] = 0
+let test_25 () = score BigStraight [Four, Six, Two, Five, Three] = 30
+let test_26 () = score LittleStraight [Six, Five, Four, Three, Two] = 0
+let test_27 () = score BigStraight [Six, Five, Four, Three, One] = 0
+let test_28 () = score Choice [Three, Three, Five, Six, Six] = 23
+let test_29 () = score Choice [Two, Two, Two, Two, Two] = 10
+
+let tests = [
+    ("Yacht", test_1),
+    ("Not Yacht", test_2),
+    ("Ones", test_3),
+    ("Ones, out of order", test_4),
+    ("No ones", test_5),
+    ("Twos", test_6),
+    ("Fours", test_7),
+    ("Yacht counted as threes", test_8),
+    ("Yacht of 3s counted as fives", test_9),
+    ("Fives", test_10),
+    ("Sixes", test_11),
+    ("Full house two small, three big", test_12),
+    ("Full house three small, two big", test_13),
+    ("Two pair is not a full house", test_14),
+    ("Four of a kind is not a full house", test_15),
+    ("Yacht is not a full house", test_16),
+    ("Four of a Kind", test_17),
+    ("Yacht can be scored as Four of a Kind", test_18),
+    ("Full house is not Four of a Kind", test_19),
+    ("Little Straight", test_20),
+    ("Little Straight as Big Straight", test_21),
+    ("Four in order but not a little straight", test_22),
+    ("No pairs but not a little straight", test_23),
+    ("Minimum is 1, maximum is 5, but not a little straight", test_24),
+    ("Big Straight", test_25),
+    ("Big Straight as little straight", test_26),
+    ("No pairs but not a big straight", test_27),
+    ("Choice", test_28),
+    ("Yacht as choice", test_29)
+]

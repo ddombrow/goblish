@@ -1,0 +1,57 @@
+let value i c =
+    match Int.parse c with
+    | Some n -> Some n
+    | None -> if c = "X" && i = 9 then Some 10 else None
+
+let is_valid isbn =
+    let digits = Str.replace "-" "" isbn |> Str.split "" |> List.mapi value |> List.filter_map (fun v -> v)
+    let is_all = List.len digits = 10 && Str.len (Str.replace "-" "" isbn) = 10
+    is_all && List.sum (List.mapi (fun i d -> (10 - i) * d) digits) % 11 = 0
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = is_valid "3-598-21508-8"
+let test_2 () = not (is_valid "3-598-21508-9")
+let test_3 () = is_valid "3-598-21507-X"
+let test_4 () = not (is_valid "3-598-21507-A")
+let test_5 () = not (is_valid "4-598-21507-B")
+let test_6 () = not (is_valid "3-598-P1581-X")
+let test_7 () = not (is_valid "3-598-2X507-9")
+let test_8 () = not (is_valid "3-598-21508-96")
+let test_9 () = not (is_valid "3-598-2X507-5")
+let test_10 () = is_valid "3598215088"
+let test_11 () = is_valid "359821507X"
+let test_12 () = not (is_valid "359821507")
+let test_13 () = not (is_valid "3598215078X")
+let test_14 () = not (is_valid "00")
+let test_15 () = not (is_valid "3-598-21507")
+let test_16 () = not (is_valid "3-598-21515-X")
+let test_17 () = not (is_valid "")
+let test_18 () = not (is_valid "134456729")
+let test_19 () = not (is_valid "3132P34035")
+let test_20 () = not (is_valid "3598P215088")
+let test_21 () = not (is_valid "98245726788")
+
+let tests = [
+    ("Valid isbn", test_1),
+    ("Invalid isbn check digit", test_2),
+    ("Valid isbn with a check digit of 10", test_3),
+    ("Check digit is a character other than X", test_4),
+    ("Invalid check digit in isbn is not treated as zero", test_5),
+    ("Invalid character in isbn is not treated as zero", test_6),
+    ("X is only valid as a check digit", test_7),
+    ("Only one check digit is allowed", test_8),
+    ("X is not substituted by the value 10", test_9),
+    ("Valid isbn without separating dashes", test_10),
+    ("Isbn without separating dashes and X as check digit", test_11),
+    ("Isbn without check digit and dashes", test_12),
+    ("Too long isbn and no dashes", test_13),
+    ("Too short isbn", test_14),
+    ("Isbn without check digit", test_15),
+    ("Check digit of X should not be used for 0", test_16),
+    ("Empty isbn", test_17),
+    ("Input is 9 characters", test_18),
+    ("Invalid characters are not ignored after checking length", test_19),
+    ("Invalid characters are not ignored before checking length", test_20),
+    ("Input is too long but contains a valid isbn", test_21)
+]

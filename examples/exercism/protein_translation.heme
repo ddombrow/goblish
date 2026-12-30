@@ -1,0 +1,75 @@
+let protein codon =
+    match codon with
+    | "AUG" -> Some "Methionine"
+    | "UUU" | "UUC" -> Some "Phenylalanine"
+    | "UUA" | "UUG" -> Some "Leucine"
+    | "UCU" | "UCC" | "UCA" | "UCG" -> Some "Serine"
+    | "UAU" | "UAC" -> Some "Tyrosine"
+    | "UGU" | "UGC" -> Some "Cysteine"
+    | "UGG" -> Some "Tryptophan"
+    | _ -> None
+
+let rec proteins rna =
+    match protein (Str.take 3 rna) with
+    | Some name -> name :: proteins (Str.drop 3 rna)
+    | None -> []
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = proteins "" = []
+let test_2 () = proteins "AUG" = ["Methionine"]
+let test_3 () = proteins "UUU" = ["Phenylalanine"]
+let test_4 () = proteins "UUC" = ["Phenylalanine"]
+let test_5 () = proteins "UUA" = ["Leucine"]
+let test_6 () = proteins "UUG" = ["Leucine"]
+let test_7 () = proteins "UCU" = ["Serine"]
+let test_8 () = proteins "UCC" = ["Serine"]
+let test_9 () = proteins "UCA" = ["Serine"]
+let test_10 () = proteins "UCG" = ["Serine"]
+let test_11 () = proteins "UAU" = ["Tyrosine"]
+let test_12 () = proteins "UAC" = ["Tyrosine"]
+let test_13 () = proteins "UGU" = ["Cysteine"]
+let test_14 () = proteins "UGC" = ["Cysteine"]
+let test_15 () = proteins "UGG" = ["Tryptophan"]
+let test_16 () = proteins "UAA" = []
+let test_17 () = proteins "UAG" = []
+let test_18 () = proteins "UGA" = []
+let test_19 () = proteins "UUUUUU" = ["Phenylalanine", "Phenylalanine"]
+let test_20 () = proteins "UUAUUG" = ["Leucine", "Leucine"]
+let test_21 () = proteins "AUGUUUUGG" = ["Methionine", "Phenylalanine", "Tryptophan"]
+let test_22 () = proteins "UAGUGG" = []
+let test_23 () = proteins "UGGUAG" = ["Tryptophan"]
+let test_24 () = proteins "AUGUUUUAA" = ["Methionine", "Phenylalanine"]
+let test_25 () = proteins "UGGUAGUGG" = ["Tryptophan"]
+let test_26 () = proteins "UGGUGUUAUUAAUGGUUU" = ["Tryptophan", "Cysteine", "Tyrosine"]
+let test_27 () = proteins "AUGAUG" = ["Methionine", "Methionine"]
+
+let tests = [
+    ("Empty RNA sequence results in no proteins", test_1),
+    ("Methionine RNA sequence", test_2),
+    ("Phenylalanine RNA sequence 1", test_3),
+    ("Phenylalanine RNA sequence 2", test_4),
+    ("Leucine RNA sequence 1", test_5),
+    ("Leucine RNA sequence 2", test_6),
+    ("Serine RNA sequence 1", test_7),
+    ("Serine RNA sequence 2", test_8),
+    ("Serine RNA sequence 3", test_9),
+    ("Serine RNA sequence 4", test_10),
+    ("Tyrosine RNA sequence 1", test_11),
+    ("Tyrosine RNA sequence 2", test_12),
+    ("Cysteine RNA sequence 1", test_13),
+    ("Cysteine RNA sequence 2", test_14),
+    ("Tryptophan RNA sequence", test_15),
+    ("STOP codon RNA sequence 1", test_16),
+    ("STOP codon RNA sequence 2", test_17),
+    ("STOP codon RNA sequence 3", test_18),
+    ("Sequence of two protein codons translates into proteins", test_19),
+    ("Sequence of two different protein codons translates into proteins", test_20),
+    ("Translate RNA strand into correct protein list", test_21),
+    ("Translation stops if STOP codon at beginning of sequence", test_22),
+    ("Translation stops if STOP codon at end of two-codon sequence", test_23),
+    ("Translation stops if STOP codon at end of three-codon sequence", test_24),
+    ("Translation stops if STOP codon in middle of three-codon sequence", test_25),
+    ("Translation stops if STOP codon in middle of six-codon sequence", test_26),
+    ("Sequence of two non-STOP codons does not translate to a STOP codon", test_27)
+]

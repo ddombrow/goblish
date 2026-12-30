@@ -1,0 +1,87 @@
+let shorter a b =
+    match (a, b) with
+    | (None, other) | (other, None) -> other
+    | (Some x, Some y) -> if List.len y < List.len x then b else a
+
+// The best for each amount from 0 on, so each only looks at those before it.
+let find_fewest_coins coins target =
+    if target < 0 then None
+    else
+        let mut best = [Some []]
+        for amount in List.range 1 (target + 1) do
+            let known = best
+            let ways = coins |> List.filter (fun coin -> coin <= amount) |> List.map (fun coin ->
+                List.get (amount - coin) known |> Option.default None |> Option.map (fun rest -> coin :: rest))
+            best <- List.push (List.fold shorter None ways) best
+        List.get target best |> Option.default None |> Option.map List.sort
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () =
+    let coins = [1, 5, 10, 25]
+    let target = 1
+    find_fewest_coins coins target = Some [1]
+let test_2 () =
+    let coins = [1, 5, 10, 25, 100]
+    let target = 25
+    find_fewest_coins coins target = Some [25]
+let test_3 () =
+    let coins = [1, 5, 10, 25, 100]
+    let target = 15
+    find_fewest_coins coins target = Some [5, 10]
+let test_4 () =
+    let coins = [1, 4, 15, 20, 50]
+    let target = 23
+    find_fewest_coins coins target = Some [4, 4, 15]
+let test_5 () =
+    let coins = [1, 5, 10, 21, 25]
+    let target = 63
+    find_fewest_coins coins target = Some [21, 21, 21]
+let test_6 () =
+    let coins = [1, 2, 5, 10, 20, 50, 100]
+    let target = 999
+    find_fewest_coins coins target = Some [2, 2, 5, 20, 20, 50, 100, 100, 100, 100, 100, 100, 100, 100, 100]
+let test_7 () =
+    let coins = [2, 5, 10, 20, 50]
+    let target = 21
+    find_fewest_coins coins target = Some [2, 2, 2, 5, 10]
+let test_8 () =
+    let coins = [4, 5]
+    let target = 27
+    find_fewest_coins coins target = Some [4, 4, 4, 5, 5, 5]
+let test_9 () =
+    let coins = [1, 10, 11]
+    let target = 20
+    find_fewest_coins coins target = Some [10, 10]
+let test_10 () =
+    let coins = [1, 5, 10, 21, 25]
+    let target = 0
+    find_fewest_coins coins target = Some []
+let test_11 () =
+    let coins = [5, 10]
+    let target = 3
+    find_fewest_coins coins target = None
+let test_12 () =
+    let coins = [5, 10]
+    let target = 94
+    find_fewest_coins coins target = None
+let test_13 () =
+    let coins = [1, 2, 5]
+    let target = -5
+    find_fewest_coins coins target = None
+
+let tests = [
+    ("Change for 1 cent", test_1),
+    ("Single coin change", test_2),
+    ("Multiple coin change", test_3),
+    ("Change with Lilliputian Coins", test_4),
+    ("Change with Lower Elbonia Coins", test_5),
+    ("Large target values", test_6),
+    ("Possible change without unit coins available", test_7),
+    ("Another possible change without unit coins available", test_8),
+    ("A greedy approach is not optimal", test_9),
+    ("No coins make 0 change", test_10),
+    ("Error testing for change smaller than the smallest of coins", test_11),
+    ("Error if no combination can add up to target", test_12),
+    ("Cannot find negative change values", test_13)
+]

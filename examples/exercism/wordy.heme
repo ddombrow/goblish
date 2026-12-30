@@ -1,0 +1,74 @@
+let rec go sum words =
+    let next f n rest = Int.parse n |> Option.bind (fun n -> go (f sum n) rest)
+    match words with
+    | [] -> Some sum
+    | "plus" :: n :: rest -> next (fun a b -> a + b) n rest
+    | "minus" :: n :: rest -> next (fun a b -> a - b) n rest
+    | "multiplied" :: "by" :: n :: rest -> next (fun a b -> a * b) n rest
+    | "divided" :: "by" :: n :: rest -> next (fun a b -> a / b) n rest
+    | _ -> None
+
+let answer question =
+    match question |> Str.drop_suffix "?" |> Str.split " " with
+    | "What" :: "is" :: first :: rest -> Int.parse first |> Option.bind (fun n -> go n rest)
+    | _ -> None
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = answer "What is 5?" = Some 5
+let test_2 () = answer "What is 0?" = Some 0
+let test_3 () = answer "What is -123?" = Some -123
+let test_4 () = answer "What is 1 plus 1?" = Some 2
+let test_5 () = answer "What is 0 plus 2?" = Some 2
+let test_6 () = answer "What is 3 plus 0?" = Some 3
+let test_7 () = answer "What is 53 plus 2?" = Some 55
+let test_8 () = answer "What is -1 plus -10?" = Some -11
+let test_9 () = answer "What is 123 plus 45678?" = Some 45801
+let test_10 () = answer "What is 4 minus -12?" = Some 16
+let test_11 () = answer "What is -3 multiplied by 25?" = Some -75
+let test_12 () = answer "What is 33 divided by -3?" = Some -11
+let test_13 () = answer "What is 1 plus 1 plus 1?" = Some 3
+let test_14 () = answer "What is 1 plus 5 minus -2?" = Some 8
+let test_15 () = answer "What is 20 minus 4 minus 13?" = Some 3
+let test_16 () = answer "What is 17 minus 6 plus 3?" = Some 14
+let test_17 () = answer "What is 2 multiplied by -2 multiplied by 3?" = Some -12
+let test_18 () = answer "What is -3 plus 7 multiplied by -2?" = Some -8
+let test_19 () = answer "What is -12 divided by 2 divided by -3?" = Some 2
+let test_20 () = answer "What is 52 cubed?" = None
+let test_21 () = answer "Who is the President of the United States?" = None
+let test_22 () = answer "What is 1 plus?" = None
+let test_23 () = answer "What is?" = None
+let test_24 () = answer "What is 1 plus plus 2?" = None
+let test_25 () = answer "What is 1 plus 2 1?" = None
+let test_26 () = answer "What is 1 2 plus?" = None
+let test_27 () = answer "What is plus 1 2?" = None
+
+let tests = [
+    ("Just a number", test_1),
+    ("Just a zero", test_2),
+    ("Just a negative number", test_3),
+    ("Addition", test_4),
+    ("Addition with a left hand zero", test_5),
+    ("Addition with a right hand zero", test_6),
+    ("More addition", test_7),
+    ("Addition with negative numbers", test_8),
+    ("Large addition", test_9),
+    ("Subtraction", test_10),
+    ("Multiplication", test_11),
+    ("Division", test_12),
+    ("Multiple additions", test_13),
+    ("Addition and subtraction", test_14),
+    ("Multiple subtraction", test_15),
+    ("Subtraction then addition", test_16),
+    ("Multiple multiplication", test_17),
+    ("Addition and multiplication", test_18),
+    ("Multiple division", test_19),
+    ("Unknown operation", test_20),
+    ("Non math question", test_21),
+    ("Reject problem missing an operand", test_22),
+    ("Reject problem with no operands or operators", test_23),
+    ("Reject two operations in a row", test_24),
+    ("Reject two numbers in a row", test_25),
+    ("Reject postfix notation", test_26),
+    ("Reject prefix notation", test_27)
+]
