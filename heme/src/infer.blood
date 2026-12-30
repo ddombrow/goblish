@@ -107,6 +107,7 @@ priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> C
             field_slots: Vec.filled(exprs, NONE), init_slots: Vec.filled(exprs, NONE), pat_slots: Vec.filled(pats, NONE), set_binders: Vec.filled(exprs, NONE)
         }
     }
+    c.out.env.own = c.own
     // Without all definitions, most of what could be said would be wrong.
     if c.out.problems.len() == 0 {
         for i in s.imports {
@@ -133,6 +134,7 @@ priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> C
             c.out.problems.push(too_much())
         }
     }
+    c.out.env.own = NONE
     c.out.problems.sort_by { a, b => a.span.from.cmp(b.span.from) }
     c.out.clone()
 }
@@ -838,7 +840,16 @@ priv fn Checker.case_called(mut c: Checker, s: heme.syntax.Script, span: heme.sy
             // Such as one of `Json`, or of a file that isn't mentioned here.
             if p.name == text && t.module != "" { return c.complain_none(span, "there's no case `$text`", if c.out.env.modules.contains(t.module) { "`${t.module}` has one: write `${t.module}.$text`" } else { "it's in `${t.module}`: write `import ${t.module}` at the top" }) }
         } } }
-        c.complain(span, "there's no case `$text`", if c.out.env.type_ids.contains(text) { "`$text` is a type; a record is made with `{ field = value }`" } else { closest(text, known) })
+        let hint = closest(text, known)
+        if c.out.env.type_ids.get_view(text) is .Some(types) {
+            hint = match c.out.env.types[types[types.len() - 1]].shape {
+                .Handle => "`$text` is a type that only the host can make: a script uses those it's given"
+                .Record => "`$text` is a type; a record is made with `{ field = value }`"
+                .Union => "`$text` is a type; a value is made with one of its cases"
+                .Base => "`$text` is a type"
+            }
+        }
+        c.complain(span, "there's no case `$text`", hint)
         return .None
     }
     let last = ids[ids.len() - 1]

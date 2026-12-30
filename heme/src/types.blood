@@ -91,6 +91,8 @@ pub struct Env {
     /// The modules that are files of the script, and those of them that the one that's checked imports.
     pub files: Vec<str> = []
     pub imported: Vec<str> = []
+    /// While a script is checked, types from here on are its own.
+    pub own: u32 = NONE
     /// By name, and by module and name.
     pub value_ids: Map<str, u32>
     pub type_ids: Map<str, Vec<u32>>
@@ -647,11 +649,14 @@ priv fn Env.type_called(v: Env, name: str, span: heme.syntax.Span) -> u32 fails 
         let hint = match name { "String" | "string" => "text is `Str`", "Boolean" => "that's `Bool`", "Double" => "that's `Float`", _ => closest(name, known) }
         let missing = v.module_hint(name[0..name.find(".") ?? 0].clone())
         if missing != "" { hint = missing }
+        // Such as one of a file that isn't imported here.
+        for t in v.types { if t.name == name && t.module != "" { hint = "it's in `${t.module}`: write `import ${t.module}` at the top" } }
         fail heme.syntax.Diagnostic { message: "there's no type `$name`", hint, span }
     }
     let last = ids[ids.len() - 1]
-    // A script's own types hide others.
-    if ids.len() > 1 && v.types[last].module != "" && !name.contains(".") {
+    // A script's own types hide others. Of those, one that isn't in a module can't be written in another way.
+    if ids.len() > 1 && last < v.own && v.types[last].module != "" && !name.contains(".") {
+        for i in ids { if v.types[i].module == "" { return i } }
         let all: Vec<str> = []
         for i in ids { all.push("`${v.type_name(i)}`") }
         fail heme.syntax.Diagnostic { message: "there are several types called `$name`", hint: "write one of ${std.text.join(all, ", ")}", span }

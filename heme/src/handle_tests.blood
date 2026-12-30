@@ -54,7 +54,7 @@ test "a script can't make a handle or look into one" {
     provide { Doors() } {
         let host = doors()?
         for (src, want) in [
-            ("let f (d: Door) = $\"{d}\"", "`Door`"), ("let f (d: Door) = d + 1", "Door"), ("let f (d: Door) = d < d", "Door"), ("let f () : Door = 1", "Door"), ("let f () = Door 1", "`Door` is a type")
+            ("let f (d: Door) = $\"{d}\"", "`Door`"), ("let f (d: Door) = d + 1", "Door"), ("let f (d: Door) = d < d", "Door"), ("let f () : Door = 1", "Door"), ("let f () = Door 1", "only the host can make"), ("type R = { a: Int }\nlet f () = R 1", "a record is made with"), ("type U = | A | B\nlet f () = U 1", "one of its cases"), ("let f () = Int 1", "`Int` is a type")
             ("let f (d: Door) = Json.write d", "Door"), ("let f (d: Door) = d.id", "`Door` has no fields"), ("let f (d: House.Key) = Door.number d", "Door"), ("let f () = { id = 1 }", "id"), ("let f (d: Door) = match d with 1 -> 1 | _ -> 2", "Door")
         ] {
             let .Err(all) = host.compile(src) else { assert src == "wrong"; continue }
@@ -72,9 +72,41 @@ test "a script can't make a handle or look into one" {
         let own = compiled(host, "type Door = | Open | Shut\nlet f (d: Door) = d")?
         let given = own.call("f", [door(1)], Limits {}) catch { e => { assert e.fault.kind == .Misuse; Value.Unit } }
         assert given is .Unit
-        for name in ["Door", "House.Key", "Int", "List", "door", "House.", ".Key", "A.b", "A.B.C", ""] {
+        for name in ["Door", "House.Key", "Int", "List", "Db.Int", "My.Option", "Db.Json", "Json", "door", "House.", ".Key", "A.b", "A.B.C", ""] {
             let is_new = try { host.handle(name)?; true } catch { heme.syntax.Diagnostic { .. } => false }
             assert !is_new
         }
+    }
+}
+
+test "types with the same name in several places" {
+    provide { Doors() } {
+        // In any order. The one that isn't in a module is meant if there's nothing before the name.
+        for names in [["Key", "House.Key", "Car.Key"], ["House.Key", "Car.Key", "Key"], ["Car.Key", "Key", "House.Key"]] {
+            let h = Host.new()
+            for name in names { h.handle(name)? }
+            let p = compiled(h, "let f (a: Key) = Debug.show a\nlet g (a: House.Key) = Debug.show a")?
+            assert p.call("f", [.Handle { kind: "Key", id: 1 }], Limits {})?.text() == .Some("<Key>")
+            assert p.call("g", [.Handle { kind: "House.Key", id: 1 }], Limits {})?.text() == .Some("<House.Key>")
+            assert h.compile("let f (a: Key) (b: House.Key) = a = b") is .Err(_)
+            for name in names { assert (try { h.handle(name)?; true } catch { heme.syntax.Diagnostic { .. } => false }) == false }
+        }
+        // Without one of those it has to be said which.
+        let h = Host.new()
+        for name in ["Car.Key", "House.Key"] { h.handle(name)? }
+        let .Err(all) = h.compile("let f (a: Key) = a") else { assert false; return }
+        assert all[0].message.contains("several types") && all[0].hint == "write one of `Car.Key`, `House.Key`"
+        // A file's own types come first, over the host's and those of files it imports, as they do in the script itself.
+        h.handle("Key")?
+        let files = [("A", "type T = | Red\nlet a = Red"), ("B", "import A\ntype T = | Red | Blue\ntype Key = | Small\nlet f (x: T) (k: Key) = match x with Red -> 1 | Blue -> 2\nlet b = f Blue Small")]
+        let .Ok(p) = h.compile_all(files, "import B\nlet main = B.b") else { assert false; return }
+        assert p.call("main", [], Limits {})?.int() == .Some(2)
+        let .Ok(q) = h.compile_all(files, "import B\nlet main (k: Key) = Debug.show k") else { assert false; return }
+        assert q.call("main", [.Handle { kind: "Key", id: 1 }], Limits {})?.text() == .Some("<Key>")
+        // What the host adds after a module has no part in what that module calls its own.
+        assert h.module("Lock", "type Bolt = | In | Out").len() == 0
+        h.handle("Shed.Bolt")?
+        let .Err(two) = h.compile("let f (a: Bolt) = a") else { assert false; return }
+        assert two[0].message.contains("several types")
     }
 }

@@ -22,15 +22,15 @@ let total shapes = shapes |> List.map area |> List.sum
 
 ## Pin a version
 
-In `package.blood` of a program, or with `blood pkg add github:ddombrow/heme@v0.2.0 --path heme`:
+In `package.blood` of a program, or with `blood pkg add github:ddombrow/heme@v0.2.1 --path heme`:
 
 ```blood
 deps: [
-    Dep { name: "heme", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.2.0", path: "heme" }, caps: [] }
+    Dep { name: "heme", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.2.1", path: "heme" }, caps: [] }
     // Only for scripts that wait for several things at once
-    Dep { name: "heme_tasks", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.2.0", path: "tasks" }, caps: [.Clock, .Scheduler] }
+    Dep { name: "heme_tasks", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.2.1", path: "tasks" }, caps: [.Clock, .Scheduler] }
     // Only for programs with an event loop of their own
-    Dep { name: "heme_loop", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.2.0", path: "loop" }, caps: [] }
+    Dep { name: "heme_loop", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.2.1", path: "loop" }, caps: [] }
 ]
 ```
 

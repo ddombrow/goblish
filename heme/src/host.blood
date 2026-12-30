@@ -106,7 +106,9 @@ pub fn Host.handle(mut h: Host, name: str) fails { heme.syntax.Diagnostic } {
     let dot = name.find(".") ?? 0
     let (module, own) = if dot > 0 { (name[0..dot].clone(), name[dot + 1..name.len()].clone()) } else { ("", name.clone()) }
     if !is_module_name(own) || (dot > 0 && !is_module_name(module)) { fail problem("`$name` can't be the name of a type", "such as `Upstream` or `Db.Connection`") }
-    if h.env.type_ids.contains(name) { fail problem("there already is a type `$name`", "") }
+    // Scripts can't have a type of their own that's called like one of the library either.
+    if h.env.type_ids.get_view(own) is .Some(ids) && ids[0] <= heme.check.JSON { fail problem("there already is a type `$own`", "") }
+    for t in h.env.types { if t.name == own && t.module == module { fail problem("there already is a type `$name`", "") } }
     if module != "" { h.env.add_module(module) }
     let _ = h.env.add_type(heme.check.TypeInfo { name: own, module, params: 0, shape: .Handle })
 }

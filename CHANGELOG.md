@@ -3,6 +3,15 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` only fixes things.
 
+## 0.2.1
+
+Fixed:
+- A file can use a type of its own that's called like one of a file it imports.
+- `Host.handle` takes `Key` and `House.Key` in any order, and `Key` in a script is then the first of them. It refuses names of the
+  library's types, such as `Db.Int`, which made `Int` impossible to write.
+- `heme.file_of` with `_` or letters other than A to Z in a name.
+- Better hints for a handle that a script tries to make, and for a type from a file that isn't imported.
+
 ## 0.2.0
 
 For Blood 0.0.28. It also works with 0.0.25.

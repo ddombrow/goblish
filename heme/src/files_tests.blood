@@ -39,7 +39,8 @@ test "a file only sees those it imports" {
     provide { heme.Natives.None } {
         // It's there for `Users`, but this doesn't import it.
         let users = using("Shapes", "let show () = $\"{Shapes.area Shapes.unit}\"")
-        assert together([("Users", users), ("Shapes", SHAPES)], using("Users", "let main = Users.show ()\nlet x = Dot")) == ":3:9 there's no case `Dot` (it's in `Shapes`: write `import Shapes` at the top)"
+        assert together([("Users", users.clone()), ("Shapes", SHAPES)], using("Users", "let main = Users.show ()\nlet x = Dot")) == ":3:9 there's no case `Dot` (it's in `Shapes`: write `import Shapes` at the top)"
+        assert together([("Users", users), ("Shapes", SHAPES)], using("Users", "let main = Users.show ()\nlet f (x: Shape) = x")) == ":3:11 there's no type `Shape` (it's in `Shapes`: write `import Shapes` at the top)"
         for one in ["Shapes.unit", "Shapes.Dot", "fun (s: Shapes.Shape) -> 1", "match 1 with Shapes.Dot -> 1"] {
             assert together([("Shapes", SHAPES)], "let main = $one").ends_with("(write `import Shapes` at the top)")
             assert together([], "let main = $one").ends_with("(if that's a file, write `import Shapes` at the top)")
@@ -83,6 +84,7 @@ test "the host stays as it was, and names of files" {
         assert !host.has_module("Shapes") && host.compile("import Shapes\nlet main = Shapes.unit") is .Err(_)
         assert host.compile_all([("Shapes", "let unit = 2")], "import Shapes\nlet main = Shapes.unit + 1") is .Ok(_)
         assert file_of("Users") == "users.heme" && file_of("UserPages") == "user_pages.heme" && file_of("MyHTTP2") == "my_http2.heme"
+        assert file_of("User_Pages") == "user_pages.heme" && file_of("ÉtéA") == "Été_a.heme" && file_of("") == ".heme"
         assert imports("// import No\nimport A\n\nimport UserPages // import B\nlet a = \"import C\" + D.x\nlet") == ["A", "UserPages"]
         // A long way, and many that need the same ones.
         let files: Vec<(str, str)> = []

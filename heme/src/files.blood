@@ -26,12 +26,16 @@ pub fn imports(src: str) -> Vec<str> {
 /// What the file of a module is called: `user_pages.heme` for `UserPages`.
 pub fn file_of(module: str) -> str {
     let out = ""
+    // What's before this is in `out`.
+    let from = 0u64
     for i in 0..module.len() {
-        let is_upper = module.byte(i) >= 'A' && module.byte(i) <= 'Z'
-        if is_upper && i > 0 && !(module.byte(i - 1) >= 'A' && module.byte(i - 1) <= 'Z') { out.push("_") }
-        out.push(if is_upper { module[i..i + 1].lower() } else { module[i..i + 1].clone() })
+        if !(module.byte(i) >= 'A' && module.byte(i) <= 'Z') { continue }
+        out.push(module[from..i])
+        if i > 0 && module.byte(i - 1) != '_' && !(module.byte(i - 1) >= 'A' && module.byte(i - 1) <= 'Z') { out.push("_") }
+        out.push(module[i..i + 1].lower())
+        from = i + 1
     }
-    "$out.heme"
+    "$out${module[from..module.len()]}.heme"
 }
 
 /// Whether scripts have a module with this name, apart from their own files.
