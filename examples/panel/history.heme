@@ -1,0 +1,43 @@
+// The files that git knows, those whose names have what you type in them, and what git says about the one you're at.
+
+type State = { typed: Str, files: List<Str>, at: Int, of_file: Str, log: List<Str>, said: Str }
+
+let found state =
+    let words = Str.split " " (Str.to_lower state.typed)
+    state.files |> List.filter (fun f -> words |> List.all (fun w -> Str.contains w (Str.to_lower f)))
+
+let git args after = Run ("git", args, fun result state ->
+    match result with
+    | Ok (output: Output) when output.code = 0 -> after (Str.lines output.out) state
+    | Ok output -> ({ state with said = output.err }, [])
+    | Error why -> ({ state with said = why }, []))
+
+// By the time it's there you may be at another file.
+let log_of file = git ["log", "--format=%h %as %s", "-50", "--", file] (fun lines state ->
+    (if state.of_file = file then { state with log = lines } else state, []))
+
+// Asks for the log if this is another file than before.
+let look state = match List.get state.at (found state) with
+    | Some file when file <> state.of_file -> ({ state with of_file = file, log = [] }, [log_of file])
+    | _ -> (state, [])
+
+let on event state = match event with
+    | Key "esc" -> (state, [Close])
+    | Paste text -> look { state with typed = state.typed + text, at = 0 }
+    | Key key ->
+        let typed = Ui.typed key state.typed
+        if typed <> state.typed then look { state with typed = typed, at = 0 }
+        else look { state with at = Ui.pick key (List.len (found state)) state.at }
+
+let view state =
+    let files = found state
+    let note = if state.said = "" then Ui.line Dim $"{List.len files} of {List.len state.files}" else Ui.line Bad state.said
+    Column [
+        Input ("file: ", state.typed),
+        Text [note],
+        Row [Pick (List.map (Ui.line Plain) files, state.at), Text (List.map (Ui.line Plain) state.log)]
+    ]
+
+let plugin (args: List<Str>) =
+    let start = { typed = Str.join " " args, files = [], at = 0, of_file = "", log = [], said = "" }
+    Ui.panel { title = "History", start = (start, [git ["ls-files"] (fun files state -> look { state with files = files })]), view = view, on = on }

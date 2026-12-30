@@ -1,0 +1,13 @@
+/// Panels in the terminal that are scripts, with state of their own, and that can have programs run.
+Package {
+    name: "panel"
+    src: "src"
+    deps: [
+        Dep { name: "heme", source: .Path { path: "heme" } }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    entry: "panel.main"
+    // For the terminal.
+    ffi: Ffi {}
+}

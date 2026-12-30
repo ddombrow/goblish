@@ -1,0 +1,144 @@
+/// A panel that a script makes. There's no input or output in here: it's told what happened, and says what it looks like and which
+/// programs it wants run.
+namespace panel
+
+/// The steps are for one event, and the memory for all that a panel has and needs.
+priv const LIMITS: heme.Limits = heme.Limits { max_steps: 50000000, max_bytes: 134217728 }
+
+/// What's called. A script's `Panel` has functions in it, so only Heme can use one.
+priv const DRIVER: str = """
+let start args = Script.plugin args
+
+let key (p: Panel) name = p.on (Key name)
+let paste (p: Panel) text = p.on (Paste text)
+let finish (p: Panel) id (output: Result<Output, Str>) = p.finish id output
+
+let about (p: Panel) = (p.title, p.is_open, p.asks)
+let view (p: Panel) = p.view ()
+"""
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Plain, Good, Bad, Dim, Strong }
+
+@derive(Eq, Show)
+pub struct Line { text: str, tone: Tone }
+
+/// The same as in `ui.heme`.
+@derive(Eq, Show)
+pub enum View { Text(Vec<Line>), Pick(Vec<Line>, u64), Input(str, str), Row(Vec<View>), Column(Vec<View>) }
+
+/// A program that a panel wants run. `id` is for `Panel.finish`.
+@derive(Eq, Show)
+pub struct Ask { id: i64, program: str, args: Vec<str> }
+
+@derive(Eq, Show)
+pub struct Output { code: i64, out: str, err: str }
+
+pub struct Panel {
+    /// The script, which keeps its panel as `panel`. Only the script knows what's in that.
+    one: heme.Instance
+    title: str = ""
+    is_open: bool = true
+    view: View = .Column([])
+    /// What it wants run since they were last taken.
+    asks: Vec<Ask> = []
+    /// Why the last event was lost, or nothing.
+    trouble: str = ""
+}
+
+pub fn new_host(ui: str) -> Result<heme.Host, str> {
+    let host = heme.Host.new()
+    for d in host.module("Ui", ui) { return .Err(d.render("ui.heme", ui)) }
+    host.expect("plugin", "List<Str> -> Panel") catch { d => return .Err(d.message.clone()) }
+    for d in host.driver(DRIVER) { return .Err(d.render("driver", DRIVER)) }
+    .Ok(move host)
+}
+
+/// Starts the script `src`, or says what's wrong with it.
+pub fn Panel.open(host: heme.Host, name: str, src: str, args: [str]) -> Result<Panel, str> needs { heme.Natives } {
+    let program = match host.compile(src) {
+        .Ok(p) => p.clone()
+        .Err(problems) => return .Err(problems[0].render(name, src))
+    }
+    let given: Vec<heme.Value> = []
+    for a in args { given.push(.Str(a.clone())) }
+    try {
+        let p = Panel { one: program.start(LIMITS)? }
+        p.step("start", [.List(move given)])
+        if p.trouble != "" { return .Err("$name: ${p.trouble}") }
+        .Ok(move p)
+    } catch { heme.RunError { fault, .. } => .Err("$name: ${fault.message}") }
+}
+
+/// If what happens makes the script fail, it's as if it hadn't happened.
+pub fn Panel.key(mut p: Panel, name: str) needs { heme.Natives } { p.step("key", [.Kept("panel"), .Str(name.clone())]) }
+
+pub fn Panel.paste(mut p: Panel, text: str) needs { heme.Natives } { p.step("paste", [.Kept("panel"), .Str(text.clone())]) }
+
+/// Tells it what the program `id` gave, or why it wasn't run.
+pub fn Panel.finish(mut p: Panel, id: i64, given: Result<Output, str>) needs { heme.Natives } {
+    let output: heme.Value = match given {
+        .Ok(o) => .Case { name: "Ok", held: [.Record([("code", .Int(o.code)), ("out", .Str(o.out.clone())), ("err", .Str(o.err.clone()))])] }
+        .Err(why) => .Case { name: "Error", held: [.Str(why.clone())] }
+    }
+    p.step("finish", [.Kept("panel"), .Int(id), move output])
+}
+
+/// Takes what it wants run.
+pub fn Panel.take_asks(mut p: Panel) -> Vec<Ask> { std.mem.replace(mut p.asks, []) }
+
+priv fn Panel.step(mut p: Panel, name: str, args: [heme.Value]) needs { heme.Natives } {
+    p.trouble = ""
+    try {
+        p.one.keep("panel", name, args)?
+        // First, so that nothing it wants is lost if its `view` fails.
+        if p.one.call("about", [.Kept("panel")])? is .Tuple(about) {
+            p.title = about[0].text() ?? ""
+            p.is_open = about[1] is .Bool(b) && b
+            for a in items(about[2]) { p.asks.push(ask_of(a)) }
+        }
+        p.view = view_of(p.one.call("view", [.Kept("panel")])?, 0)
+    } catch { heme.RunError { fault, span, .. } => {
+        p.trouble = if span is .Some(s) { "line ${s.line}: ${fault.message}" } else { fault.message.clone() }
+    } }
+}
+
+/// More of them inside of each other than anyone could see.
+priv const DEEPEST: u64 = 32
+
+priv fn view_of(v: heme.Value, depth: u64) -> View {
+    let .Case { name, held } = v else { return .Column([]) }
+    if held.len() != 1 || depth > DEEPEST { return .Column([]) }
+    match name {
+        "Text" => .Text(lines_of(held[0]))
+        "Pick" => if held[0] is .Tuple(parts) { .Pick(lines_of(parts[0]), std.num.max(parts[1].int() ?? 0, 0).to_u64()) } else { .Column([]) }
+        "Input" => if held[0] is .Tuple(parts) { .Input(parts[0].text() ?? "", parts[1].text() ?? "") } else { .Column([]) }
+        _ => {
+            let views: Vec<View> = []
+            for x in items(held[0]) { views.push(view_of(x, depth + 1)) }
+            if name == "Row" { .Row(move views) } else { .Column(move views) }
+        }
+    }
+}
+
+priv fn lines_of(v: heme.Value) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for x in items(v) {
+        let tone: Tone = if field(x, "tone") is .Case { name, .. } { match name { "Good" => .Good, "Bad" => .Bad, "Dim" => .Dim, "Strong" => .Strong, _ => .Plain } } else { .Plain }
+        out.push(Line { text: field(x, "text").text() ?? "", tone })
+    }
+    out
+}
+
+priv fn ask_of(v: heme.Value) -> Ask {
+    let args: Vec<str> = []
+    for a in items(field(v, "args")) { args.push(a.text() ?? "") }
+    Ask { id: field(v, "id").int() ?? -1, program: field(v, "program").text() ?? "", args }
+}
+
+priv fn items(v: heme.Value) -> Vec<heme.Value> { if v is .List(all) { all.clone() } else { [] } }
+
+priv fn field(v: heme.Value, name: str) -> heme.Value {
+    if v is .Record(fields) { for (known, x) in fields { if known == name { return x.clone() } } }
+    .Unit
+}

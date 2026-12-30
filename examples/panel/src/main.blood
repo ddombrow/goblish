@@ -1,0 +1,134 @@
+/// Panels in the terminal that are scripts, as plugins of an editor could be. `ui.heme` is what they're made of.
+///
+///     ./blood build --release panel.main
+///     panel tests.heme                      runs `blood test --json` here
+///     panel tests.heme ./blood test --json
+///     panel history.heme                    the files that git knows, and their history
+///
+/// A script never does anything itself. It says what it looks like and which programs it wants run, and gets their output as one
+/// more event, so its panel goes on working meanwhile. You're asked before a program is run for the first time.
+namespace panel
+
+/// How often to look while programs run, and whether the script has changed.
+priv const BUSY_NS: u64 = 30000000
+priv const IDLE_NS: u64 = 1000000000
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, heme.Natives.None,
+    } {
+        let args = std.os.args()
+        let why = if args.len() == 0 { "which script? such as `panel tests.heme`" } else { show(args[0], args.view_of()[1..args.len()]) }
+        if why == "" { return 0 }
+        std.sys.Stdio.eprintln("panel: $why")
+        1
+    }
+}
+
+/// Reads a script and starts it.
+priv fn load(host: heme.Host, path: str, args: [str]) -> Result<Panel, str> needs { std.sys.Fs, heme.Natives } {
+    let src = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .Err("$path can't be read")
+        std.Malformed { .. } => return .Err("$path isn't text in UTF-8")
+    }
+    Panel.open(host, path, src, args)
+}
+
+priv fn changed_at(path: str) -> i64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.modified.ns } catch { std.sys.IoError { .. } => 0 } }
+
+/// Shows a panel until it's closed, and gives what's wrong if it can't be.
+priv fn show(path: str, args: [str]) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, heme.Natives }
+{
+    // Beside the script.
+    let ui = "${path[0..(try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 })]}ui.heme"
+    let made_of = std.sys.Fs.read_text(ui) catch {
+        std.sys.IoError { .. } => return "$ui can't be read"
+        std.Malformed { .. } => return "$ui isn't text in UTF-8"
+    }
+    let host = match new_host(made_of) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
+    let seen = changed_at(path)
+    let p = match load(host, path, args) { .Ok(p) => move p, .Err(why) => return why.clone() }
+    let tty = terminal.Host.open_options(terminal.HostOptions { mouse: false })
+    if !tty.is_tty() {
+        let _ = terminal.Host.close(move tty)
+        return "this needs a terminal"
+    }
+    let size = tty.size()
+    let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    let input: Vec<u8> = Vec.filled<u8>(65536, 0)
+    let jobs = Jobs.new()
+    let rev = 0u64
+    let is_on = true
+    while is_on && p.is_open {
+        jobs.add(p.take_asks())
+        for (id, result) in jobs.turn() { p.finish(id, result) }
+        // What those have led to.
+        jobs.add(p.take_asks())
+        if !p.is_open { break }
+        draw(mut screen.grid, p, jobs.question(p.title))
+        rev += 1
+        let frame = screen.present(rev)
+        if !tty.show(mut screen, frame) { break }
+        let got = tty.read(screen.wait_deadline(std.perf.now_ns() + if jobs.is_busy() { BUSY_NS } else { IDLE_NS }), mut input)
+        if got < 0 { break }
+        let more = input.view_of()[0..got.to_u64()]
+        screen.keys_from_host(tty)
+        while is_on && p.is_open {
+            match screen.read_event(more) {
+                .None => break
+                .Key { code, mods, kind, .. } => {
+                    if kind == terminal.KEY_RELEASE { continue }
+                    let name = key_name(code, mods)
+                    if name == "C-c" { is_on = false }
+                    else if jobs.unanswered() is .Some(a) {
+                        if name == "y" { jobs.answer(a.program, true) } else if name == "n" || name == "esc" { jobs.answer(a.program, false) }
+                    } else if name != "" { p.key(name); jobs.add(p.take_asks()) }
+                }
+                .Paste { span } => if jobs.unanswered() is .None {
+                    p.paste(std.text.from_utf8_lossy(screen.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()]))
+                    jobs.add(p.take_asks())
+                }
+                .Resize { cols, rows, .. } => screen.fit(std.num.min(cols, 65535).to_u16(), std.num.min(rows, 65535).to_u16())
+                _ => {}
+            }
+        }
+        // It starts anew when its file has changed, unless there's something wrong with that.
+        let now = changed_at(path)
+        if now != seen && now != 0 {
+            seen = now
+            match load(host, path, args) {
+                .Ok(other) => { jobs.stop_all(); p = move other }
+                .Err(why) => p.trouble = why.lines()[0].clone()
+            }
+        }
+    }
+    jobs.close()
+    let _ = terminal.Host.close(move tty)
+    ""
+}
+
+/// What a key is called, such as `a`, `ret` or `C-a`, or nothing for one without a name here.
+pub fn key_name(code: u32, mods: u8) -> str {
+    let special = if code == terminal.KEY_TAB { "tab" }
+        else if code == terminal.KEY_ENTER { "ret" }
+        else if code == terminal.KEY_ESCAPE { "esc" }
+        else if code == terminal.KEY_BACKSPACE { "backspace" }
+        else if code == terminal.KEY_DELETE { "del" }
+        else if code == terminal.KEY_LEFT { "left" }
+        else if code == terminal.KEY_RIGHT { "right" }
+        else if code == terminal.KEY_UP { "up" }
+        else if code == terminal.KEY_DOWN { "down" }
+        else if code == terminal.KEY_PAGE_UP { "pageup" }
+        else if code == terminal.KEY_PAGE_DOWN { "pagedown" }
+        else if code == terminal.KEY_HOME { "home" }
+        else if code == terminal.KEY_END { "end" }
+        else if code == 32 { "space" }
+        else { "" }
+    if special == "" && (code < 32 || (code >= 0xD800 && code < 0xF900) || code > 0x10FFFF) { return "" }
+    let name = special.clone()
+    if special == "" { name.push_char(std.text.Char(code)) }
+    if (mods & terminal.MOD_SUPER) != 0 { return "" }
+    "${if (mods & terminal.MOD_CTRL) != 0 { "C-" } else { "" }}${if (mods & terminal.MOD_ALT) != 0 { "A-" } else { "" }}$name"
+}

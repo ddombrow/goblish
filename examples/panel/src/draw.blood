@@ -1,0 +1,146 @@
+/// Draws what a panel looks like.
+namespace panel
+
+priv fn style_of(t: Tone) -> terminal.Style {
+    match t {
+        .Plain => terminal.default_style()
+        .Good => terminal.style_fg(terminal.ansi(terminal.ANSI_GREEN))
+        .Bad => terminal.style_fg(terminal.ansi(terminal.ANSI_RED))
+        .Dim => terminal.style_fg(terminal.ansi(terminal.ANSI_BRIGHT_BLACK))
+        .Strong => terminal.style_full(terminal.default_style().fg, terminal.default_style().bg, terminal.ATTR_BOLD)
+    }
+}
+
+/// How many rows it takes, or `None` if it takes what there is.
+priv fn height(v: View) -> Option<u64> {
+    match v {
+        .Text(lines) => .Some(lines.len())
+        .Input(_, _) => .Some(1)
+        .Pick(_, _) => .None
+        .Row(views) => {
+            let most = 0u64
+            for x in views { let .Some(h) = height(x) else { return .None }; most = std.num.max(most, h) }
+            .Some(most)
+        }
+        .Column(views) => {
+            let sum = 0u64
+            for x in views { let .Some(h) = height(x) else { return .None }; sum += h }
+            .Some(sum)
+        }
+    }
+}
+
+/// Text from scripts and programs, as it can be shown: without anything that would tell the terminal to do something, and no
+/// more of it than fits in `cols`.
+pub fn clean(text: str, cols: u64) -> str {
+    let out = ""
+    let i = 0u64
+    let n = 0u64
+    while i < text.len() && n < cols {
+        let next = std.text.next_grapheme(text, i)
+        let b = text.byte(i)
+        if b == '\t' { out.push("  ") }
+        else if b < 0x20 || b == 0x7F { out.push_char(std.text.Char(if b == 0x7F { 0x2421 } else { 0x2400 + b.to_u32() })) }
+        // The control characters from U+0080 to U+009F.
+        else if b == 0xC2 && text.byte(i + 1) < 0xA0 { out.push("?") }
+        else { out.push(text[i..next]) }
+        i = next
+        n += 1
+    }
+    out
+}
+
+/// The first line to show of `count`, so that the one that's picked is in the middle, unless that's near an end.
+pub fn first_shown(count: u64, at: u64, rows: u64) -> u64 {
+    if count <= rows { return 0 }
+    std.num.min(if at > rows / 2 { at - rows / 2 } else { 0 }, count - rows)
+}
+
+pub fn draw_view(mut g: terminal.Grid, v: View, x: u64, y: u64, cols: u64, rows: u64) {
+    if cols == 0 || rows == 0 { return }
+    match v {
+        .Text(lines) => for i in 0..std.num.min(lines.len(), rows) {
+            let _ = terminal.put_str_clipped(mut g, x, y + i, cols, clean(lines[i].text, cols), style_of(lines[i].tone))
+        }
+        .Pick(lines, picked) => {
+            let at = std.num.min(picked, std.num.max(lines.len(), 1) - 1)
+            let first = first_shown(lines.len(), at, rows)
+            for i in first..std.num.min(lines.len(), first + rows) {
+                let style = style_of(lines[i].tone)
+                if i == at {
+                    style = terminal.style_full(style.fg, style.bg, terminal.ATTR_REVERSE)
+                    terminal.clear_rect(mut g, terminal.rect(x, y + i - first, cols, 1), style)
+                }
+                let _ = terminal.put_str_clipped(mut g, x, y + i - first, cols, clean(lines[i].text, cols), style)
+            }
+        }
+        .Input(label, typed) => {
+            let from = terminal.put_str_clipped(mut g, x, y, cols, clean(label, cols), style_of(.Dim))
+            let room = x + cols - std.num.min(from, x + cols)
+            let end = terminal.put_str_clipped(mut g, from, y, room, clean(ending(typed, room), room), style_of(.Plain))
+            terminal.set_cursor(mut g, std.num.min(end, x + cols - 1), y, true)
+        }
+        .Row(views) => {
+            // With a blank column between them.
+            let n = views.len()
+            if n == 0 || cols < n * 2 { return }
+            let wide = (cols - (n - 1)) / n
+            for i in 0..n {
+                let left = i * (wide + 1)
+                draw_view(mut g, views[i], x + left, y, if i == n - 1 { cols - left } else { wide }, rows)
+            }
+        }
+        .Column(views) => {
+            // Those that take what there is share what the others leave.
+            let fixed = 0u64
+            let open = 0u64
+            for one in views { if height(one) is .Some(h) { fixed += h } else { open += 1 } }
+            let left = rows - std.num.min(fixed, rows)
+            let at = 0u64
+            for one in views {
+                if at >= rows { break }
+                let h = height(one) ?? {
+                    let share = left / open
+                    left -= share
+                    open -= 1
+                    share
+                }
+                h = std.num.min(h, rows - at)
+                draw_view(mut g, one, x, y + at, cols, h)
+                at += h
+            }
+        }
+    }
+}
+
+/// The end of what's been typed, if it's too long to see all of it, with room for the cursor after it.
+priv fn ending(text: str, cols: u64) -> str {
+    let widths: Vec<(u64, u64)> = []
+    let i = 0u64
+    let all = 0u64
+    while i < text.len() {
+        let next = std.text.next_grapheme(text, i)
+        let wide = if text.byte(i) == '\t' { 2 } else { std.num.max(ui.tokens.cluster_width_with(text, i, next, .Unicode), 1) }
+        widths.push((i, wide))
+        all += wide
+        i = next
+    }
+    for (at, wide) in widths {
+        if all < cols { return text[at..text.len()].clone() }
+        all -= wide
+    }
+    ""
+}
+
+/// The whole screen: the panel, and a row at the bottom for what the host has to say.
+pub fn draw(mut g: terminal.Grid, p: Panel, question: str) {
+    let (cols, rows) = (g.cols, g.rows)
+    terminal.clear(mut g)
+    terminal.set_cursor(mut g, 0, 0, false)
+    if rows < 2 || cols < 4 { return }
+    draw_view(mut g, p.view, 0, 0, cols, rows - 1)
+    let bar = terminal.style_full(terminal.default_style().fg, terminal.default_style().bg, terminal.ATTR_REVERSE)
+    terminal.clear_rect(mut g, terminal.rect(0, rows - 1, cols, 1), bar)
+    let said = if question != "" { question.clone() } else if p.trouble != "" { "${p.title}: ${p.trouble}" } else { p.title.clone() }
+    let _ = terminal.put_str_clipped(mut g, 1, rows - 1, cols - 1, clean(said, cols), bar)
+}

@@ -1,0 +1,73 @@
+namespace panel
+
+/// Goes on until `count` have ended, for at most ten seconds, and gives them in the order of their numbers.
+priv fn until(mut j: Jobs, count: u64) -> Vec<(i64, Result<Output, str>)> needs { std.sys.Process, std.sys.Clock } {
+    let out: Vec<(i64, Result<Output, str>)> = []
+    let limit = std.perf.now_ns() + 10000000000
+    while out.len() < count && std.perf.now_ns() < limit {
+        for x in j.turn() { out.push(x.clone()) }
+        std.time.sleep(std.time.millis(1))
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+priv fn sh(id: i64, line: str) -> Ask { Ask { id, program: "sh", args: ["-c", line.clone()] } }
+
+test "programs are only run if they may be" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let j = Jobs.new()
+        j.add([sh(0, "echo no"), Ask { id: 1, program: "no-such-program-here", args: [] }, sh(2, "echo yes")])
+        assert j.turn().len() == 0 && !j.is_busy()
+        assert j.unanswered() is .Some(a) && a.id == 0
+        assert j.question("Tests").starts_with("May \"Tests\" run `sh`, now and later?") && j.question("").contains("(sh -c echo no)")
+        j.answer("sh", false)
+        let refused = until(mut j, 2)
+        assert refused.len() == 2 && refused[0].1 == .Err("`sh` may not be run") && refused[1].0 == 2
+        // One answer is for all with that name, and for later.
+        assert j.unanswered() is .Some(b) && b.program == "no-such-program-here"
+        j.answer("no-such-program-here", true)
+        let gone = until(mut j, 1)
+        assert gone[0].1 is .Err(why) && why.contains("there's no such program")
+        assert j.question("Tests") == ""
+        j.close()
+    }
+}
+
+test "what programs say, however much and wherever" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let j = Jobs.new()
+        j.answer("sh", true)
+        j.add([
+            sh(0, "echo out; echo err >&2; exit 3"), sh(1, "head -c 3000000 /dev/zero | tr '\\0' a; head -c 200000 /dev/zero | tr '\\0' b >&2")
+            sh(2, "kill -9 $$$$"), sh(3, "printf '\\377ok'"), sh(4, "true"), sh(5, "yes")
+            // Something it has started that goes on doesn't hold it up.
+            sh(6, "sleep 60 & echo done")
+        ])
+        let all = until(mut j, 7)
+        assert all.len() == 7
+        assert all[0].1 == .Ok(Output { code: 3, out: "out\n", err: "err\n" })
+        assert all[1].1 is .Ok(o) && o.out.len() == 3000000 && o.err.len() == 200000
+        assert all[2].1 is .Err(crash) && crash.contains("crashed")
+        assert all[3].1 is .Ok(bad) && bad.out == "\u{fffd}ok"
+        assert all[4].1 == .Ok(Output { code: 0, out: "", err: "" })
+        assert all[5].1 is .Err(much) && much.contains("said too much")
+        assert all[6].1 is .Ok(left) && left.out == "done\n"
+        assert !j.is_busy()
+        j.close()
+    }
+}
+
+test "stopping them" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let j = Jobs.new()
+        j.answer("sh", true)
+        for i in 0..6i64 { j.add([sh(i, "sleep 60")]) }
+        assert j.turn().len() == 0 && j.is_busy()
+        j.stop_all()
+        assert !j.is_busy() && j.turn().len() == 0 && !j.is_busy()
+        j.add([sh(9, "echo again")])
+        assert until(mut j, 1)[0].0 == 9
+        j.close()
+    }
+}

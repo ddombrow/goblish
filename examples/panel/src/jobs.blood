@@ -1,0 +1,133 @@
+/// The programs that a panel has run, beside everything else. Each program is asked about once, before it's first run.
+namespace panel
+
+/// At once. The others wait.
+priv const MOST: u64 = 4
+priv const TIMEOUT_NS: u64 = 600000000000
+/// What one can say, on each stream.
+priv const MAX_OUTPUT: u64 = 16777216
+
+priv struct Job {
+    id: i64
+    program: str
+    child: std.sys.IoChild
+    out: std.bytes.Bytes
+    err: std.bytes.Bytes
+    /// Whether there's no more to come of either.
+    is_out_over: bool = false
+    is_err_over: bool = false
+}
+
+pub struct Jobs {
+    /// What was answered about each program, for as long as this runs.
+    priv answers: Map<str, bool>
+    /// Those that wait, for an answer or for others to end.
+    priv waiting: Vec<Ask> = []
+    priv running: Vec<Job> = []
+    /// What has ended, for `Panel.finish`.
+    priv ended: Vec<(i64, Result<Output, str>)> = []
+}
+
+pub fn Jobs.new() -> Jobs { Jobs { answers: Map.new() } }
+
+pub fn Jobs.add(mut j: Jobs, asks: Vec<Ask>) { for a in asks { j.waiting.push(a.clone()) } }
+
+/// Whether anything runs, so that it's worth looking again soon.
+pub fn Jobs.is_busy(j: Jobs) -> bool { j.running.len() > 0 }
+
+/// The program that has to be asked about, or nothing.
+pub fn Jobs.unanswered(j: Jobs) -> Option<Ask> {
+    for a in j.waiting { if !j.answers.contains(a.program) { return .Some(a.clone()) } }
+    .None
+}
+
+/// What to ask. The program comes first, as that's what the answer is for, whatever its arguments.
+pub fn Jobs.question(j: Jobs, title: str) -> str {
+    let .Some(a) = j.unanswered() else { return "" }
+    let line = a.program.clone()
+    for x in a.args { line.push(" "); line.push(x) }
+    "May \"$title\" run `${a.program}`, now and later?  y / n   ($line)"
+}
+
+pub fn Jobs.answer(mut j: Jobs, program: str, may: bool) { j.answers.insert(program.clone(), may) }
+
+/// Starts what can be, reads what there is to read, and gives what has ended.
+pub fn Jobs.turn(mut j: Jobs) -> Vec<(i64, Result<Output, str>)> needs { std.sys.Process } {
+    let still: Vec<Ask> = []
+    for a in std.mem.replace(mut j.waiting, []) {
+        match j.answers.get_cloned(a.program) {
+            .Some(false) => j.ended.push((a.id, .Err("`${a.program}` may not be run")))
+            .Some(true) if j.running.len() < MOST => j.start(a)
+            _ => still.push(a.clone())
+        }
+    }
+    j.waiting = move still
+    let running = std.mem.replace(mut j.running, [])
+    for job in move running {
+        match job.look() {
+            .None => j.running.push(move job)
+            .Some(result) => {
+                j.ended.push((job.id, result.clone()))
+                stop(move job)
+            }
+        }
+    }
+    std.mem.replace(mut j.ended, [])
+}
+
+/// Stops all of them, and forgets what was to be run. What was answered stays.
+pub fn Jobs.stop_all(mut j: Jobs) needs { std.sys.Process } {
+    j.waiting = []
+    j.ended = []
+    let running = std.mem.replace(mut j.running, [])
+    for job in move running { stop(move job) }
+}
+
+pub fn Jobs.close(move j: Jobs) needs { std.sys.Process } {
+    let Jobs { running, .. } = move j
+    for job in move running { stop(move job) }
+}
+
+priv fn Jobs.start(mut j: Jobs, a: Ask) needs { std.sys.Process } {
+    let cmd = std.sys.command(a.program)
+    for x in a.args { cmd.args.push(x.clone()) }
+    cmd.timeout_ns = TIMEOUT_NS
+    // A group of its own, so that keys meant for the panel never reach it, and it's stopped with all that it has started.
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    try {
+        j.running.push(Job { id: a.id, program: a.program.clone(), child: std.sys.spawn_io(cmd, options)?, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() })
+    } catch { std.sys.IoError { kind, .. } => j.ended.push((a.id, .Err("`${a.program}` couldn't be started${if kind == .NotFound { ": there's no such program" } else { "" }}"))) }
+}
+
+priv fn stop(move job: Job) needs { std.sys.Process } {
+    let Job { child, .. } = move job
+    std.sys.IoChild.abort(move child)
+}
+
+/// What it has come to, once it's over.
+priv fn Job.look(mut job: Job) -> Option<Result<Output, str>> {
+    try {
+        // Before reading, so that all it said is read once it has ended.
+        let exit = job.child.try_wait()?
+        while !job.is_out_over {
+            match read_now(mut job.child, mut job.out, true)? { .None => break, .Some(n) => if n == 0 { job.is_out_over = true } }
+            if job.out.len() > MAX_OUTPUT { return .Some(.Err("`${job.program}` said too much")) }
+        }
+        while !job.is_err_over {
+            match read_now(mut job.child, mut job.err, false)? { .None => break, .Some(n) => if n == 0 { job.is_err_over = true } }
+            if job.err.len() > MAX_OUTPUT { return .Some(.Err("`${job.program}` said too much")) }
+        }
+        match exit {
+            .None => .None
+            .Some(.Code { code }) => .Some(.Ok(Output { code: code.to_i64(), out: std.text.from_utf8_lossy(job.out.view_of()), err: std.text.from_utf8_lossy(job.err.view_of()) }))
+            .Some(_) => .Some(.Err("`${job.program}` crashed"))
+        }
+    } catch { std.sys.IoError { kind, .. } => .Some(.Err(if kind == .TimedOut { "`${job.program}` took too long" } else { "`${job.program}` couldn't be read from" })) }
+}
+
+/// Reads what's there: how much, 0 at the end, or `None` if there's nothing yet.
+priv fn read_now(mut c: std.sys.IoChild, mut into: std.bytes.Bytes, is_out: bool) -> Option<u64> fails { std.sys.IoError } {
+    try { .Some(if is_out { c.read_stdout_within(mut into, 0)? } else { c.read_stderr_within(mut into, 0)? }) } catch {
+        std.sys.IoError { kind, path, .. } => if kind == .TimedOut { .None } else { fail std.sys.io(kind, path) }
+    }
+}

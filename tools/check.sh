@@ -8,3 +8,4 @@ cd "$(dirname "$0")/.."
 ./blood test --release --skip-tag vm
 (cd examples/web && ./blood test -k web.)
 (cd examples/server && ./blood lint && ./blood test -k server.)
+(cd examples/panel && ./blood lint && ./blood test -k panel.)
