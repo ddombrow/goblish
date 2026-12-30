@@ -197,3 +197,7 @@ tools/get-blood.sh                                 # the Blood compiler for this
 ## Working on it
 
 `./blood check`, `./blood test`, and `./blood lint`, and the same in `examples/web`.
+
+## License
+
+[MIT](LICENSE), like Blood.
