@@ -300,3 +300,40 @@ test "two that are due at once, and only one is needed" {
         assert a.value.int() is .Some(111)
     }
 }
+
+test "those that are due at once don't get in each other's way" (seed: u64) {
+    provide { heme.Natives.None } {
+        let calls = Calls.new(Room {})
+        // Of the two in a race only one is needed, and then it sleeps again.
+        let p = calls.add(program("""
+let rec go n a b =
+    if n = 0 then 1
+    else
+        let _ = Task.race [fun () -> Task.sleep a, fun () -> Task.sleep b, fun () -> Task.sleep a]
+        let _ = Task.sleep b
+        go (n - 1) b a
+""")?)
+        let d = Dice { x: seed + 1 }
+        let left: u64 = 60
+        for i in 0..left { let _ = calls.start(i, p, "go", [.Int(6), .Int(d.pick(4).to_i64()), .Int(d.pick(4).to_i64())], heme.Limits {}, 0) ?? { assert false; return } }
+        for ms in 0..100u64 {
+            for e in calls.turn(ms * 1000000) {
+                assert e is .Done { answer: .Ok(_), .. }
+                left -= 1
+            }
+            // No place is free twice, and those of the others are in use.
+            let is_free: Vec<bool> = Vec.filled(calls.sleeps.len(), false)
+            for slot in calls.free_sleeps {
+                assert !is_free[slot]
+                is_free[slot] = true
+            }
+            let used: u64 = 0
+            for c in calls.calls { for w in c.waits {
+                assert w.sleep != NONE && !is_free[w.sleep] && calls.sleeps[w.sleep].id == w.id
+                used += 1
+            } }
+            assert used + calls.free_sleeps.len() == calls.sleeps.len()
+        }
+        assert left == 0 && calls.len() == 0 && calls.next_deadline() is .None
+    }
+}

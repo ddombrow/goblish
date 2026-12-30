@@ -146,12 +146,10 @@ pub fn Calls.cancel(mut all: Calls, call: u64) {
 pub fn Calls.turn(mut all: Calls, now: u64) -> Vec<Event> needs { heme.Natives } {
     // Only those that are due by now. One that sleeps again, even for no time at all, is next after everything else has had its
     // turn.
-    let due: Vec<Sleep> = []
-    while all.timers.pop_due(now) is .Some(slot) {
-        due.push(all.sleeps[slot])
-        all.free_sleep(slot.to_u32())
-    }
-    for s in due {
+    // Their places are only free once nobody waits for them, as going on with one can end others.
+    let due: Vec<(u32, Sleep)> = []
+    while all.timers.pop_due(now) is .Some(slot) { due.push((slot.to_u32(), all.sleeps[slot])) }
+    for (slot, s) in due {
         // One of the others can have ended this meanwhile.
         let at = all.place(s.call) ?? continue
         let is_there = false
@@ -160,7 +158,10 @@ pub fn Calls.turn(mut all: Calls, now: u64) -> Vec<Event> needs { heme.Natives }
             is_there = true
             break
         } }
-        if is_there { all.go_on(s.call, s.id, .Ok(.Unit), now) }
+        if is_there {
+            all.free_sleep(slot)
+            all.go_on(s.call, s.id, .Ok(.Unit), now)
+        }
     }
     std.mem.replace<Vec<Event>>(mut all.events, [])
 }
@@ -250,6 +251,6 @@ priv fn Calls.empty(mut all: Calls, call: u64) {
     let program = all.calls[at].program
     all.shelves[program].calls -= 1
     all.clear_shelf(program)
-    all.calls[at] = Call { gen: all.calls[at].gen + 1 }
+    all.calls[at] = Call { gen: all.calls[at].gen.wrapping_add(1) }
     all.free.push(at)
 }
