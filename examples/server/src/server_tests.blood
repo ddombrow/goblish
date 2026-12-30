@@ -148,6 +148,8 @@ test "someone who goes away isn't waited for, too many get a 503, and nobody wai
                         let gone = dial(port)?
                         defer std.sys.Net.close_quiet(move gone)
                         std.sys.Net.send(gone, "GET /hello HTTP/1.1\r\nHost: x\r\n\r\nGET /slow?ms=60000 HTTP/1.1\r\nHost: x\r\n\r\n")?
+                        // Its first answer has come then, and most of it is still unread.
+                        n.is(std.sys.Net.recv_upto(gone, mut std.bytes.Bytes.new(), 1)?, 1)
                         n.until(hall, 3)
                         n.is(ask(port, "/hello").0, "503")
                     }
