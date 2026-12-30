@@ -771,7 +771,7 @@ priv fn Parser.text(mut p: Parser) -> u32 fails { Stop } {
 priv fn Parser.function(mut p: Parser) -> u32 fails { Stop } {
     let from = p.raw().span
     p.at += 1
-    if p.at_sym(.Bar) {
+    if p.at_sym(.Bar) && !p.is_outer_case() {
         p.at -= 1
         return p.cases()?
     }
@@ -817,11 +817,12 @@ priv fn Parser.match_expr(mut p: Parser) -> u32 fails { Stop } {
 priv fn Parser.cases(mut p: Parser) -> u32 fails { Stop } {
     let from = p.raw().span
     p.at += 1
-    if p.peek() is .Lower(_) | .Sym(.Under) {
+    if p.peek() is .Lower(_) | .Sym(.Under | .ParenL | .SquareL | .BraceL) {
         // More than one parameter is only for `fun`.
-        p.at += 1
+        let start = p.at
+        let _ = p.pattern_atom()?
         let is_fun = p.starts_pattern()
-        p.at -= 1
+        p.at = start
         if is_fun { return p.lambda(from)? }
     }
     // Nothing in a script can be called that.
@@ -833,13 +834,16 @@ priv fn Parser.cases(mut p: Parser) -> u32 fails { Stop } {
     p.expr_at(from, .Fun { params: [param], body })?
 }
 
+/// Whether the `|` that's next is on a line that belongs to a match around this one.
+priv fn Parser.is_outer_case(p: Parser) -> bool { p.raw().first && p.raw().span.col <= p.edge.cases }
+
 priv fn Parser.arms(mut p: Parser, opener: str) -> Vec<Arm> fails { Stop } {
     let arms: Vec<Arm> = []
     let old = p.edge
     // The least column for a line with a case. That's where the first such line starts, and it's right of the cases of a
     // match around this one.
     let least = old.cases + 1
-    if !p.at_sym(.Bar) && (p.raw().first || p.peek() is .End) { p.expected<()>("`|` and a pattern after $opener", "")? }
+    if (!p.at_sym(.Bar) && (p.raw().first || p.peek() is .End)) || (p.at_sym(.Bar) && p.is_outer_case()) { p.expected<()>("`|` and a pattern after $opener", "")? }
     let is_lined = false
     while true {
         if p.at_sym(.Bar) {

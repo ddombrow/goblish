@@ -288,9 +288,15 @@ test "ranges, functions of cases, and operators as functions" {
     for word in ["fn", "fun", "function"] {
         assert one("$word x y -> x") == "(fun x y -> x)"
         assert one("$word _ (a, b) -> a") == "(fun _ (a, b) -> a)"
+        assert one("$word (a, b) _ -> a") == "(fun (a, b) _ -> a)"
+        assert one("$word { x = a } [b] -> a") == one("fun { x = a } [b] -> a")
+        // The `|` on the next line isn't its own.
+        assert parse("let f a =\n    match a with\n    | 1 ->\n        $word\n    | _ -> 2").problems[0].message.starts_with(if word == "function" { "expected `|` and a pattern after `function`" } else { "expected a parameter after `fun`" })
         assert one("$word | A -> 1 | B x -> x") == one("function A -> 1 | B x -> x")
         assert one("$word\n    | A -> 1\n    | B -> 2") == one("function A -> 1 | B -> 2")
     }
+    assert parse("let f a =\n    match a with\n    | 1 ->\n        match a with\n    | _ -> 2").problems[0].message.starts_with("expected `|` and a pattern after `with`")
+    assert one("function (a, b) -> a | _ -> 1").contains("[_ -> 1]")
     assert one("match a with A -> fn x -> x | B -> b") == "(match a [A -> (fun x -> x)] [B -> b])"
     assert one("match a with A -> function x -> x | B -> b") == "(match a [A -> ${one("function x -> x | B -> b")}])"
     assert one("(+)") == "(fun the left side the right side -> (the left side + the right side))"
