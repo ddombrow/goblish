@@ -495,7 +495,6 @@ priv fn Parser.let_stmt(mut p: Parser) -> Stmt fails { Stop } {
     p.at += 1
     let is_rec = p.take_key(.Rec)
     let is_mut = !is_rec && p.take_key(.Mut)
-    if !is_rec && !is_mut && p.peek() is .Lower(n) && p.out.names[n] == "mutable" { p.expected<()>("a name", "write `let mut` for one that changes")? }
     let bindings: Vec<Binding> = [p.binding(is_rec, is_mut)?]
     while p.at_key(.And) {
         if !is_rec { p.expected<()>("the end of this `let`", "`and` only goes with `let rec`")? }

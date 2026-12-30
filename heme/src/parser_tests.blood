@@ -287,13 +287,13 @@ test "ranges, functions of cases, and operators as functions" {
     assert one("(+)") == "(fun the left side the right side -> (the left side + the right side))"
     assert one("(- 1)") == "-1"
     for (src, hint) in [
-        ("let f x =\n    let mutable y = x\n    y", "`let mut`"), ("let mutable y = 1", "`let mut`")
         ("let f x =\n    if x then 1\n    elif x then 2\n    else 3", "`else if`"), ("let f x = if x then 1 elif x then 2 else 3", "`else if`")
         ("let x = [1..2..5]", "goes up by 1"), ("let x = \"a\" ^ \"b\"", "`+`")
     ] {
         let problems = parse(src).problems
         assert problems.len() == 1 && problems[0].hint.contains(hint)
     }
-    // Still a name everywhere else.
-    assert one("mutable + 1") == "(mutable + 1)"
+    let changing = "let f x =\n    let mut y = x\n    y <- y + 1\n    y"
+    assert dump(changing.replace("mut", "mutable")) == dump(changing) && dump(changing).contains("let mut y")
+    assert parse("let mutable y = 1").problems[0].message == parse("let mut y = 1").problems[0].message
 }

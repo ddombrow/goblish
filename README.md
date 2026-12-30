@@ -271,7 +271,7 @@ Much is the same as in F#. This isn't:
 | | |
 |---|---|
 | `[1, 2, 3]` and `{ x = 1, y = 2 }` | With `,` and not `;`, or each on its own line. `[1..3]` is as in F# |
-| `let mut x = 1` | Instead of `mutable`. `x <- 2` is the same, but a function inside can't use `x` |
+| `let mut x = 1` | `let mutable x = 1` is the same thing. Unlike in F#, a function inside can't use `x` |
 | `else if` | There's no `elif`, and no `let … in` on one line |
 | `List<Int>`, `Str`, `List.sort_by` | Types start with a capital letter, and other names are in snake case |
 | `Str.len "é"` is 2 | Lengths and places in a `Str` are in bytes. `Str.split ""` gives the characters |

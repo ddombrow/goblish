@@ -122,7 +122,8 @@ priv fn key_of(word: str) -> Option<Key> {
     match word {
         "let" => .Some(.Let)
         "rec" => .Some(.Rec)
-        "mut" => .Some(.Mut)
+        // The second is for those who know F#.
+        "mut" | "mutable" => .Some(.Mut)
         "and" => .Some(.And)
         "fun" => .Some(.Fun)
         "function" => .Some(.Function)
