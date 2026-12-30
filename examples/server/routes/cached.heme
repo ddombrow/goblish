@@ -5,7 +5,7 @@ let handle request =
     match Cache.get key with
     | Some body -> Web.text body |> Web.header "x-cache" "hit"
     | None ->
-        match Http.get "self" path with
+        match Http.get request.upstreams.self path with
         | Error why -> Web.error 502 why
         | Ok page ->
             if page.status = 200 then Cache.set 10000 key page.body

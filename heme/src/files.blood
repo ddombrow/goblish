@@ -1,0 +1,123 @@
+/// Scripts of several files. A file is a module for the others: what `user_pages.heme` defines is `UserPages.x` for them.
+///
+/// Nothing has to be imported, as the names that are used say which files are needed. A file only sees those it mentions, so it
+/// means the same whatever else there is.
+namespace heme
+
+/// Something that's wrong, and the module of the file it's in, or nothing for the script itself.
+pub struct Problem { pub file: str, pub what: heme.syntax.Diagnostic }
+
+priv struct Need { name: str, span: heme.syntax.Span }
+
+priv fn needs_of(src: str) -> Vec<Need> {
+    let l = heme.syntax.lex(src)
+    let out: Vec<Need> = []
+    let is_there: Vec<bool> = Vec.filled(l.names.len(), false)
+    for i in 1..l.tokens.len() {
+        if !(l.tokens[i].kind is .Sym(.Dot)) { continue }
+        let .Upper(n) = l.tokens[i - 1].kind else { continue }
+        if is_there[n] { continue }
+        is_there[n] = true
+        out.push(Need { name: l.names[n].clone(), span: l.tokens[i - 1].span })
+    }
+    out
+}
+
+/// The modules that a script mentions, such as `Str`, whether or not they're there. So a host can find the files it needs.
+pub fn needs(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in needs_of(src) { out.push(n.name.clone()) }
+    out
+}
+
+/// What the file of a module is called: `user_pages.heme` for `UserPages`.
+pub fn file_of(module: str) -> str {
+    let out = ""
+    for i in 0..module.len() {
+        let is_upper = module.byte(i) >= 'A' && module.byte(i) <= 'Z'
+        if is_upper && i > 0 && !(module.byte(i - 1) >= 'A' && module.byte(i - 1) <= 'Z') { out.push("_") }
+        out.push(if is_upper { module[i..i + 1].lower() } else { module[i..i + 1].clone() })
+    }
+    "$out.heme"
+}
+
+/// Whether scripts have a module with this name, apart from their own files.
+pub fn Host.has_module(h: Host, name: str) -> bool { h.env.modules.contains(name) }
+
+/// Types have the same kind of names.
+priv fn is_module_name(name: str) -> bool {
+    if name.len() == 0 || !(name.byte(0) >= 'A' && name.byte(0) <= 'Z') { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') { return false }
+    }
+    true
+}
+
+/// Makes a script of several files ready to run, or says what's wrong with it. `files` are the others, each with the name of its
+/// module. Only those that are needed are looked at.
+pub fn Host.compile_all(h: Host, files: [(str, str)], main: str) -> Result<Program, Vec<Problem>> {
+    let ids: Map<str, u64> = Map.new()
+    for i in 0..files.len() {
+        let name = files[i].0
+        let why = if !is_module_name(name) { "`$name` can't be the name of a module" }
+            else if h.has_module(name) { "there already is a module `$name`" }
+            else if ids.contains(name) { "there are two files for `$name`" }
+            else { "" }
+        if why != "" { return .Err([Problem { file: name.clone(), what: problem(why, "give this file another name") }]) }
+        ids.insert(name.clone(), i)
+    }
+
+    // Each after those it needs. What's on the way to the one that's being looked at is in `path`.
+    let k = h.clone()
+    let then = k.env.names()
+    k.code.own = k.code.ins.len()
+    let wanted: Vec<Vec<Need>> = []
+    for _i in 0..files.len() + 1 { wanted.push([]) }
+    let next: Vec<u64> = Vec.filled(files.len() + 1, 0)
+    let is_begun: Vec<bool> = Vec.filled(files.len() + 1, false)
+    let path: Vec<u64> = [files.len()]
+    while true {
+        let at = path[path.len() - 1]
+        let (name, src) = if at < files.len() { (files[at].0.clone(), files[at].1.clone()) } else { ("", main.clone()) }
+        if !is_begun[at] {
+            is_begun[at] = true
+            for n in needs_of(src) { if ids.contains(n.name) { wanted[at].push(n.clone()) } }
+        }
+        if next[at] < wanted[at].len() {
+            let n = wanted[at][next[at]].clone()
+            next[at] += 1
+            let to = ids.get(n.name) ?? continue
+            if path.contains(to) {
+                let round = ""
+                let is_in = false
+                for p in path {
+                    if p == to { is_in = true }
+                    if is_in { round.push("`${files[p].0}`, ") }
+                }
+                let message = if to == at { "this is `${n.name}` itself" } else { "these files need each other: $round`${n.name}`" }
+                let hint = if to == at { "leave out the `${n.name}.`" } else { "put what several of them need in a file of its own" }
+                return .Err([Problem { file: name, what: heme.syntax.Diagnostic { message, hint, span: n.span } }])
+            }
+            if !is_begun[to] { path.push(to) }
+            continue
+        }
+
+        let seen: Vec<str> = []
+        for n in wanted[at] { seen.push(n.name.clone()) }
+        k.env.show_only(then, seen)
+        k.code.files.push((k.code.ins.len(), name.clone()))
+        let problems: Vec<Problem> = []
+        if at == files.len() {
+            match k.compile(src) {
+                .Ok(p) => return .Ok(p.clone())
+                .Err(list) => for d in list { problems.push(Problem { file: "", what: d.clone() }) }
+            }
+            return .Err(move problems)
+        }
+        for d in k.module(name, src) { problems.push(Problem { file: name.clone(), what: d.clone() }) }
+        if problems.len() > 0 { return .Err(move problems) }
+        path.truncate(path.len() - 1)
+    }
+    .Err([])
+}

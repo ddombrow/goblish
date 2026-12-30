@@ -62,7 +62,8 @@ pub const EFFECT: u32 = 8
 pub struct PartInfo { pub name: str, pub ty: u32 }
 
 @derive(Copy, Eq)
-pub enum Shape { Base, Record, Union }
+/// `Handle` is for what only the host can make and look into.
+pub enum Shape { Base, Record, Union, Handle }
 
 pub struct TypeInfo {
     pub name: str
@@ -430,11 +431,13 @@ priv fn Env.show_in(mut v: Env, t: u32, mut names: Vec<u32>, tightness: u32, dep
     }
 }
 
-/// With its module if there are several types by this name.
+/// With its module if there are several types by this name, or others that it isn't one of.
 pub fn Env.type_name(v: Env, con: u32) -> str {
     let name = v.types[con].name.clone()
     let module = v.types[con].module.clone()
-    if v.type_ids.get_view(name) is .Some(ids) && ids.len() > 1 && module != "" { "$module.$name" } else { name }
+    if module == "" { return name }
+    let is_clear = if v.type_ids.get_view(name) is .Some(ids) { ids.len() == 1 && ids[0] == con } else { false }
+    if is_clear { name } else { "$module.$name" }
 }
 
 /// The place of a field or case in a type, or `NONE`.
@@ -509,6 +512,38 @@ pub fn Env.add_value(mut v: Env, name: str, ty: u32) -> u32 {
     v.values.push(ValueInfo { name: name.clone(), ty })
     v.value_ids.insert(name.clone(), id)
     id
+}
+
+/// The names there are at some time.
+pub struct Names { types: u32, values: u32, modules: Vec<str>, value_ids: Map<str, u32>, type_ids: Map<str, Vec<u32>>, case_ids: Map<str, Vec<Case>>, field_ids: Map<str, Vec<u32>> }
+
+pub fn Env.names(v: Env) -> Names {
+    Names {
+        types: v.types.len().to_u32(), values: v.values.len().to_u32(), modules: v.modules.clone()
+        value_ids: v.value_ids.clone(), type_ids: v.type_ids.clone(), case_ids: v.case_ids.clone(), field_ids: v.field_ids.clone()
+    }
+}
+
+/// Of what was added since `then`, only these modules can be named from now on.
+pub fn Env.show_only(mut v: Env, then: Names, modules: Vec<str>) {
+    v.value_ids = then.value_ids.clone()
+    v.type_ids = then.type_ids.clone()
+    v.case_ids = then.case_ids.clone()
+    v.field_ids = then.field_ids.clone()
+    v.modules = then.modules.clone()
+    for m in modules { v.add_module(m) }
+    for con in then.types..v.types.len().to_u32() {
+        let (name, module) = (v.types[con].name.clone(), v.types[con].module.clone())
+        if !modules.contains(module) { continue }
+        note(mut v.type_ids, name, con)
+        note(mut v.type_ids, "$module.$name", con)
+        v.name_parts(con)
+    }
+    for id in then.values..v.values.len().to_u32() {
+        let name = v.values[id].name.clone()
+        let dot = name.find(".") ?? continue
+        if modules.contains(name[0..dot].clone()) { v.value_ids.insert(name, id) }
+    }
 }
 
 pub fn Env.add_module(mut v: Env, name: str) { if !v.modules.contains(name) { v.modules.push(name.clone()) } }

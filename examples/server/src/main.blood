@@ -71,7 +71,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict }
         }
         port = std.num.min(port, 65535)
         settings.upstreams.push(Upstream { name: "self", url: "http://127.0.0.1:$port" })
-        let routes = match Routes.new(std.sys.Fs.read_text("web.heme")?) {
+        let routes = match Routes.new(std.sys.Fs.read_text("web.heme")?, settings.upstream_names()) {
             .Ok(r) => r.clone()
             .Err(why) => { std.sys.Stdio.eprintln(why); return 1 }
         }

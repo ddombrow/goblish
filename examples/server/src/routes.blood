@@ -9,14 +9,19 @@ pub struct Route { name: str, src: str, program: heme.Program }
 
 pub struct Routes { priv host: heme.Host, list: Vec<Route> = [], version: u64 = 1, priv bad: Map<str, str>, priv is_there: bool = true }
 
-/// A host for routes. `web` is what `web.heme` has.
-pub fn new_host(web: str) -> Result<heme.Host, str> {
+/// A host for routes. `web` is what `web.heme` has, and `upstreams` are their names. Each is a field with a handle, so a script
+/// can't be compiled with one that isn't there.
+pub fn new_host(web: str, upstreams: Vec<str>) -> Result<heme.Host, str> {
     let host = heme.Host.new()
+    host.handle("Upstream") catch { d => return .Err(d.message.clone()) }
+    let fields: Vec<str> = []
+    for name in upstreams { fields.push("$name: Upstream") }
+    for d in host.module("Server", "type Upstreams = { ${std.text.join(fields, ", ")} }") { return .Err("these can't be the names of upstreams: ${std.text.join(upstreams, ", ")} (${d.message})") }
     for d in host.module("Web", web) { return .Err(d.render("web.heme", web)) }
     host.tasks()
     for (name, signature) in [
-        ("Http.get", "Str -> Str => Result<Response, Str>")
-        ("Http.post", "Str -> Str -> Str => Result<Response, Str>")
+        ("Http.get", "Upstream -> Str => Result<Response, Str>")
+        ("Http.post", "Upstream -> Str -> Str => Result<Response, Str>")
         ("Cache.get", "Str => Option<Str>")
         ("Cache.set", "Int -> Str -> Str => Unit")
         ("Cache.add", "Int -> Str -> Str => Bool")
@@ -26,8 +31,8 @@ pub fn new_host(web: str) -> Result<heme.Host, str> {
     .Ok(move host)
 }
 
-pub fn Routes.new(web: str) -> Result<Routes, str> {
-    match new_host(web) { .Ok(h) => .Ok(Routes { host: h.clone(), bad: Map.new() }), .Err(why) => .Err(why.clone()) }
+pub fn Routes.new(web: str, upstreams: Vec<str>) -> Result<Routes, str> {
+    match new_host(web, upstreams) { .Ok(h) => .Ok(Routes { host: h.clone(), bad: Map.new() }), .Err(why) => .Err(why.clone()) }
 }
 
 /// Looks at the folder again, and gives what there is to say about it. A route that's wrong now stays as it was.

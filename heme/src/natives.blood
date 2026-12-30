@@ -306,6 +306,7 @@ priv fn Heap.hash(h: Heap, v: Val) -> u64 {
             // 0.0 and -0.0 are equal.
             .Float(x) => (0, 0, if x == 0.0 { 0 } else { x.to_bits() })
             .Bool(b) => (0, 0, if b { 1 } else { 2 })
+            .Handle(id) => (0, 0, id)
             .Str { len, .. } | .Bytes { len, .. } => (0, 0, std.crypto.siphash13(0, 0, h.of(one)).wrapping_add(len.to_u64()))
             .Data { at, case, count } => (at, count.to_u32(), case.to_u64() + 3)
             .List { from, len, .. } => (from, len, len.to_u64())

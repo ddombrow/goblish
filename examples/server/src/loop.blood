@@ -91,7 +91,7 @@ priv fn Desk.begin(mut d: Desk, hall: Hall, key: u64, conn: http.ConnId, req: ht
         hall.answer(conn, http.Response.text(404, "there's nothing here\n"))
         return
     }
-    let request = request_value(req) ?? {
+    let request = request_value(req, hall.settings) ?? {
         hall.answer(conn, http.Response.text(400, "this isn't text\n"))
         return
     }
@@ -177,7 +177,7 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
                     std.sys.Stdio.eprintln(text_at(args, 0).replace("\r", " ").replace("\n", " "))
                     .Unit
                 }
-                _ => match hall.target(text_at(args, 0), text_at(args, 1)) {
+                _ => match hall.target(args[0], text_at(args, 1)) {
                     .Err(why) => failed(why)
                     .Ok((url, addrs)) => {
                         let is_post = name == "Http.post"
@@ -191,13 +191,15 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
     }
 }
 
-/// The address of a page. A script has the name of an upstream and a path, and can't get anywhere else with these.
-priv fn Hall.target(hall: Hall, name: str, path: str) -> Result<(str, Vec<str>), str> {
+/// The address of a page. A script has the upstreams it was given and a path, and can't get anywhere else with these.
+priv fn Hall.target(hall: Hall, upstream: heme.Value, path: str) -> Result<(str, Vec<str>), str> {
     if !path.starts_with("/") { return .Err("`$path` has to begin with /") }
     for i in 0..path.len() {
         let b = path.byte(i)
         if b <= 32 || b >= 127 { return .Err("`$path` has something in it that can't be in an address") }
     }
-    for u in hall.settings.upstreams { if u.name == name { return .Ok(("${u.url}$path", hall.addrs.with { mut a => a.get(name) ?? [] })) } }
-    .Err("there's no upstream `$name`")
+    let id = upstream.handle("Upstream") ?? return .Err("this isn't an upstream")
+    if id >= hall.settings.upstreams.len() { return .Err("this upstream is gone") }
+    let u: view Upstream = hall.settings.upstreams[id]
+    .Ok(("${u.url}$path", hall.addrs.with { mut a => a.get(u.name) ?? [] }))
 }

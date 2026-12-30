@@ -84,6 +84,8 @@ priv fn Heap.show(mut h: Heap, all: Vec<Layout>, id: u32, v: Val, depth: u32, is
             }
             h.bytes.push_byte('"')
         }
+        // Without its number, which is nobody's business.
+        (.Handle(kind), .Handle(_)) => h.word("<$kind>")?
         (_, .Unit) => h.word("()")?
         (_, .Int(_) | .Float(_) | .Bool(_)) => h.write(v)?
         (_, .Bytes { len, .. }) => h.word("<$len bytes>")?

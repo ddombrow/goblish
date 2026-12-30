@@ -40,9 +40,9 @@ pub struct Vm {
     priv crowd: Crowd
 }
 
-/// Why a call failed, and where in the script that was, unless it wasn't in it. `logs` has the lines of `Debug.log` until then.
+/// Why a call failed, and where in the script that was, unless it wasn't in it. If that's in another file, `file` is its module. `logs` has the lines of `Debug.log` until then.
 @derive(Eq, Show)
-pub struct RunError { pub fault: Fault, pub span: Option<heme.syntax.Span>, pub logs: Vec<str> = [] }
+pub struct RunError { pub fault: Fault, pub span: Option<heme.syntax.Span>, pub logs: Vec<str> = [], pub file: str = "" }
 
 pub fn Vm.new(code: Code, limits: Limits) -> Vm fails { Fault } {
     let vm = Vm { heap: Heap.new(limits), crowd: Crowd { asked: Map.new() } }
@@ -98,13 +98,16 @@ pub fn Vm.go_on(mut vm: Vm, code: Code, ask: u64, given: Result<Value, str>) -> 
 
 /// The failure, with where it is. Nothing of the call goes on.
 priv fn Vm.failed_with(mut vm: Vm, code: Code, f: Fault) -> RunError {
-    let span = vm.place(code)
+    let at = vm.place(code)
     vm.stop_all()
-    RunError { fault: f.clone(), span }
+    let at = at ?? return RunError { fault: f.clone(), span: .None }
+    let file = ""
+    for (from, name) in code.files { if from <= at { file = name.clone() } }
+    RunError { fault: f.clone(), span: .Some(code.spans[at]), file }
 }
 
-/// Where in the script it is. If that's in a function from elsewhere, where the script called it.
-pub fn Vm.place(vm: Vm, code: Code) -> Option<heme.syntax.Span> {
+/// The instruction of the script where it is. If that's in a function from elsewhere, where the script called it.
+pub fn Vm.place(vm: Vm, code: Code) -> Option<u64> {
     if place_in(code, vm.pc, vm.frames) is .Some(s) { return .Some(s) }
     let group = vm.group
     while group != NOTHING {
@@ -115,15 +118,15 @@ pub fn Vm.place(vm: Vm, code: Code) -> Option<heme.syntax.Span> {
     .None
 }
 
-priv fn place_in(code: Code, pc: u64, frames: Vec<Frame>) -> Option<heme.syntax.Span> {
+priv fn place_in(code: Code, pc: u64, frames: Vec<Frame>) -> Option<u64> {
     let at = pc
     let i = frames.len()
     while true {
         // `pc` is already past the instruction.
-        if at > code.own && at <= code.ins.len() { return .Some(code.spans[at - 1]) }
+        if at > code.own && at <= code.ins.len() { return .Some(at - 1) }
         if i == 0 { return .None }
         i -= 1
-        if frames[i].left > 0 { return .Some(code.spans[frames[i].left - 1]) }
+        if frames[i].left > 0 { return .Some(frames[i].left.to_u64() - 1) }
         at = frames[i].pc.to_u64()
     }
     .None

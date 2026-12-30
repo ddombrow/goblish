@@ -29,6 +29,8 @@ pub enum Val {
     Float(f64)
     Str { at: u32, len: u32 }
     Bytes { at: u32, len: u32 }
+    /// What the host knows by this number. Which kind it is follows from its type.
+    Handle(u64)
     /// `len` values from `from` on. `block` is the one they're in if it can have room next to them, or `NO_BLOCK`.
     List { block: u32, from: u32, len: u32 }
     /// A tuple, record or case, with its parts from `at` on.
@@ -395,6 +397,7 @@ priv fn Heap.compare(mut h: Heap, a: Val, b: Val, mut room: u64) -> bool fails {
             (.Float(p), .Float(q)) => if p == q { (0, 0, 0) } else { return false }
             (.Bool(p), .Bool(q)) => if p == q { (0, 0, 0) } else { return false }
             (.Unit, .Unit) => (0, 0, 0)
+            (.Handle(p), .Handle(q)) => if p == q { (0, 0, 0) } else { return false }
             (.Str { at, len }, .Str { at: other, len: size }) | (.Bytes { at, len }, .Bytes { at: other, len: size }) => {
                 if len != size { return false }
                 h.work(len.to_u64() / 16)?

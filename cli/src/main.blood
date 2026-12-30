@@ -8,6 +8,8 @@
 ///
 ///     let main args = ...
 ///     let main args input = ...
+///
+/// It can use the files next to it: `Users.x` is `x` in `users.heme`.
 namespace heme_cli
 
 @derive(cli.Command)
@@ -51,6 +53,51 @@ priv fn source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
+/// A script, and the files next to it that it needs.
+priv struct Script { path: str, src: str, files: Vec<(str, str)> = [] }
+
+/// Where the file of a module is, or the script itself for "".
+priv fn Script.path_of(s: Script, module: str) -> str {
+    if module == "" { return s.path.clone() }
+    let end = 0u64
+    for i in 0..s.path.len() { if s.path.byte(i) == '/' { end = i + 1 } }
+    "${s.path[0..end]}${heme.file_of(module)}"
+}
+
+priv fn Script.source_of(s: Script, module: str) -> str {
+    for (name, src) in s.files { if name == module { return src.clone() } }
+    s.src.clone()
+}
+
+/// Reads all of it, or says why that's not possible.
+priv fn load(host: heme.Host, path: str) -> Option<Script> needs { std.sys.Fs, std.sys.Stdio } {
+    let s = Script { path: path.clone(), src: source(path) ?? return .None }
+    let todo = heme.needs(s.src)
+    let seen: Vec<str> = []
+    while todo.len() > 0 {
+        let name = todo.pop() ?? break
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        // Heme's own come first. If there's no file either, that's said where it's used.
+        if host.has_module(name) || !(std.sys.Fs.exists(s.path_of(name)) ?? true) { continue }
+        let src = source(s.path_of(name)) ?? return .None
+        for n in heme.needs(src) { todo.push(n.clone()) }
+        s.files.push((name, src))
+    }
+    .Some(s)
+}
+
+/// Makes it ready to run, or says what's wrong with it.
+priv fn Script.ready(s: Script, host: heme.Host) -> Option<heme.Program> needs { std.sys.Stdio } {
+    match host.compile_all(s.files.view_of(), s.src) {
+        .Ok(p) => .Some(p.clone())
+        .Err(problems) => {
+            for p in problems { show_problems([p.what.clone()], s.path_of(p.file), s.source_of(p.file)) }
+            .None
+        }
+    }
+}
+
 priv fn show_problems(problems: Vec<heme.syntax.Diagnostic>, path: str, src: str) needs { std.sys.Stdio } {
     for p in problems { std.sys.Stdio.eprintln(p.render(path, src)) }
 }
@@ -60,32 +107,26 @@ pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let host = heme.Host.new()
     let is_fine = true
     for path in paths {
-        let .Some(src) = source(path) else {
+        let .Some(s) = load(host, path) else {
             is_fine = false
             continue
         }
-        if host.compile(src) is .Err(problems) {
-            is_fine = false
-            show_problems(problems, path, src)
-        }
+        if s.ready(host) is .None { is_fine = false }
     }
     is_fine
 }
 
 /// Whether it went well.
 pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool needs { heme.Natives, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let .Some(src) = source(path) else { return false }
     let host = heme.Host.new()
+    let .Some(s) = load(host, path) else { return false }
     // What it takes says which `main` it is. If there's something wrong with it, that's said below.
-    let wants_input = if host.compile(src) is .Ok(p) && p.entries.get_view("main") is .Some(main) { main.types.len() == 3 } else { false }
+    let wants_input = if host.compile_all(s.files.view_of(), s.src) is .Ok(p) && p.entries.get_view("main") is .Some(main) { main.types.len() == 3 } else { false }
     host.expect("main", if wants_input { "List<Str> -> Str -> Str" } else { "List<Str> -> Str" }) catch { d => { show_problems([d.clone()], "main", ""); return false } }
     let driver = if wants_input { DRIVER_WITH_INPUT } else { DRIVER }
     let wrong = host.driver(driver)
     if wrong.len() > 0 { show_problems(wrong, "driver", driver); return false }
-    let program = match host.compile(src) {
-        .Ok(p) => p.clone()
-        .Err(problems) => { show_problems(problems, path, src); return false }
-    }
+    let .Some(program) = s.ready(host) else { return false }
 
     let list: Vec<heme.Value> = []
     list.reserve(args.len())
@@ -99,7 +140,7 @@ pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool 
     let answer = program.answer("start", given, limits) catch { e => {
         for line in e.logs { std.sys.Stdio.eprintln(line) }
         // Where it failed is shown as for what's wrong with a script.
-        if e.span is .Some(span) { show_problems([heme.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }], path, src) }
+        if e.span is .Some(span) { show_problems([heme.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }], s.path_of(e.file), s.source_of(e.file)) }
         else { std.sys.Stdio.eprintln("$path: ${e.fault.message}") }
         return false
     } }

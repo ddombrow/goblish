@@ -812,13 +812,22 @@ priv fn Checker.unknown(mut c: Checker, s: heme.syntax.Script, span: heme.syntax
     c.complain(span, "there's no `$text`", closest(text, known))
 }
 
+priv fn Checker.complain_none(mut c: Checker, span: heme.syntax.Span, message: str, hint: str) -> Option<Case> {
+    c.complain(span, message, hint)
+    .None
+}
+
 /// The case called `name`, or nothing after saying what's wrong with it.
 priv fn Checker.case_called(mut c: Checker, s: heme.syntax.Script, span: heme.syntax.Span, name: heme.syntax.Name) -> Option<Case> {
     let text = s.text_of(name)
     let ids: Vec<Case> = c.out.env.case_ids.get_cloned(text) ?? []
     if ids.len() == 0 {
         let known: Vec<str> = []
-        for t in c.out.env.types { if t.shape == .Union { for p in t.parts { known.push(p.name.clone()) } } }
+        for t in c.out.env.types { if t.shape == .Union { for p in t.parts {
+            known.push(p.name.clone())
+            // Such as one of `Json`, or of a file that isn't mentioned here.
+            if p.name == text && t.module != "" { return c.complain_none(span, "there's no case `$text`", "`${t.module}` has one: write `${t.module}.$text`") }
+        } } }
         c.complain(span, "there's no case `$text`", if c.out.env.type_ids.contains(text) { "`$text` is a type; a record is made with `{ field = value }`" } else { closest(text, known) })
         return .None
     }

@@ -228,6 +228,45 @@ tools/get-blood.sh                                 # the Blood compiler for this
 
 `web` and `server` need Blood's `http` package, so they have a script of their own for `blood`, which downloads that the first time.
 
+## Several files
+
+A file is a module for the others: what `user_pages.heme` defines is `UserPages.x` for them. There's no `import`, as the names that
+are used say which files are needed. `heme run` and `heme check` look for them next to the script.
+
+```fsharp
+// shapes.heme
+type Shape = | Dot | Circle of Float
+let area s = match s with Dot -> 0.0 | Circle r -> r * r * Float.pi
+
+// main.heme
+let main args = Float.format 2 (Shapes.area (Circle 2.0))
+```
+
+Types, cases and fields can be used without the `Shapes.` once a file mentions `Shapes` somewhere. What it doesn't mention it doesn't
+see, so a file always means the same, whatever else there is. Files can't need each other in a circle.
+
+A program gives them to `host.compile_all([("Shapes", shapes)], main)`, and only those that are needed are compiled. It can find out
+with `heme.needs(src)` which modules a script mentions, and with `heme.file_of(module)` what their files are called. A `Problem` says
+in which file it is, and so does `RunError.file`.
+
+## Handles
+
+Some things only the host can have, such as a connection. A script gets a handle for one, which it can pass on, keep and compare:
+
+```blood
+host.handle("Upstream")?
+host.effect("Http.get", "Upstream -> Str => Result<Str, Str>")?
+// and when a script is called
+program.call("handle", [.Handle { kind: "Upstream", id: 7 }], limits)?
+```
+
+- A script can't make a handle, see its number or turn it into text, so it can only use what it was given. `Debug.show` has `<Upstream>`.
+- The host says what the numbers mean. In a layer or an effect, `args[0].handle("Upstream")` is the number, and `None` for another kind.
+- The host isn't told when a script lets go of a handle, so it's the host that decides how long one is good.
+- What a function without effects says about a handle should never change. What can change is read with an effect.
+
+[`examples/server`](examples/server) has its upstreams as handles.
+
 ## JSON
 
 ```fsharp

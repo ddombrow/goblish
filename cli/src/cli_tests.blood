@@ -44,6 +44,29 @@ test "what goes wrong is on stderr, with where" {
     }
 }
 
+test "a script can use the files next to it" {
+    provide { heme.Natives.None } {
+        provide { std.sys.MemFs } {
+            std.sys.write_text("user_pages.heme", "let show n =\n    Html.tag \"b\" (100 / n)")?
+            std.sys.write_text("html.heme", "let tag name x = $\"<{name}>{x}</{name}>\"")?
+            assert outcome("let main args = UserPages.show 4", [], "", heme.Limits {})? == (true, "<b>25</b>", "")
+            // Where it is, in whichever file.
+            let (_, _, err) = outcome("let main args = UserPages.show 0", [], "", heme.Limits {})?
+            assert err.starts_with("user_pages.heme:2:") && err.contains("Html.tag")
+            let (_, _, err) = outcome("let main args = Users.show 0", [], "", heme.Limits {})?
+            assert err.starts_with("s.heme:1:17: there's no module `Users`")
+            std.sys.write_text("html.heme", "let tag name x = nam")?
+            let (_, _, err) = outcome("let main args = UserPages.show 4", [], "", heme.Limits {})?
+            assert err.starts_with("html.heme:1:18: there's no `nam`")
+            std.sys.Fs.create_dir("a")?
+            std.sys.Fs.create_dir("a/b")?
+            std.sys.write_text("a/b/one.heme", "let x = Two.x")?
+            std.sys.write_text("a/b/two.heme", "let x = 1")?
+            provide { std.sys.Stdio.Capture } { assert check(["a/b/one.heme", "a/b/two.heme"]) }
+        }
+    }
+}
+
 test "check looks at every file" {
     provide { std.sys.MemFs } {
         std.sys.write_text("good.heme", "let x = 1")?

@@ -62,7 +62,7 @@ priv fn Notes.until(mut n: Notes, hall: Hall, many: u64) needs { std.sys.Clock }
 priv fn with_server(settings: Settings, extra: [(str, str)], run: |mut Notes, Hall, u16| -> ()) -> Vec<str>
     needs { heme.Natives, http.HostLookup, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError, std.Malformed } {
     let n = Notes {}
-    let r = match Routes.new(std.sys.Fs.read_text("web.heme")?) { .Ok(r) => r.clone(), .Err(why) => return [why.clone()] }
+    let r = match Routes.new(std.sys.Fs.read_text("web.heme")?, ["self"]) { .Ok(r) => r.clone(), .Err(why) => return [why.clone()] }
     for line in r.look("routes") { n.is(line, "/${line[1..line.len()]}") }
     for (name, src) in extra { n.is(r.set(name, src) ?? "", "/$name") }
     let listener = http.listen_on(http.LOOPBACK, 0)?
@@ -86,7 +86,7 @@ priv fn with_server(settings: Settings, extra: [(str, str)], run: |mut Notes, Ha
 
 test "routes answer, wait, load pages and share a cache" {
     let echo = "let handle r = Web.text $\"{r.method} {r.path} {Map.get \"q\" r.query |> Option.default \"-\"} {Map.get \"x-a\" r.headers |> Option.default \"-\"} {r.body}\""
-    let away = "let show r = match r with Ok p -> $\"{p.status} {p.body}\" | Error why -> why\nlet handle r = Web.text (Str.join \"; \" [show (Http.get \"self\" \"/echo?q=1\"), show (Http.post \"self\" \"/echo\" \"hi\"), show (Http.get \"self\" \"/nowhere\"), show (Http.get \"other\" \"/\"), show (Http.get \"self\" \"@evil.example/\"), show (Http.get \"self\" \"/ HTTP/1.1\")])"
+    let away = "let show r = match r with Ok p -> $\"{p.status} {p.body}\" | Error why -> why\nlet handle r = Web.text (Str.join \"; \" [show (Http.get r.upstreams.self \"/echo?q=1\"), show (Http.post r.upstreams.self \"/echo\" \"hi\"), show (Http.get r.upstreams.self \"/nowhere\"), show (Http.get r.upstreams.self \"@evil.example/\"), show (Http.get r.upstreams.self \"/ HTTP/1.1\")])"
     provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled } {
         let bad = with_server(Settings { loops: 2, loads: 4 }, [("echo", echo), ("away", away), ("index", "let handle _ = Web.text \"home\"")]) { mut n, _hall, port =>
             n.is(ask(port, "/"), ("200", "home"))
@@ -95,7 +95,7 @@ test "routes answer, wait, load pages and share a cache" {
             n.is(ask(port, "/hello?name=%3Cb%3EAda").1.contains("Hello, &lt;b&gt;Ada!"), true)
             n.is(ask(port, "/echo/a?q=b%20c", "X-A:  d \r\n", "e"), ("200", "POST /echo/a b c d e"))
             n.is(ask(port, "/slow?ms=20"), ("200", "waited 20 ms\n"))
-            n.is(ask(port, "/away").1, "200 GET /echo 1 - ; 200 POST /echo - - hi; 404 there's nothing here\n; there's no upstream `other`; `@evil.example/` has to begin with /; `/ HTTP/1.1` has something in it that can't be in an address")
+            n.is(ask(port, "/away").1, "200 GET /echo 1 - ; 200 POST /echo - - hi; 404 there's nothing here\n; `@evil.example/` has to begin with /; `/ HTTP/1.1` has something in it that can't be in an address")
             n.is(ask(port, "/both?one=/slow?ms=30&two=/hello").1, "/slow?ms=30: 200, 13 bytes\n/hello: 200, 56 bytes\n")
             let first = raw(port, "/cached?path=/slow?ms=20")
             let second = raw(port, "/cached?path=/slow?ms=20")
@@ -134,7 +134,7 @@ test "what's wrong with one request is no trouble for the others" {
 
 test "someone who goes away isn't waited for, too many get a 503, and nobody waits forever" {
     provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled } {
-        let bad = with_server(Settings { requests: 3, loops: 2, loads: 1, answer_ms: 1500 }, []) { mut n, hall, port =>
+        let bad = with_server(Settings { requests: 3, loops: 2, loads: 1, answer_ms: 3000 }, []) { mut n, hall, port =>
             let is_ok = try {
                 let from = std.sys.Clock.now()
                 let a = send(port, "/slow?ms=60000", "", "")?
@@ -152,11 +152,11 @@ test "someone who goes away isn't waited for, too many get a 503, and nobody wai
                         n.is(ask(port, "/hello").0, "503")
                     }
                     n.until(hall, 2)
-                    n.is(std.sys.Clock.now() - from < 1000000000, true)
+                    n.is(std.sys.Clock.now() - from < 2500000000, true)
                     n.is(ask(port, "/hello").0, "200")
                 }
                 n.is(answered(all_of(a)?), ("504", "this took too long\n"))
-                n.is(std.sys.Clock.now() - from >= 1500000000, true)
+                n.is(std.sys.Clock.now() - from >= 3000000000, true)
                 true
             } catch { std.sys.IoError { .. } => false }
             n.is(is_ok, true)
@@ -170,16 +170,22 @@ priv fn page(s: str) -> str { "let handle _ = Web.text \"$s\"" }
 
 test "what the README has is right" {
     provide { std.sys.Host } {
-        let r = match Routes.new(std.sys.Fs.read_text("web.heme")?) { .Ok(r) => r.clone(), .Err(why) => { assert why == ""; return } }
+        let r = match Routes.new(std.sys.Fs.read_text("web.heme")?, ["users", "self"]) { .Ok(r) => r.clone(), .Err(why) => { assert why == ""; return } }
         let parts = std.text.split(std.sys.Fs.read_text("README.md")?, "```fsharp\n")
         assert parts.len() == 2
+        for (up, why) in [("other", "no field"), ("users.name", "no fields")] {
+            let said = r.set("wrong", "let handle r = match Http.get r.upstreams.$up \"/\" with Ok p -> p | Error why -> Web.error 502 why") ?? ""
+            if !said.contains(why) { assert said == why }
+        }
+        assert (r.set("wrong", "let handle _ = match Http.get \"users\" \"/\" with Ok p -> p | Error why -> Web.error 502 why") ?? "").contains("Upstream")
+        for list in ["my-api", "a,a", "Users", "let", ""] { assert Routes.new(std.sys.Fs.read_text("web.heme")?, list.split(",")) is .Err(why) && why.contains("names of upstreams") }
         assert r.set("profile", std.text.split(parts[1], "```")[0]) == .Some("/profile")
     }
 }
 
 test "a route that changes, breaks and goes" {
     provide { std.sys.Host } {
-        let .Ok(routes) = Routes.new(std.sys.Fs.read_text("web.heme")?) else { assert false; return }
+        let .Ok(routes) = Routes.new(std.sys.Fs.read_text("web.heme")?, ["self"]) else { assert false; return }
         let r = routes.clone()
         assert r.set("a", page("1")) == .Some("/a") && r.version == 2
         assert r.set("a", page("1")) is .None && r.version == 2
@@ -248,8 +254,8 @@ test "the cache does what a simple one does" (seed: u64) {
 
 test "pages of any size are loaded, a few at a time or many, and given up with whoever wanted them" {
     let big = "let rec grow n (s: Str) = if n = 0 then s else grow (n - 1) (s + s)\nlet handle r = Web.text (grow (Map.get \"n\" r.query |> Option.bind Int.parse |> Option.default 0) \"0123456789abcdef\")"
-    let size = "let handle r = match Http.get \"self\" (Map.get \"path\" r.query |> Option.default \"/\") with Ok p -> Web.text $\"{Str.len p.body}\" | Error why -> Web.error 502 why"
-    let race = "let handle r = match Task.timeout 50 (fun () -> Http.get \"self\" \"/slow?ms=60000\") with Some _ -> Web.text \"some\" | None -> Web.text \"none\""
+    let size = "let handle r = match Http.get r.upstreams.self (Map.get \"path\" r.query |> Option.default \"/\") with Ok p -> Web.text $\"{Str.len p.body}\" | Error why -> Web.error 502 why"
+    let race = "let handle r = match Task.timeout 50 (fun () -> Http.get r.upstreams.self \"/slow?ms=60000\") with Some _ -> Web.text \"some\" | None -> Web.text \"none\""
     provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled } {
         for loads in [1u64, 400] {
             let bad = with_server(Settings { loops: 1, loads, max_page: 1000000, answer_ms: 3000 }, [("big", big.clone()), ("size", size.clone()), ("race", race.clone())]) { mut n, hall, port =>

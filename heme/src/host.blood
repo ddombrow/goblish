@@ -5,7 +5,7 @@ namespace heme
 /// What scripts can use. Making one takes longer than compiling a script, so it's for keeping.
 pub struct Host {
     pub env: heme.check.Env
-    priv code: Code
+    code: Code
     /// Where everything in `env.values` is.
     priv homes: Vec<Home>
     priv layouts: Layouts
@@ -95,6 +95,20 @@ pub fn Host.native(mut h: Host, name: str, signature: str) fails { heme.syntax.D
     let signs = h.layouts.signature(mut h.env, h.env.values[id].ty)
     h.code.signatures.push(move signs)
     h.code.names.push(name.clone())
+}
+
+/// Adds a type for something of the host's, such as `Upstream` or `Db.Connection`. A script gets one as a `Value.Handle`, and can
+/// pass it on, keep it and compare it, but it can't make one or see what's in it. So it can only use what it was given.
+///
+/// The host says what the numbers mean and whether one is still good, as it isn't told when a script lets go of it. Something
+/// that says what's behind a handle has to be an effect if that can change.
+pub fn Host.handle(mut h: Host, name: str) fails { heme.syntax.Diagnostic } {
+    let dot = name.find(".") ?? 0
+    let (module, own) = if dot > 0 { (name[0..dot].clone(), name[dot + 1..name.len()].clone()) } else { ("", name.clone()) }
+    if !is_module_name(own) || (dot > 0 && !is_module_name(module)) { fail problem("`$name` can't be the name of a type", "such as `Upstream` or `Db.Connection`") }
+    if h.env.type_ids.contains(name) { fail problem("there already is a type `$name`", "") }
+    if module != "" { h.env.add_module(module) }
+    let _ = h.env.add_type(heme.check.TypeInfo { name: own, module, params: 0, shape: .Handle })
 }
 
 /// Adds a function with effects, such as `Http.get` of type `Str => Result<Str, Str>`. When a script calls it, that waits
@@ -238,7 +252,7 @@ pub fn Host.compile(h: Host, src: str) -> Result<Program, Vec<heme.syntax.Diagno
 priv fn Host.compile_checked(h: Host, move k: heme.check.Checked) -> Result<Program, Vec<heme.syntax.Diagnostic>> {
     if k.problems.len() > 0 { return .Err(k.problems.clone()) }
     let code = h.code.clone()
-    code.own = code.ins.len()
+    if code.files.len() == 0 { code.own = code.ins.len() }
     let c = compile_script(k, move code, h.homes, h.layouts)
     let problems: Vec<heme.syntax.Diagnostic> = []
     k.env.refill()

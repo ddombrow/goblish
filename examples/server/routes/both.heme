@@ -6,7 +6,7 @@ let show (path, answer) =
 
 let handle request =
     let path name = Map.get name request.query |> Option.default "/hello"
-    let load path = (path, Http.get "self" path)
+    let load path = (path, Http.get request.upstreams.self path)
     match Task.timeout 2000 (fun () -> Task.both (fun () -> load (path "one")) (fun () -> load (path "two"))) with
     | Some (one, two) -> Web.text (show one + show two)
     | None -> Web.error 504 "that took too long"

@@ -77,6 +77,12 @@ pub fn Hall.close(hall: Hall) {
 
 pub fn Hall.ring(hall: Hall, at: u64) { hall.bells[at].with { mut b => if b is .Some(one) { one.wake() } } }
 
+pub fn Settings.upstream_names(s: Settings) -> Vec<str> {
+    let out: Vec<str> = []
+    for u in s.upstreams { out.push(u.name.clone()) }
+    out
+}
+
 /// Finds out where the upstreams are. One that can't be found now stays where it was.
 pub fn Hall.locate(hall: Hall) needs { http.HostLookup, std.sys.Stdio } {
     for u in hall.settings.upstreams {

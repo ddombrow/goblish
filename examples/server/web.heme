@@ -1,6 +1,6 @@
-// What a route gets and gives. The names of headers are in small letters.
+// What a route gets and gives. The names of headers are in small letters, and `Upstreams` has a field for each upstream there is.
 
-type Request = { method: Str, path: Str, query: Map<Str, Str>, headers: Map<Str, Str>, body: Str }
+type Request = { method: Str, path: Str, query: Map<Str, Str>, headers: Map<Str, Str>, body: Str, upstreams: Upstreams }
 
 type Response = { status: Int, headers: Map<Str, Str>, body: Str }
 

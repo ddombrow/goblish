@@ -33,6 +33,7 @@ priv fn text(v: Value) -> str {
         }
         .Case { name, held } => if held.len() == 0 { name.clone() } else { "$name ${text(held[0])}" }
         .Kept(name) => "kept $name"
+        .Handle { kind, id } => "$kind $id"
     }
 }
 

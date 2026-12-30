@@ -70,7 +70,10 @@ pub fn Hall.answer(hall: Hall, conn: http.ConnId, move answer: http.Response) {
 }
 
 /// What a script gets for a request, or `None` if it isn't text.
-pub fn request_value(req: http.Request) -> Option<heme.Value> {
+pub fn request_value(req: http.Request, settings: Settings) -> Option<heme.Value> {
+    // The number of an upstream is its place in the settings.
+    let upstreams: Vec<(str, heme.Value)> = []
+    for i in 0..settings.upstreams.len() { upstreams.push((settings.upstreams[i].name.clone(), .Handle { kind: "Upstream", id: i })) }
     let body = std.bytes.to_str(req.body_bytes()) catch { std.Malformed { .. } => return .None }
     let query: Vec<(str, heme.Value)> = []
     for (name, value) in http.Form.parse(std.bytes.to_str(req.query()) ?? "") { query.push((name.clone(), .Str(value.clone()))) }
@@ -83,7 +86,7 @@ pub fn request_value(req: http.Request) -> Option<heme.Value> {
     }
     .Some(.Record([
         ("method", .Str(http.method_name(req.method()))), ("path", .Str(std.bytes.to_str(req.path()) ?? "")), ("query", .Map(move query))
-        ("headers", .Map(move headers)), ("body", .Str(move body))
+        ("headers", .Map(move headers)), ("body", .Str(move body)), ("upstreams", .Record(move upstreams))
     ]))
 }
 

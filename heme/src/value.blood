@@ -19,6 +19,8 @@ pub enum Value {
     Record(Vec<(str, Value)>)
     /// A case of a union, such as `Some`, and what it holds, if anything.
     Case { name: str, held: Vec<Value> }
+    /// Something of the host's, such as a connection, by a number that it chose. `kind` is the name of its type: see `Host.handle`.
+    Handle { kind: str, id: u64 }
     /// What an `Instance` keeps with this name. Only for giving it back, alone or as a part of something: nothing that comes
     /// out is one.
     Kept(str)
@@ -34,6 +36,7 @@ pub enum Layout {
     /// `heme.check.NONE` for a case that holds nothing.
     /// `prefix` is what a script has to write before its cases.
     Union { name: str, prefix: str, cases: Vec<(str, u32)> }
+    Handle(str)
     /// These can't cross over: a function, something of any type, and a type that's too large to write down.
     Fun, Any, TooLarge
 }
@@ -132,9 +135,10 @@ priv fn Layouts.named(mut l: Layouts, mut env: heme.check.Env, con: u32, args: V
         let item = l.of(mut env, args[args.len() - 1], mut seen, depth + 1)
         return l.add(key, if con == heme.check.LIST { .List(item) } else { .Map(item) }, of)
     }
+    let info = env.types[con].clone()
+    if info.shape == .Handle { return l.add(key, .Handle(if info.module == "" { info.name.clone() } else { "${info.module}.${info.name}" }), of) }
     // Known before its parts are, as it can be in those.
     let id = l.add(key, .TooLarge, of)
-    let info = env.types[con].clone()
     let parts: Vec<(str, u32)> = []
     for p in info.parts {
         let part = if p.ty == heme.check.NONE { heme.check.NONE } else {
@@ -175,6 +179,7 @@ priv fn text_of(l: Layout) -> str {
         .Unit => "a Unit", .Bool => "a Bool", .Int => "an Int", .Float => "a Float", .Str => "a Str", .Bytes => "Bytes"
         .List(_) => "a List", .Map(_) => "a Map", .Tuple(parts) => "a tuple of ${parts.len()}"
         .Record { name, .. } | .Union { name, .. } => "a `$name`"
+        .Handle(name) => "a `$name`"
         .Fun => "a function", .Any => "of any type", .TooLarge => "of a very large type"
     }
 }
@@ -250,6 +255,11 @@ pub fn Heap.take_in(mut h: Heap, all: Vec<Layout>, id: u32, v: Value, depth: u32
             let x = h.take_in(all, part, held[0], depth + 1) catch { f => fail within(case, f) }
             return h.data(i.to_u16(), [x])?
         }
+        .Handle(want) => if v is .Handle { kind, id: number } {
+            // One of another kind can well have the same number.
+            if kind != want { fail misuse("this has to be a `$want`, and not a `$kind`") }
+            return .Handle(number)
+        }
         .Any => fail misuse("this can't come from outside, as its type isn't fixed")
         .Fun => fail misuse("this can't come from outside, as it's a function")
         .TooLarge => fail misuse("this can't come from outside, as its type is too large")
@@ -314,6 +324,10 @@ pub fn Heap.give_out(mut h: Heap, all: Vec<Layout>, id: u32, v: Val, depth: u32)
             h.vals.truncate(at)
             return .Map(move out)
         }
+        .Handle(kind) => if v is .Handle(number) {
+            h.charge(kind.len())?
+            return .Handle { kind: kind.clone(), id: number }
+        }
         .Tuple(parts) => {
             let out: Vec<Value> = []
             for i in 0..parts.len() { out.push(h.give_out(all, parts[i], h.part(v, i), depth + 1)?) }
@@ -347,5 +361,7 @@ pub fn Value.field(v: Value, name: str) -> Option<view Value> from { v } {
     .None
 }
 pub fn Value.int(v: Value) -> Option<i64> { if v is .Int(n) { .Some(n) } else { .None } }
+/// The number of a handle of this kind.
+pub fn Value.handle(v: Value, kind: str) -> Option<u64> { if v is .Handle { kind: own, id } && own == kind { .Some(id) } else { .None } }
 pub fn Value.bool(v: Value) -> Option<bool> { if v is .Bool(b) { .Some(b) } else { .None } }
 pub fn Value.text(v: Value) -> Option<str> { if v is .Str(s) { .Some(s.clone()) } else { .None } }

@@ -110,6 +110,8 @@ pub struct Code {
     pub sum_by_float: u32 = 0
     /// Where the script itself starts, after everything of its host.
     pub own: u64 = 0
+    /// Where each file of it starts, if there are several. The script itself is the last one, and has no name.
+    pub files: Vec<(u64, str)> = []
 }
 
 /// Where the value of a name is.

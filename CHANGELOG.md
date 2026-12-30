@@ -7,12 +7,17 @@ under "To change". `0.X.Y` only fixes things.
 
 For Blood 0.0.28.
 
-To change: `function`, `fn`, `mutable` and `elif` can't be names any more.
+To change:
+- `function`, `fn`, `mutable` and `elif` can't be names any more.
+- `heme.Value` has a new case `Handle`, so a `match` in Blood that lists all of them needs one more.
 
 - `[1..n]`, `a @ b`, `function | A -> ...`, and operators as functions, such as `List.fold (+) 0`, all as in F#.
 - `List.sum_by`, `count_by`, `group_by`, `distinct`, `reduce`, `scan`, `take_while`, `drop_while`, `pairwise` and `chunk`.
 - `Debug.log "x" v` gives `v`, and `Answer.logs` or `RunError.logs` gets the line `x: ...`. `heme run` writes those to stderr.
   `Debug.show` gives any value as text, as it would be in a script.
+- Scripts of several files: `Host.compile_all`, `heme.needs` and `heme.file_of`. `heme run` and `heme check` find the files next to a
+  script by themselves.
+- `Host.handle` adds a type for something of the host's, which scripts can pass on but not make or look into.
 - `Json.parse`, `Json.write` and `Json.get`, with the type `Json`.
 - `Float.sin`, `cos`, `atan2`, `pow`, `log`, `pi` and `format`.
 - `fn x -> x` is the same as `fun x -> x`, `let mutable` as `let mut`, and `elif` as `else if`.
