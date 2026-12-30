@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes a new project that pins Heme, as another repository would, and runs a script in it with both packages.
+# Makes a new project that pins Heme, as another repository would, and runs a script in it with all packages.
 #
 #     tools/check_pin.sh             what's here, also if it isn't committed
 #     tools/check_pin.sh v0.1.0      that version on GitHub
@@ -29,6 +29,7 @@ Package {
     deps: [
         Dep { name: "heme", source: .Git { url: "$url", tag: "$tag", path: "heme" }, caps: [] }
         Dep { name: "heme_tasks", source: .Git { url: "$url", tag: "$tag", path: "tasks" }, caps: [.Clock, .Scheduler] }
+        Dep { name: "heme_loop", source: .Git { url: "$url", tag: "$tag", path: "loop" }, caps: [] }
     ]
 }
 END

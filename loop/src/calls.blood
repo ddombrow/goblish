@@ -1,0 +1,255 @@
+/// Keeps many calls going that wait for something, all on one thread. It does nothing itself but keep them apart and count the
+/// time for `Task.sleep`: what else they ask for is up to a program with a loop of its own, such as one around `std.sys.Poll`.
+///
+///     let calls = heme_loop.Calls.new(heme_loop.Room {})
+///     let page = calls.add(program)
+///     let id = calls.start(tag, page, "handle", [request], heme.Limits {}, now)
+///     while true {
+///         for e in calls.turn(now) {
+///             match e {
+///                 .Ask { call, id, name, args } => ...      // and later calls.finish(call, id, .Ok(value))
+///                 .Gone { call, id } => ...                 // nobody waits for that any more
+///                 .Done { tag, answer, .. } => ...
+///             }
+///         }
+///         ...                                               // wait for something, at most until calls.next_deadline()
+///     }
+///
+/// A call runs until it waits, and holds up all the others for that long. So `max_steps` should be small.
+namespace heme_loop
+
+/// How many calls there can be, and how much memory they can have together while they wait. The one that runs can take as much
+/// as its own limits say on top of that.
+@derive(Copy, Eq, Show)
+pub struct Room { pub calls: u64 = 10000, pub bytes: u64 = 1073741824 }
+
+/// What `turn` says. For each `Ask` there's either a `finish` or a `Gone`, and one `Done` for each call that isn't cancelled.
+pub enum Event {
+    /// A script needs something. `call` and `id` are for `Calls.finish`.
+    Ask { call: u64, id: u64, name: str, args: Vec<heme.Value> }
+    /// What was asked for isn't needed any more. If it's finished after all, that does nothing.
+    Gone { call: u64, id: u64 }
+    /// A call is over. `tag` is what it was started with.
+    Done { call: u64, tag: u64, answer: Result<heme.Answer, heme.RunError> }
+}
+
+/// Something a call waits for. `sleep` is its place in `Calls.sleeps`, or `NONE` if it's for the program.
+@derive(Copy)
+priv struct Wait { id: u64, sleep: u32 }
+
+priv struct Call { one: Option<heme.Run> = .None, program: u32 = 0, tag: u64 = 0, gen: u32 = 0, bytes: u64 = 0, waits: Vec<Wait> = [] }
+
+/// A program, how many calls it has now, and whether there can be new ones.
+priv struct Shelf { program: Option<heme.Program>, calls: u64 = 0, is_wanted: bool = true }
+
+@derive(Copy)
+priv struct Sleep { call: u64, id: u64 }
+
+priv const NONE: u32 = 4294967295
+
+pub struct Calls {
+    priv room: Room
+    /// Each program is here once, however many calls it has.
+    priv shelves: Vec<Shelf> = []
+    priv free_shelves: Vec<u32> = []
+    /// The places for calls. A call's number is its place, and above that how many have had it before, so that what comes too
+    /// late never gets to another call.
+    priv calls: Vec<Call> = []
+    priv free: Vec<u32> = []
+    priv sleeps: Vec<Sleep> = []
+    priv free_sleeps: Vec<u32> = []
+    priv timers: std.sys.TimerHeap
+    priv events: Vec<Event> = []
+    priv bytes: u64 = 0
+}
+
+pub fn Calls.new(room: Room) -> Calls { Calls { room, timers: std.sys.TimerHeap.new() } }
+
+/// How many calls there are, and how much memory they have.
+pub fn Calls.len(all: Calls) -> u64 { all.calls.len() - all.free.len() }
+pub fn Calls.bytes(all: Calls) -> u64 { all.bytes }
+
+/// Adds a program for `start`. All its calls share it.
+pub fn Calls.add(mut all: Calls, program: heme.Program) -> u32 {
+    let shelf = Shelf { program: .Some(program.clone()) }
+    let at = all.free_shelves.pop() ?? {
+        all.shelves.push(move shelf)
+        return (all.shelves.len() - 1).to_u32()
+    }
+    all.shelves[at] = move shelf
+    at
+}
+
+/// There won't be any new calls of a program. Those that it has go on, and it's let go of after the last one.
+pub fn Calls.remove(mut all: Calls, program: u32) {
+    if program.to_u64() >= all.shelves.len() || !all.shelves[program].is_wanted { return }
+    all.shelves[program].is_wanted = false
+    all.clear_shelf(program)
+}
+
+priv fn Calls.clear_shelf(mut all: Calls, at: u32) {
+    if all.shelves[at].is_wanted || all.shelves[at].calls > 0 { return }
+    all.shelves[at].program = .None
+    all.free_shelves.push(at)
+}
+
+/// Starts a call of a program that was added, and runs it until it waits. `now` is in nanoseconds, from any clock that never goes back. `None` if there's no
+/// room, or no such program: then nothing has happened, and it can be tried later.
+pub fn Calls.start(mut all: Calls, tag: u64, program: u32, name: str, args: [heme.Value], limits: heme.Limits, now: u64) -> Option<u64>
+    needs { heme.Natives } {
+    if all.len() >= all.room.calls || all.bytes >= all.room.bytes { return .None }
+    if program.to_u64() >= all.shelves.len() || !all.shelves[program].is_wanted { return .None }
+    let at = all.free.pop() ?? {
+        all.calls.push(Call {})
+        (all.calls.len() - 1).to_u32()
+    }
+    let call = number(all.calls[at].gen, at)
+    all.calls[at].tag = tag
+    all.calls[at].program = program
+    all.shelves[program].calls += 1
+    let .Some(p) = all.shelves[program].program else { return .None }
+    let one = p.run(limits) catch { e => {
+        all.over(call, .Err(e.clone()))
+        return .Some(call)
+    } }
+    let step: Result<heme.Step, heme.RunError> = try { .Ok(one.begin(p, name, args)?) } catch { e => .Err(e.clone()) }
+    all.calls[at].one = .Some(move one)
+    all.went(call, move step, now)
+    .Some(call)
+}
+
+/// Goes on with a call that has asked for `id`. An `.Err` is for when it can't be done at all, and ends the call. False if
+/// nobody waits for it any more.
+pub fn Calls.finish(mut all: Calls, call: u64, id: u64, given: Result<heme.Value, str>, now: u64) -> bool needs { heme.Natives } {
+    let at = all.place(call) ?? return false
+    let found = NONE
+    for i in 0..all.calls[at].waits.len().to_u32() { if all.calls[at].waits[i].id == id { found = i } }
+    if found == NONE { return false }
+    let wait = all.calls[at].waits.swap_remove(found.to_u64()) ?? return false
+    // `Task.sleep` is over when its time is, and not before.
+    if wait.sleep != NONE {
+        all.calls[at].waits.push(wait)
+        return false
+    }
+    all.go_on(call, id, given, now)
+    true
+}
+
+/// Gives up on a call. There's no `Done` for it, but a `Gone` for all that it still waits for.
+pub fn Calls.cancel(mut all: Calls, call: u64) {
+    if all.place(call) is .None { return }
+    all.let_go(call)
+    all.empty(call)
+}
+
+/// Goes on with those whose time has come, and says all that has happened since the last time.
+pub fn Calls.turn(mut all: Calls, now: u64) -> Vec<Event> needs { heme.Natives } {
+    // Only those that are due by now. One that sleeps again, even for no time at all, is next after everything else has had its
+    // turn.
+    let due: Vec<Sleep> = []
+    while all.timers.pop_due(now) is .Some(slot) {
+        due.push(all.sleeps[slot])
+        all.free_sleep(slot.to_u32())
+    }
+    for s in due {
+        // One of the others can have ended this meanwhile.
+        let at = all.place(s.call) ?? continue
+        let is_there = false
+        for i in 0..all.calls[at].waits.len() { if all.calls[at].waits[i].id == s.id {
+            let _ = all.calls[at].waits.swap_remove(i) ?? break
+            is_there = true
+            break
+        } }
+        if is_there { all.go_on(s.call, s.id, .Ok(.Unit), now) }
+    }
+    std.mem.replace<Vec<Event>>(mut all.events, [])
+}
+
+/// When `turn` is needed next, if nothing else happens: at once if there's something to say already.
+pub fn Calls.next_deadline(all: Calls) -> Option<u64> { if all.events.len() > 0 { .Some(0) } else { all.timers.next() } }
+
+priv fn number(gen: u32, at: u32) -> u64 { (gen.to_u64() << 32) | at.to_u64() }
+
+/// Where a call is, if it's still there.
+priv fn Calls.place(all: Calls, call: u64) -> Option<u32> {
+    let at = (call & 4294967295).to_u32()
+    if at.to_u64() < all.calls.len() && all.calls[at].gen.to_u64() == call >> 32 && all.calls[at].one is .Some(_) { .Some(at) } else { .None }
+}
+
+priv fn Calls.go_on(mut all: Calls, call: u64, id: u64, given: Result<heme.Value, str>, now: u64) needs { heme.Natives } {
+    let at = all.place(call) ?? return
+    let one = std.mem.replace<Option<heme.Run>>(mut all.calls[at].one, .None) ?? return
+    let .Some(p) = all.shelves[all.calls[at].program].program else { return }
+    let step: Result<heme.Step, heme.RunError> = try { .Ok(one.resume(p, id, given)?) } catch { e => .Err(e.clone()) }
+    all.calls[at].one = .Some(move one)
+    all.went(call, move step, now)
+}
+
+/// What comes after a call has run.
+priv fn Calls.went(mut all: Calls, call: u64, move step: Result<heme.Step, heme.RunError>, now: u64) {
+    let at = all.place(call) ?? return
+    match step {
+        .Err(e) => all.over(call, .Err(e.clone()))
+        .Ok(.Done(a)) => all.over(call, .Ok(a.clone()))
+        .Ok(.Asks { new, gone }) => {
+            for id in gone { for i in 0..all.calls[at].waits.len() { if all.calls[at].waits[i].id == id {
+                let w = all.calls[at].waits.swap_remove(i) ?? break
+                all.drop_wait(call, w)
+                break
+            } } }
+            for ask in new {
+                let sleep = NONE
+                if ask.name == "Task.sleep" { sleep = all.sleep(call, ask, now) } else {
+                    all.events.push(.Ask { call, id: ask.id, name: ask.name.clone(), args: ask.args.clone() })
+                }
+                all.calls[at].waits.push(Wait { id: ask.id, sleep })
+            }
+            let used = if all.calls[at].one is .Some(one) { one.used() } else { 0 }
+            all.bytes = all.bytes - all.calls[at].bytes + used
+            all.calls[at].bytes = used
+        }
+    }
+}
+
+priv fn Calls.sleep(mut all: Calls, call: u64, ask: heme.Ask, now: u64) -> u32 {
+    let ms = std.num.max(if ask.args[0] is .Int(n) { n } else { 0 }, 0).to_u64()
+    let slot = all.free_sleeps.pop() ?? {
+        all.sleeps.push(Sleep { call, id: 0 })
+        (all.sleeps.len() - 1).to_u32()
+    }
+    all.sleeps[slot] = Sleep { call, id: ask.id }
+    // Some hundred years are enough.
+    all.timers.set(slot.to_u64(), .Some(now + std.num.min(ms, 4000000000000) * 1000000))
+    slot
+}
+
+priv fn Calls.free_sleep(mut all: Calls, slot: u32) {
+    all.timers.set(slot.to_u64(), .None)
+    all.free_sleeps.push(slot)
+}
+
+priv fn Calls.drop_wait(mut all: Calls, call: u64, w: Wait) {
+    if w.sleep == NONE { all.events.push(.Gone { call, id: w.id }) } else { all.free_sleep(w.sleep) }
+}
+
+priv fn Calls.let_go(mut all: Calls, call: u64) {
+    let at = (call & 4294967295).to_u32()
+    for w in std.mem.replace<Vec<Wait>>(mut all.calls[at].waits, []) { all.drop_wait(call, w) }
+}
+
+priv fn Calls.over(mut all: Calls, call: u64, move answer: Result<heme.Answer, heme.RunError>) {
+    let at = (call & 4294967295).to_u32()
+    all.let_go(call)
+    all.events.push(.Done { call, tag: all.calls[at].tag, answer: move answer })
+    all.empty(call)
+}
+
+priv fn Calls.empty(mut all: Calls, call: u64) {
+    let at = (call & 4294967295).to_u32()
+    all.bytes -= all.calls[at].bytes
+    let program = all.calls[at].program
+    all.shelves[program].calls -= 1
+    all.clear_shelf(program)
+    all.calls[at] = Call { gen: all.calls[at].gen + 1 }
+    all.free.push(at)
+}

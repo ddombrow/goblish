@@ -75,6 +75,8 @@ pub struct Checker {
     priv covers: Vec<Cover> = []
     /// The type variables that are written in the definitions around here.
     priv vars: Vec<Written> = []
+    /// The types that the host wants for some patterns.
+    priv asked: Map<u32, u32>
 }
 
 /// A type variable that's written in a script. It belongs to the innermost `let` that it's first written in, and only
@@ -83,16 +85,24 @@ pub struct Checker {
 @derive(Copy)
 priv struct Written { name: u32, ty: u32, span: heme.syntax.Span, is_known: bool }
 
-pub fn check(env: Env, src: str) -> Checked { check_module(env, src, "") }
+pub fn check(env: Env, src: str) -> Checked { check_module(env, src, "", []) }
+
+/// The same for a script that has to define these names with these types. They're only looked at if it can't be understood
+/// without them, such as when a parameter has a field that several records have. So what's more general stays that way.
+pub fn check_for(env: Env, src: str, wanted: [(str, u32)]) -> Checked {
+    let plain = check(env, src)
+    if plain.problems.len() == 0 || wanted.len() == 0 { return plain }
+    check_module(env, src, "", wanted)
+}
 
 /// Checks a script whose definitions will be `module`'s.
-priv fn check_module(env: Env, src: str, module: str) -> Checked {
+priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> Checked {
     let parsed = heme.syntax.parse(src)
     let s = parsed.script.clone()
     let exprs = s.exprs.len()
     let pats = s.pats.len()
     let c = Checker {
-        module: module.clone(), own: env.types.len().to_u32(), own_causes: env.causes.len(), current: Vec.filled(s.names.len(), NONE)
+        module: module.clone(), own: env.types.len().to_u32(), own_causes: env.causes.len(), current: Vec.filled(s.names.len(), NONE), asked: Map.new()
         out: Checked {
             env: env.clone(), script: s.clone(), binders: [], problems: parsed.problems.clone()
             expr_types: Vec.filled(exprs, BAD), expr_refs: Vec.filled(exprs, Ref.None), pat_types: Vec.filled(pats, BAD), pat_refs: Vec.filled(pats, Ref.None)
@@ -102,6 +112,14 @@ priv fn check_module(env: Env, src: str, module: str) -> Checked {
     // Without all definitions, most of what could be said would be wrong.
     if c.out.problems.len() == 0 {
         c.types(s)
+        for (name, ty) in wanted {
+            // The last one with this name is the one that counts.
+            let last = NONE
+            for item in s.items { if item is .Let { bindings, .. } { for b in bindings {
+                if s.pats[b.pat] is .Var(id) && s.names[id] == name { last = b.pat }
+            } } }
+            if last != NONE { c.asked.insert(last, ty) }
+        }
         for item in s.items {
             if c.has_enough() { break }
             if item is .Let { is_rec, bindings } { c.top(s, is_rec, bindings) }
@@ -123,7 +141,7 @@ pub fn too_much() -> heme.syntax.Diagnostic {
 /// the `Name` too. If there's something wrong with it, that's in what this returns and nothing is added. Otherwise its
 /// definitions are the newest of `values`, in the order of their binders.
 pub fn Env.add_source(mut v: Env, name: str, src: str) -> Checked {
-    let checked = check_module(v, src, name)
+    let checked = check_module(v, src, name, [])
     if checked.problems.len() > 0 { return checked.clone() }
     let env = checked.env.clone()
     env.work = v.work
@@ -134,7 +152,7 @@ pub fn Env.add_source(mut v: Env, name: str, src: str) -> Checked {
 }
 
 /// Checks a part of the library that's written in Heme. The library says what types it has.
-pub fn check_library(env: Env, name: str, src: str) -> Checked { check_module(env, src, name) }
+pub fn check_library(env: Env, name: str, src: str) -> Checked { check_module(env, src, name, []) }
 
 /// The type of a definition, as it's written.
 pub fn Checked.type_of(mut k: Checked, name: str) -> Option<str> {
@@ -325,7 +343,7 @@ priv fn Checker.binding(mut c: Checker, s: heme.syntax.Script, b: heme.syntax.Bi
         c.depth += 1
         c.effect = c.fresh()
         c.inside = .Function
-        params = c.params(s, b.params, NONE)
+        params = c.params(s, b.params, c.asked.get(b.pat) ?? NONE)
     }
     let result = if b.result == NONE { c.infer(s, b.body) } else {
         let want = c.written(s, b.result)

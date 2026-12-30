@@ -63,3 +63,27 @@ test "an instance goes on in another task" {
         assert said(mut again, "total", [.Kept("s")]) == said(mut here, "total", [.Kept("s")])
     }
 }
+
+/// All that's wrong with a script, with its lines.
+priv fn all_wrong(host: Host, src: str) -> str {
+    let out: Vec<str> = []
+    if host.compile(src) is .Err(all) { for d in all { out.push("${d.span.line}: ${d.message}") } }
+    std.text.join(out, "; ")
+}
+
+test "what the host expects says which record a parameter is, and changes nothing else" {
+    let host = Host.new()
+    let web = "type Request = { path: Str, body: Str }\ntype Response = { status: Int, body: Str }\nlet same x = x"
+    assert host.module("Web", web).len() == 0
+    host.expect("handle", "Request -> Int -> Response")?
+    assert all_wrong(host, "let handle r n = { status = n, body = r.body }") == ""
+    // Only the last one is what the host calls, and the others don't know anything about it.
+    assert all_wrong(host, "let handle r n = 1\nlet handle r n = { status = n, body = r.body }") == ""
+    assert all_wrong(host, "let handle r = r.body\nlet handle r n = { status = n, body = \"\" }").contains("several records")
+    assert all_wrong(host, "let other r = r.body\nlet handle r n = { status = n, body = other r }").contains("several records")
+    // What's written goes first.
+    assert all_wrong(host, "let handle (r: Response) n = { status = n, body = r.body }") != ""
+    // It can still be more general, and be used for something else.
+    assert all_wrong(host, "let rec handle r n = if n = 0 then { status = 1, body = \"\" } else handle r (n - 1)\nlet x = handle 1 2") == ""
+    assert all_wrong(host, "let handle r n = { status = r.status + n, body = \"\" }") != ""
+}

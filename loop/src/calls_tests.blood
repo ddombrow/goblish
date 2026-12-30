@@ -1,0 +1,302 @@
+namespace heme_loop
+
+/// `Net.wait ms n` gives `n` after so many milliseconds.
+priv fn program(src: str) -> heme.Program fails { heme.syntax.Diagnostic } {
+    let host = heme.Host.new()
+    host.effect("Net.wait", "Int -> Int => Int")?
+    host.tasks()
+    match host.compile(src) { .Ok(p) => p.clone(), .Err(list) => fail list[0].clone() }
+}
+
+/// Something that takes time, and gives a number.
+priv enum Plan {
+    /// Milliseconds and a number.
+    Net(i64, i64)
+    Sleep(i64)
+    Then(Vec<Plan>)
+    /// At most so many at once.
+    Map(u64, Vec<Plan>)
+    Race(Vec<Plan>)
+    Timeout(i64, Vec<Plan>)
+}
+
+@derive(Copy)
+priv struct Dice { x: u64 }
+
+priv fn Dice.pick(mut d: Dice, n: u64) -> u64 {
+    d.x = (d.x * 48271) % 2147483647
+    (d.x / 7) % n
+}
+
+/// So many that two things hardly ever end at the same time.
+priv fn Dice.ms(mut d: Dice) -> i64 { d.pick(30000000).to_i64() + 1 }
+
+priv fn Dice.plan(mut d: Dice, depth: u64) -> Plan {
+    if depth == 0 { return if d.pick(3) == 0 { .Sleep(d.ms()) } else { .Net(d.ms(), d.pick(100).to_i64()) } }
+    let parts: Vec<Plan> = []
+    for _i in 0..1 + d.pick(4) { parts.push(d.plan(d.pick(depth))) }
+    match d.pick(4) {
+        0 => .Then(move parts)
+        1 => .Map(1 + d.pick(3), move parts)
+        2 => .Race(move parts)
+        _ => .Timeout(d.ms(), [parts[0].clone()])
+    }
+}
+
+priv fn scripts(parts: Vec<Plan>) -> str {
+    let out: Vec<str> = []
+    for p in parts { out.push("fun () -> ${p.script()}") }
+    std.text.join(out, ", ")
+}
+
+priv fn Plan.script(p: Plan) -> str {
+    match p {
+        .Net(ms, n) => "(Net.wait $ms $n)"
+        .Sleep(ms) => "(slept (Task.sleep $ms))"
+        .Then(parts) => "(List.fold (fun sum f -> mix sum (f ())) 0 [${scripts(parts)}])"
+        .Map(most, parts) => "(List.fold mix 0 (Task.map $most (fun f -> f ()) [${scripts(parts)}]))"
+        .Race(parts) => "(Task.race [${scripts(parts)}])"
+        .Timeout(ms, parts) => "(Task.timeout $ms (fun () -> ${parts[0].script()}) |> Option.default 7)"
+    }
+}
+
+priv fn mix(a: i64, b: i64) -> i64 { (a * 3 + b) % 1000 }
+
+/// When it ends if it begins at `from`, and with what.
+priv fn Plan.ends(p: Plan, from: i64) -> (i64, i64) {
+    match p {
+        .Net(ms, n) => (from + ms, n)
+        .Sleep(ms) => (from + ms, 5)
+        .Then(parts) => {
+            let (at, sum) = (from, 0i64)
+            for one in parts {
+                let (end, n) = one.ends(at)
+                at = end
+                sum = mix(sum, n)
+            }
+            (at, sum)
+        }
+        .Map(most, parts) => {
+            // When each of the places is free again.
+            let places: Vec<i64> = Vec.filled(most, from)
+            let sum = 0i64
+            for one in parts {
+                let first: u64 = 0
+                for i in 1..most { if places[i] < places[first] { first = i } }
+                let (end, n) = one.ends(places[first])
+                places[first] = end
+                sum = mix(sum, n)
+            }
+            let last = from
+            for t in places { last = std.num.max(last, t) }
+            (last, sum)
+        }
+        .Race(parts) => {
+            let best = parts[0].ends(from)
+            for one in parts {
+                let end = one.ends(from)
+                if end.0 < best.0 { best = end }
+            }
+            best
+        }
+        .Timeout(ms, parts) => {
+            let end = parts[0].ends(from)
+            if end.0 < from + ms { end } else { (from + ms, 7) }
+        }
+    }
+}
+
+/// Something the program does for a call.
+@derive(Copy)
+priv struct Job { due: u64, call: u64, id: u64, n: i64 }
+
+priv struct Told { tag: u64, at: u64, said: str }
+
+/// A program around `Calls` whose time is made up.
+priv struct World { calls: Calls, now: u64 = 0, jobs: Vec<Job> = [], done: Vec<Told> = [], asked: u64 = 0, gone: u64 = 0, finished: u64 = 0 }
+
+priv fn World.hear(mut w: World) needs { heme.Natives } {
+    for e in w.calls.turn(w.now) {
+        match e {
+            .Ask { call, id, args, .. } => {
+                let .Int(ms) = args[0] else { continue }
+                let .Int(n) = args[1] else { continue }
+                w.asked += 1
+                w.jobs.push(Job { due: w.now + ms.to_u64() * 1000000, call, id, n })
+            }
+            .Gone { call, id } => {
+                w.gone += 1
+                for i in 0..w.jobs.len() { if w.jobs[i].call == call && w.jobs[i].id == id {
+                    let _ = w.jobs.swap_remove(i) ?? break
+                    break
+                } }
+            }
+            .Done { tag, answer, .. } => {
+                let said = match answer { .Ok(a) => "${a.value.int() ?? -1}", .Err(e) => e.fault.message.clone() }
+                w.done.push(Told { tag, at: w.now, said: move said })
+            }
+        }
+    }
+}
+
+/// Goes to the next thing that happens, but not further than `end`. False if there's nothing before that.
+priv fn World.next(mut w: World, end: u64) -> bool needs { heme.Natives } {
+    w.hear()
+    let first = end
+    let at: Option<u64> = .None
+    for i in 0..w.jobs.len() { if w.jobs[i].due < first {
+        first = w.jobs[i].due
+        at = .Some(i)
+    } }
+    if w.calls.next_deadline() is .Some(t) && t < first {
+        w.now = std.num.max(w.now, t)
+        w.hear()
+        return true
+    }
+    let i = at ?? {
+        w.now = std.num.max(w.now, end)
+        return false
+    }
+    let job = w.jobs.swap_remove(i) ?? return false
+    w.now = std.num.max(w.now, job.due)
+    if w.calls.finish(job.call, job.id, .Ok(.Int(job.n)), w.now) { w.finished += 1 }
+    w.hear()
+    true
+}
+
+priv const FAR: u64 = 9223372036854775807
+
+test "calls end when they should, with what they should" (seed: u64) {
+    provide { heme.Natives.None } {
+        let d = Dice { x: seed * 7919 + 1 }
+        let w = World { calls: Calls.new(Room {}) }
+        let want: Vec<(u64, str)> = []
+        let numbers: Vec<u64> = []
+        let is_cancelled: Vec<bool> = []
+        for tag in 0..40u64 {
+            // They begin while others are going on.
+            let begin = w.now + d.pick(5000000) * 1000000
+            while w.next(begin) {}
+            let plan = d.plan(d.pick(4))
+            let p = program("let mix a b = (a * 3 + b) % 1000\nlet slept () = 5\nlet x () = ${plan.script()}")?
+            numbers.push(w.calls.start(tag, w.calls.add(p), "x", [.Unit], heme.Limits {}, w.now) ?? { assert false; return })
+            let (end, n) = plan.ends((w.now / 1000000).to_i64())
+            want.push((end.to_u64() * 1000000, "$n"))
+            is_cancelled.push(false)
+            if d.pick(4) == 0 {
+                let which = d.pick(tag + 1)
+                let is_over = false
+                w.hear()
+                for t in w.done { if t.tag == which { is_over = true } }
+                if !is_over { is_cancelled[which] = true }
+                w.calls.cancel(numbers[which])
+                // The second time is nothing.
+                w.calls.cancel(numbers[which])
+            }
+        }
+        // One that isn't wanted any more still ends its calls.
+        for i in 0..w.calls.shelves.len() { w.calls.remove(i.to_u32()) }
+        while w.next(FAR) {}
+        assert w.calls.shelves.len() == w.calls.free_shelves.len()
+        let ends: Vec<u64> = Vec.filled(40, 0u64)
+        for t in w.done {
+            ends[t.tag] += 1
+            assert !is_cancelled[t.tag] && (t.at, t.said.clone()) == want[t.tag]
+        }
+        for i in 0..40u64 { assert ends[i] == (if is_cancelled[i] { 0u64 } else { 1 }) }
+        // All that was asked has been done or given up, and nothing is left.
+        assert w.asked == w.gone + w.finished && w.jobs.len() == 0
+        assert w.calls.len() == 0 && w.calls.bytes() == 0 && w.calls.next_deadline() is .None
+        assert w.calls.sleeps.len() == w.calls.free_sleeps.len()
+    }
+}
+
+test "one that's wrong is no trouble for the others" {
+    provide { heme.Natives.None } {
+        let w = World { calls: Calls.new(Room {}) }
+        let p = program("let ok n = Net.wait 5 n\nlet rec go n = go (n + 1)\nlet endless n = go (Net.wait 1 n)\nlet rec more (s: Str) = Str.len s + more (s + s)\nlet big n = more $\"{Net.wait 2 n}\"\nlet zero n = 1 / (Net.wait 3 n - n)\nlet both n = Task.map 9 (fun ms -> 1 / (Net.wait ms n - n)) [4, 50, 60] |> List.sum")?
+        let p = w.calls.add(p)
+        let limits = heme.Limits { max_steps: 100000, max_bytes: 1000000 }
+        for (i, name) in [(0u64, "ok"), (1, "endless"), (2, "big"), (3, "zero"), (4, "both"), (5, "nothing"), (6, "ok")] { let _ = w.calls.start(i, p, name, [.Int(i.to_i64())], limits, 0) }
+        while w.next(FAR) {}
+        let said: Vec<str> = []
+        for t in w.done { said.push("${t.tag} ${t.at / 1000000} ${t.said}") }
+        assert std.text.join(said, "\n") == "5 0 there's no `nothing` in this script\n1 1 this took too long\n2 2 this needed too much memory\n3 3 this divides by zero\n4 4 this divides by zero\n0 5 0\n6 5 6"
+        assert w.gone == 2 && w.calls.len() == 0 && w.calls.bytes() == 0
+    }
+}
+
+test "what comes too late gets to nobody" {
+    provide { heme.Natives.None } {
+        let calls = Calls.new(Room { calls: 1 })
+        let p = program("let x n = Net.wait 5 n\nlet y n =\n    Task.sleep n\n    n")?
+        let p = calls.add(p)
+        let first = calls.start(1, p, "x", [.Int(1)], heme.Limits {}, 0) ?? { assert false; return }
+        // There's room for one.
+        assert calls.start(2, p, "x", [.Int(2)], heme.Limits {}, 0) is .None
+        let events = calls.turn(0)
+        let .Ask { call, id, .. } = events[0] else { assert false; return }
+        assert call == first && events.len() == 1
+        calls.cancel(first)
+        let second = calls.start(3, p, "x", [.Int(3)], heme.Limits {}, 0) ?? { assert false; return }
+        assert second != first
+        // The new one is in the same place, and its question can have the same number.
+        assert !calls.finish(first, id, .Ok(.Int(9)), 0)
+        assert calls.finish(second, id, .Ok(.Int(4)), 0)
+        assert !calls.finish(second, id, .Ok(.Int(5)), 0) && !calls.finish(12345, id, .Ok(.Unit), 0)
+        assert calls.turn(0).len() == 3 && calls.len() == 0
+        // Nobody but the time ends a sleep.
+        let third = calls.start(4, p, "y", [.Int(10)], heme.Limits {}, 7) ?? { assert false; return }
+        for id in 0..5u64 { assert !calls.finish(third, id, .Ok(.Unit), 7) }
+        assert calls.next_deadline() is .Some(10000007) && calls.turn(10000006).len() == 0
+        assert calls.turn(10000007).len() == 1 && calls.next_deadline() is .None
+        // What it can't do at all ends the call.
+        let fourth = calls.start(5, p, "x", [.Int(1)], heme.Limits {}, 0) ?? { assert false; return }
+        let _ = calls.turn(0)
+        assert calls.finish(fourth, id, .Err("no net"), 0)
+        let over = calls.turn(0)
+        let .Done { answer: .Err(e), .. } = over[0] else { assert false; return }
+        assert e.fault.message == "no net"
+    }
+}
+
+test "one that never sleeps for long lets others have their turn" {
+    provide { heme.Natives.None } {
+        let calls = Calls.new(Room {})
+        let p = program("let rec busy n =\n    Task.sleep 0\n    busy (n + 1)\nlet x n =\n    Task.sleep n\n    n")?
+        let p = calls.add(p)
+        let _ = calls.start(1, p, "busy", [.Int(0)], heme.Limits {}, 0)
+        let _ = calls.start(2, p, "x", [.Int(0)], heme.Limits {}, 0)
+        assert calls.turn(0).len() == 1 && calls.next_deadline() is .Some(0)
+        assert calls.turn(0).len() == 0 && calls.len() == 1
+    }
+}
+
+test "how much memory they have is counted" {
+    provide { heme.Natives.None } {
+        let calls = Calls.new(Room { bytes: 1000000 })
+        let p = program("let x n =\n    let big = Str.repeat n \"a\"\n    Task.sleep 5\n    Str.len big")?
+        let p = calls.add(p)
+        let started: u64 = 0
+        while calls.start(started, p, "x", [.Int(100000)], heme.Limits {}, 0) is .Some(_) { started += 1 }
+        assert started > 4 && started <= 10 && calls.bytes() >= 1000000
+        assert calls.turn(5000000).len() == started && calls.bytes() == 0
+        assert calls.start(9, p, "x", [.Int(1)], heme.Limits {}, 0) is .Some(_)
+    }
+}
+
+test "two that are due at once, and only one is needed" {
+    provide { heme.Natives.None } {
+        let calls = Calls.new(Room {})
+        let p = program("let x n =\n    let a = Task.race [fun () -> n + List.len [Task.sleep 5], fun () -> List.len [Task.sleep 6]]\n    a + Net.wait 1 10")?
+        let p = calls.add(p)
+        let call = calls.start(1, p, "x", [.Int(100)], heme.Limits {}, 0) ?? { assert false; return }
+        // Both are long over by now.
+        let events = calls.turn(9000000)
+        let .Ask { id, .. } = events[0] else { assert false; return }
+        assert events.len() == 1 && calls.finish(call, id, .Ok(.Int(10)), 9000000)
+        let over = calls.turn(9000000)
+        let .Done { answer: .Ok(a), .. } = over[0] else { assert false; return }
+        assert a.value.int() is .Some(111)
+    }
+}
