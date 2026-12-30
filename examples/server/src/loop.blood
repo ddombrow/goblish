@@ -143,6 +143,9 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
         .Gone { call, id } => d.loads.forget(call, id)
         .Done { tag, answer, .. } => {
             let guest = d.leave(tag) ?? return
+            for line in (match answer { .Ok(a) => a.logs.clone(), .Err(f) => f.logs.clone() }) {
+                std.sys.Stdio.eprintln("${guest.page}.heme: ${line.replace("\r", " ").replace("\n", " ")}")
+            }
             let problem = match answer {
                 .Ok(a) => match response(a.value) {
                     .Ok(r) => {

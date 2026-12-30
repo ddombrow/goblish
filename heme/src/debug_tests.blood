@@ -1,0 +1,72 @@
+namespace heme
+
+priv fn shown(e: str) -> str needs { heme.Natives } {
+    let src = "type Shape = | Dot | Circle of Float | Box of Float * Float | In of Shape\ntype Person = { name: Str, age: Int, shapes: List<Shape> }\nlet any x = Debug.show x\nlet x = Debug.show ($e)"
+    let p = match Host.new().compile(src) { .Ok(p) => p.clone(), .Err(problems) => return problems[0].message.clone() }
+    let v = p.call("x", [], Limits {}) catch { f => return f.fault.message.clone() }
+    v.text() ?? "no text"
+}
+
+test "values are shown as they'd be in a script" {
+    provide { heme.Natives.None } {
+        for same in [
+            "1", "-1", "1.5", "true", "()", "\"a\"", "\"a\\n\\t\\\"\\\\é\"", "[]", "[1, 2]", "[[1], []]", "(1, \"a\")", "None", "Some 1", "Some (1, 2)", "Some (Some 1)"
+            "Dot", "Circle 1.0", "Box (1.0, 2.0)", "[In (In Dot), Dot]", "Ok (Some [Dot])", "{ name = \"Ada\", age = 36, shapes = [Circle 2.5] }"
+            "Map.of_list [(\"a\", 1), (\"b\", 2)]", "Some (Map.of_list [(\"a\", Dot)])", "{ name = \"\", age = 0, shapes = [] }"
+        ] {
+            assert shown(same) == same
+        }
+        assert shown("Str.bytes \"abc\", fun a -> a") == "(<3 bytes>, <function>)"
+        assert shown("any [Some 1, None]") == "\"[<something>, <something>]\""
+        assert shown("any (Map.of_list [(\"a\", [1])])") == "\"Map.of_list [(\\\"a\\\", [1])]\""
+        assert shown("List.map Debug.show [Dot, Circle 1.0]") == "[\"Dot\", \"Circle 1.0\"]"
+        assert shown("[Dot] |> Debug.show") == "\"[Dot]\""
+        let deep = shown("List.fold (fun s _ -> In s) Dot [1..500]")
+        assert deep.starts_with("In (In (In") && deep.contains("...")
+    }
+}
+
+test "what's logged comes with the answer, or with the failure" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        let before = "let area w h = Debug.log \"w * h\" (Debug.log \"w\" w * h)\nlet half n = 10 / Debug.log \"n\" n\n"
+        assert host.module("Mine", "type Kind = | A | B of Int\nlet twice x = Debug.log \"in a module\" (B (x * 2))").len() == 0
+        let p = compiled(host, "${before}let x = area 2 3\nlet y = Mine.twice 4\nlet long n = List.map (Debug.log \"i\") [1..n] |> List.len")?
+        let a = p.answer("area", [.Int(2), .Int(3)], Limits {})?
+        assert a.value.int() == .Some(6) && a.logs == ["w: 2", "w * h: 6"]
+        assert p.answer("y", [], Limits {})?.logs == ["in a module: B 8"]
+        let failed = (try p.answer("half", [.Int(0)], Limits {})).err()
+        assert failed is .Some(e) && e.logs == ["n: 0"]
+        // They're memory like anything else.
+        let large = (try p.answer("long", [.Int(20000)], Limits { max_bytes: 1200000 })).err()
+        assert large is .Some(e) && e.fault.kind == .Memory && e.logs.len() > 1000
+
+        let one = p.start(Limits { max_bytes: 1000000 })?
+        assert one.answer("area", [.Int(2), .Int(3)])?.logs.len() == 2
+        one.tidy()
+        let used = one.used()
+        for _i in 0..50u64 {
+            // This would be too much if it weren't given back. Whatever has to be done twice says it once.
+            assert one.answer("long", [.Int(3000)])?.logs.len() == 3000
+            assert (try one.answer("half", [.Int(0)])).err() is .Some(e) && e.logs == ["n: 0"]
+        }
+        one.tidy()
+        assert one.used() <= used + 300000
+        assert one.answer("area", [.Int(1), .Int(1)])?.logs == ["w: 1", "w * h: 1"]
+    }
+}
+
+test "a call that waits keeps its lines until it's done" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        host.effect("Ask.it", "Int => Int")?
+        let one = compiled(host, "let f a = Debug.log \"b\" (Ask.it (Debug.log \"a\" a)) + 1")?.start(Limits {})?
+        let .Asks { new, .. } = one.begin("f", [.Int(1)])? else { assert false; return }
+        let .Done(a) = one.resume(new[0].id, .Ok(.Int(5)))? else { assert false; return }
+        assert a.logs == ["a: 1", "b: 5"]
+        let .Asks { .. } = one.begin("f", [.Int(2)])? else { assert false; return }
+        one.cancel()
+        let .Asks { new, .. } = one.begin("f", [.Int(3)])? else { assert false; return }
+        assert (try one.resume(new[0].id, .Err("no"))).err() is .Some(e) && e.logs == ["a: 3"]
+    }
+}

@@ -96,8 +96,9 @@ pub fn Run.resume(mut one: Run, p: Program, id: u64, given: Result<Value, str>) 
         let v = one.vm.go_on(p.code, id, given)?
         one.come_to(p, v, waits)?
     } catch { e => {
+        let logs = one.vm.heap.take_logs()
         one.settle(p)
-        fail e.clone()
+        fail RunError { logs: move logs, ..e }
     } }
 }
 
@@ -107,6 +108,7 @@ pub fn Instance.cancel(mut one: Instance) { one.run.cancel(one.program) }
 pub fn Run.cancel(mut one: Run, p: Program) {
     one.waits = .None
     one.vm.stop_all()
+    let _ = one.vm.heap.take_logs()
     one.settle(p)
 }
 
@@ -173,14 +175,17 @@ priv fn Run.attempt(mut one: Run, p: Program, name: str, args: [Value], slot: Op
     if one.waits is .Some(w) { fail nowhere(misuse("`${w.name}` is still waiting: `resume` or `cancel` it first")) }
     let was_tidy = one.is_tidy
     one.once(p, name, args, slot, may_wait) catch { e => {
+        // If it's done again, it says it all again.
+        let logs = one.vm.heap.take_logs()
         if e.fault.kind != .Memory || was_tidy {
             one.settle(p)
-            fail e.clone()
+            fail RunError { logs: move logs, ..e }
         }
         one.tidy(p)
         one.once(p, name, args, slot, may_wait) catch { e => {
+            let logs = one.vm.heap.take_logs()
             one.settle(p)
-            fail e.clone()
+            fail RunError { logs: move logs, ..e }
         } }
     } }
 }
@@ -219,8 +224,9 @@ priv fn Run.finish(mut one: Run, p: Program, v: Val, layout: u32, slot: Option<s
         }
     }
     let steps = one.limits.max_steps - one.vm.heap.steps
+    let logs = one.vm.heap.take_logs()
     one.settle(p)
-    .Done(Answer { value: move value, steps, bytes: one.used() })
+    .Done(Answer { value: move value, steps, bytes: one.used(), logs: move logs })
 }
 
 /// A copy for outside, which isn't there any more as far as the heap is concerned.

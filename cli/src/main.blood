@@ -97,11 +97,13 @@ pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool 
         given.push(.Str(move input))
     }
     let answer = program.answer("start", given, limits) catch { e => {
+        for line in e.logs { std.sys.Stdio.eprintln(line) }
         // Where it failed is shown as for what's wrong with a script.
         if e.span is .Some(span) { show_problems([heme.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }], path, src) }
         else { std.sys.Stdio.eprintln("$path: ${e.fault.message}") }
         return false
     } }
+    for line in answer.logs { std.sys.Stdio.eprintln(line) }
     std.sys.Stdio.write_out(answer.value.text() ?? "")?
     if stats { std.sys.Stdio.eprintln("${answer.steps} steps, ${answer.bytes / 1024} KB") }
     true

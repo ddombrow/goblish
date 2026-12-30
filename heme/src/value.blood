@@ -57,7 +57,7 @@ pub fn Layouts.new() -> Layouts {
     Layouts { list: [.Int, .Float, .Bool, .Str, .Bytes, .Unit, .Fun, .Any, .TooLarge], is_exact: [true, true, true, true, true, true, false, false, false], ids: Map.new() }
 }
 priv const FUN: u32 = 6
-priv const ANY: u32 = 7
+pub const ANY: u32 = 7
 priv const TOO_LARGE: u32 = 8
 
 /// The layouts of a function's arguments and result, or that of anything else.

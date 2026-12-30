@@ -46,6 +46,10 @@ pub struct Compiler {
     /// Where the values from outside are, by their place in `Env.values`.
     priv outside: Vec<Home>
     pub homes: Vec<Home>
+    pub layouts: Layouts
+    /// A copy that can be changed, once one is needed, and the natives there are for `Debug`.
+    priv env: Option<heme.check.Env> = .None
+    priv shows: Map<(u32, bool), u32>
     priv work: Vec<Work> = []
     priv ints: Map<i64, u32>
     priv texts: Map<u32, u32>
@@ -61,8 +65,8 @@ pub struct Compiler {
 }
 
 /// Adds a script to `code`. `outside` says where everything in its `Env.values` is.
-pub fn compile_script(k: heme.check.Checked, move code: Code, outside: Vec<Home>) -> Compiler {
-    let c = Compiler { code: move code, outside: outside.clone(), homes: Vec.filled(k.binders.len(), Home.None), ints: Map.new(), texts: Map.new(), shorts: Map.new(), default_id: k.env.value_ids.get("Option.default") ?? heme.check.NONE }
+pub fn compile_script(k: heme.check.Checked, move code: Code, outside: Vec<Home>, layouts: Layouts) -> Compiler {
+    let c = Compiler { code: move code, layouts: layouts.clone(), shows: Map.new(), outside: outside.clone(), homes: Vec.filled(k.binders.len(), Home.None), ints: Map.new(), texts: Map.new(), shorts: Map.new(), default_id: k.env.value_ids.get("Option.default") ?? heme.check.NONE }
     for item in k.script.items { if item is .Let { is_rec, bindings } { c.top(k, is_rec, bindings) } }
     move c
 }
@@ -610,11 +614,35 @@ priv fn Compiler.in_order(mut c: Compiler, k: heme.check.Checked, list: [u32]) -
 }
 
 /// Where something from outside is. What's for any number has one for each kind.
-priv fn Compiler.outer(c: Compiler, k: heme.check.Checked, e: u32, id: u32) -> Home {
+priv fn Compiler.outer(mut c: Compiler, k: heme.check.Checked, e: u32, id: u32) -> Home {
     let home = c.outside[id]
+    if home is .Native(n) && c.code.natives[n].body is .Library(.ShowAny) { return .Native(c.debug(k, k.expr_types[e], false)) }
+    if home is .Native(n) && c.code.natives[n].body is .Library(.LogAny) { return .Native(c.debug(k, k.expr_types[e], true)) }
     if home is .Native(n) && c.code.natives[n].body is .Library(which) && (which == .Abs || which == .ListSum) && c.is_for_floats(k, k.expr_types[e]) { return .Native(n + 1) }
     if home is .Fun(p) && p == c.code.sum_by && k.env.nodes[k.env.find(k.expr_types[e])] is .Fun { to, .. } && c.is_for_floats(k, to) { return .Fun(c.code.sum_by_float) }
     home
+}
+
+/// `Debug.show` or `Debug.log` for the type `t` that it has here.
+priv fn Compiler.debug(mut c: Compiler, k: heme.check.Checked, t: u32, is_log: bool) -> u32 {
+    if c.env is .None {
+        let env = k.env.clone()
+        env.refill()
+        c.env = .Some(move env)
+    }
+    // What's shown is the last parameter of either.
+    let layout = ANY
+    let env = std.mem.replace<Option<heme.check.Env>>(mut c.env, .None) ?? return 0
+    let types = c.layouts.signature(mut env, t)
+    c.env = .Some(move env)
+    let at: u64 = if is_log { 1 } else { 0 }
+    if at < types.len() { layout = types[at] }
+    c.shows.get((layout, is_log)) ?? {
+        let id = c.code.natives.len().to_u32()
+        c.code.natives.push(Native { body: if is_log { .Log(layout) } else { .Show(layout) }, arity: if is_log { 2 } else { 1 } })
+        c.shows.insert((layout, is_log), id)
+        id
+    }
 }
 
 /// Whether what this function gives is a Float.

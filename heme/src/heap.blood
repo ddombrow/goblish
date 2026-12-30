@@ -64,6 +64,9 @@ pub struct Heap {
     /// How many there's room for, which has been paid for.
     priv val_room: u64 = 0
     priv byte_room: u64 = 0
+    /// The lines of `Debug.log` since they were last taken, and what they cost.
+    pub logs: Vec<str> = []
+    priv log_cost: u64 = 0
     /// What an `Instance` keeps, in the order of the names.
     pub kept: Vec<Kept> = []
 }

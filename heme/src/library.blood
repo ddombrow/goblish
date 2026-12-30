@@ -7,6 +7,8 @@ namespace heme.check
 /// - `Str.trim`, `to_upper` and `to_lower` only know ASCII. Other blanks and letters, such as é, stay as they are.
 /// - `Str.split ""` gives the characters: code points, so an emoji or an accent can be more than one.
 /// - What's worked on comes last: `Int.shift_left 4 x` is `x` shifted by 4.
+/// - `Debug.log "x" v` gives `v`, and whoever runs the script gets the line `x: ` and what `Debug.show` gives for it. That's as it
+///   would be in a script. In a function for values of any type, names of cases and fields aren't known.
 /// - `Float.atan2 y x` and `Float.pow x y`, as in F#. `log` is the natural one. `Float.format 2 x` has two digits after the point.
 /// - `distinct`, `count_by` and `group_by` keep the order in which things come first. `scan` starts with what it's given.
 /// - `List.range 0 3` is `[0, 1, 2]`, and `slice` leaves out its end in the same way.
@@ -124,6 +126,8 @@ List.max : List<'ord> -> Option<'ord>
 List.sort : List<'ord> -> List<'ord>
 List.sort_by : ('a -> 'ord) -> List<'a> -> List<'a>
 List.sort_with : ('a -> 'a -> Int) -> List<'a> -> List<'a>
+Debug.show : 'a -> Str
+Debug.log : Str -> 'a -> 'a
 Map.empty : Map<Str, 'a>
 Map.len : Map<Str, 'a> -> Int
 Map.get : Str -> Map<Str, 'a> -> Option<'a>

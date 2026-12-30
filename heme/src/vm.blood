@@ -39,9 +39,9 @@ pub struct Vm {
     priv crowd: Crowd
 }
 
-/// Why a call failed, and where in the script that was, unless it wasn't in it.
+/// Why a call failed, and where in the script that was, unless it wasn't in it. `logs` has the lines of `Debug.log` until then.
 @derive(Eq, Show)
-pub struct RunError { pub fault: Fault, pub span: Option<heme.syntax.Span> }
+pub struct RunError { pub fault: Fault, pub span: Option<heme.syntax.Span>, pub logs: Vec<str> = [] }
 
 pub fn Vm.new(code: Code, limits: Limits) -> Vm fails { Fault } {
     let vm = Vm { heap: Heap.new(limits), globals: Vec.filled(code.globals.len(), Option<Val>.None), crowd: Crowd { asked: Map.new() } }
@@ -237,6 +237,11 @@ priv fn Vm.keep(mut vm: Vm, at: u64, count: u64) fails { Fault } {
 priv fn Vm.native(mut vm: Vm, code: Code, id: u32, to: u64, first: u64, n: u64) needs { heme.Natives } fails { Fault } {
     let v = match code.natives[id].body {
         .Library(which) => library(which, mut vm.heap, vm.regs.view_of()[first..first + n])?
+        .Show(layout) => vm.heap.shown(code.layouts, layout, vm.regs[first])?
+        .Log(layout) => {
+            vm.heap.log(code.layouts, layout, vm.regs[first], vm.regs[first + 1])?
+            vm.regs[first + 1]
+        }
         .Host(types) => {
             let before = vm.heap.given
             let v = try {

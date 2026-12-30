@@ -228,6 +228,18 @@ tools/get-blood.sh                                 # the Blood compiler for this
 
 `web` and `server` need Blood's `http` package, so they have a script of their own for `blood`, which downloads that the first time.
 
+## Finding mistakes
+
+`Debug.log "total" x` gives `x`, and the line `total: ...` to whoever runs the script: `heme run` writes it to stderr, and a
+program finds it in `Answer.logs`, or in `RunError.logs` if the call fails. It works with values of any type:
+
+```fsharp
+let sum = orders |> Debug.log "orders" |> List.sum_by (fun o -> o.price)
+// orders: [{ name = "tea", price = 3 }, { name = "cup", price = 9 }]
+```
+
+These lines are memory of the call, so a script can't fill up a log without limits. `Debug.show x` gives the text itself.
+
 ## Good to know
 
 - With `program.call`, values at the top level are worked out again in every call that uses them. In an instance that happens once, and the first call that uses one pays for it.

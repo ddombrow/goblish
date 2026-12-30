@@ -12,6 +12,8 @@ pub enum Lib {
     BytesGet, BytesSlice, BytesTake, BytesDrop, BytesToList, BytesOfList, BytesToStr, BytesConcat, Byte
     ListLen, ListIsEmpty, ListGet, ListFirst, ListLast, ListContains, ListPush, ListAppend, ListConcat, ListTake, ListDrop
     ListSlice, ListRev, ListZip, ListRange, ListRepeat, ListSum, ListSumFloat, ListMin, ListMax, ListSort, SortKeys, Groups
+    /// Never run: see `Compiler.outer`.
+    ShowAny, LogAny
     MapLen, MapGet, MapSet, MapRemove, MapContains, MapKeys, MapValues, MapToList, MapOfList
 }
 
@@ -36,6 +38,7 @@ pub fn library_named(name: str) -> Option<Lib> {
         "List.take" => .ListTake, "List.drop" => .ListDrop, "List.slice" => .ListSlice, "List.rev" => .ListRev, "List.zip" => .ListZip
         "List.range" => .ListRange, "List.repeat" => .ListRepeat, "List.sum" => .ListSum, "List.min" => .ListMin, "List.max" => .ListMax
         "List.sort" => .ListSort, "Core.sort_keys" => .SortKeys, "Core.groups" => .Groups
+        "Debug.show" => .ShowAny, "Debug.log" => .LogAny
         "Map.len" => .MapLen, "Map.get" => .MapGet, "Map.set" => .MapSet, "Map.remove" => .MapRemove, "Map.contains" => .MapContains
         "Map.keys" => .MapKeys, "Map.values" => .MapValues, "Map.to_list" => .MapToList, "Map.of_list" => .MapOfList
         _ => return .None
@@ -632,6 +635,7 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
         .ListSort => h.sort(v, v)?
         .SortKeys => h.sort(a[0], v)?
         .Groups => h.groups(v)?
+        .ShowAny | .LogAny => v
         .MapLen => if v is .Map { count, .. } { .Int(count.to_i64()) } else { v }
         .MapGet => if h.map_get(v, a[0])? is .Some(found) { h.some(found)? } else { none() }
         .MapSet => h.map_set(v, a[0], a[1])?
