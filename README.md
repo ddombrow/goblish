@@ -235,6 +235,26 @@ tools/get-blood.sh                                 # the Blood compiler for this
 - `a + b` of unknown types is for `Int`s. Say `(a: Float)` or `(a: Str)` for others.
 - Not in the language: classes, exceptions to catch, operators of your own, type classes, macros, imports, and input or output.
 
+### If you know F# or OCaml
+
+Much is the same as in F#. This isn't:
+
+| | |
+|---|---|
+| `[1, 2, 3]` and `{ x = 1, y = 2 }` | With `,` and not `;`, or each on its own line. `[1..3]` is as in F# |
+| `let mut x = 1` | Instead of `mutable`. `x <- 2` is the same, but a function inside can't use `x` |
+| `else if` | There's no `elif`, and no `let … in` on one line |
+| `List<Int>`, `Str`, `List.sort_by` | Types start with a capital letter, and other names are in snake case |
+| `Str.len "é"` is 2 | Lengths and places in a `Str` are in bytes. `Str.split ""` gives the characters |
+| `'a'` is 97 | There's no type for a character |
+| `9223372036854775807 + 1` is a failure | An `Int` has 64 bits and never wraps around |
+| `List.reduce` gives an `Option` | So does everything else that can have no answer, such as `List.find` and `Map.get` |
+| `a = b`, `a < b` | `=` is for everything without a function in it, and `<` only for `Int`, `Float` and `Str` |
+| `match` | Leaving out a case is an error, and so is a result that nothing is done with |
+| `Str => Str` | A function with effects: see "Effects" |
+
+There's no `>>`, `<|`, `sprintf`, `as` in patterns, list comprehension, active pattern or computation expression.
+
 ## Working on it
 
 `tools/check.sh` does all of this: `./blood check`, `./blood test`, `./blood lint`, and the tests of `examples/web`.

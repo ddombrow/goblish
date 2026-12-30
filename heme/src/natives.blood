@@ -6,12 +6,12 @@ namespace heme
 pub enum Lib {
     Not, Min, Max, Abs, AbsFloat, Fst, Snd, Ignore, Failwith
     IntToStr, IntToFloat, IntParse, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight
-    FloatToInt, FloatParse, Floor, Ceil, Round, Sqrt
+    FloatToInt, FloatParse, Floor, Ceil, Round, Sqrt, Sin, Cos, Atan2, Pow, Log, FloatFormat
     StrLen, StrIsEmpty, Trim, TrimStart, TrimEnd, StartsWith, EndsWith, StrContains, StrFind, DropPrefix, DropSuffix
     StrTake, StrDrop, StrSlice, Split, Lines, Join, StrConcat, Replace, StrRepeat, ToUpper, ToLower, StrBytes
     BytesGet, BytesSlice, BytesTake, BytesDrop, BytesToList, BytesOfList, BytesToStr, BytesConcat, Byte
     ListLen, ListIsEmpty, ListGet, ListFirst, ListLast, ListContains, ListPush, ListAppend, ListConcat, ListTake, ListDrop
-    ListSlice, ListRev, ListZip, ListRange, ListRepeat, ListSum, ListSumFloat, ListMin, ListMax, ListSort, SortKeys
+    ListSlice, ListRev, ListZip, ListRange, ListRepeat, ListSum, ListSumFloat, ListMin, ListMax, ListSort, SortKeys, Groups
     MapLen, MapGet, MapSet, MapRemove, MapContains, MapKeys, MapValues, MapToList, MapOfList
 }
 
@@ -22,6 +22,7 @@ pub fn library_named(name: str) -> Option<Lib> {
         "Int.to_str" | "Float.to_str" => .IntToStr, "Int.to_float" => .IntToFloat, "Int.parse" => .IntParse
         "Int.bit_and" => .BitAnd, "Int.bit_or" => .BitOr, "Int.bit_xor" => .BitXor, "Int.shift_left" => .ShiftLeft, "Int.shift_right" => .ShiftRight
         "Float.to_int" => .FloatToInt, "Float.parse" => .FloatParse, "Float.floor" => .Floor, "Float.ceil" => .Ceil, "Float.round" => .Round, "Float.sqrt" => .Sqrt
+        "Float.sin" => .Sin, "Float.cos" => .Cos, "Float.atan2" => .Atan2, "Float.pow" => .Pow, "Float.log" => .Log, "Float.format" => .FloatFormat
         "Str.len" | "Bytes.len" => .StrLen, "Str.is_empty" | "Bytes.is_empty" => .StrIsEmpty
         "Str.trim" => .Trim, "Str.trim_start" => .TrimStart, "Str.trim_end" => .TrimEnd
         "Str.starts_with" => .StartsWith, "Str.ends_with" => .EndsWith, "Str.contains" => .StrContains, "Str.find" => .StrFind
@@ -34,7 +35,7 @@ pub fn library_named(name: str) -> Option<Lib> {
         "List.contains" => .ListContains, "List.push" => .ListPush, "List.append" => .ListAppend, "List.concat" => .ListConcat
         "List.take" => .ListTake, "List.drop" => .ListDrop, "List.slice" => .ListSlice, "List.rev" => .ListRev, "List.zip" => .ListZip
         "List.range" => .ListRange, "List.repeat" => .ListRepeat, "List.sum" => .ListSum, "List.min" => .ListMin, "List.max" => .ListMax
-        "List.sort" => .ListSort, "Core.sort_keys" => .SortKeys
+        "List.sort" => .ListSort, "Core.sort_keys" => .SortKeys, "Core.groups" => .Groups
         "Map.len" => .MapLen, "Map.get" => .MapGet, "Map.set" => .MapSet, "Map.remove" => .MapRemove, "Map.contains" => .MapContains
         "Map.keys" => .MapKeys, "Map.values" => .MapValues, "Map.to_list" => .MapToList, "Map.of_list" => .MapOfList
         _ => return .None
@@ -287,6 +288,81 @@ priv fn Heap.sort(mut h: Heap, keys: Val, list: Val) -> Val fails { Fault } {
     h.list_from(at)
 }
 
+/// A number for `v` that's the same for equal ones. It only looks at the first parts of what's large.
+priv fn Heap.hash(h: Heap, v: Val) -> u64 {
+    let out: u64 = 14695981039346656037
+    let todo: Vec<Val> = [v]
+    let seen: u64 = 0
+    while seen < todo.len() && seen < 32 {
+        let one = todo[seen]
+        seen += 1
+        let (from, count, own): (u32, u32, u64) = match one {
+            .Int(n) => (0, 0, n.to_u64())
+            // 0.0 and -0.0 are equal.
+            .Float(x) => (0, 0, if x == 0.0 { 0 } else { x.to_bits() })
+            .Bool(b) => (0, 0, if b { 1 } else { 2 })
+            .Str { len, .. } | .Bytes { len, .. } => (0, 0, std.crypto.siphash13(0, 0, h.of(one)).wrapping_add(len.to_u64()))
+            .Data { at, case, count } => (at, count.to_u32(), case.to_u64() + 3)
+            .List { from, len, .. } => (from, len, len.to_u64())
+            // Trees with the same things in them can have different shapes.
+            .Map { count, .. } => (0, 0, count.to_u64())
+            _ => (0, 0, 0)
+        }
+        out = (out ^ own).wrapping_mul(0x9E3779B97F4A7C15)
+        out = out ^ (out >> 29)
+        for i in 0..std.num.min(count, 32) { if todo.len() < 32 { todo.push(h.vals[from + i]) } }
+    }
+    out
+}
+
+/// Which are equal: for each the number of its group, and for each group where its first one is and how many it has. The groups
+/// are in the order of these.
+priv fn Heap.groups(mut h: Heap, list: Val) -> Val fails { Fault } {
+    let (from, len) = items(list)
+    let size: u64 = 4
+    while size < len.to_u64() * 2 { size *= 2 }
+    let room = h.pay(0, size + len.to_u64() * 5, 4)?
+    // The group at each place, and 0 for none.
+    let table: Vec<u32> = Vec.filled(size, 0)
+    let found: Vec<(u32, u32, u64)> = []
+    let start = h.vals.len()
+    h.work(len.to_u64())?
+    h.room(len.to_u64())?
+    for i in 0..len {
+        let v = h.vals[from + i]
+        let (_, bytes) = range(v)
+        h.work(1 + bytes.to_u64() / 16)?
+        let hash = h.hash(v)
+        let at = hash & (size - 1)
+        let is_new = true
+        while table[at] != 0 {
+            h.work(1)?
+            let (first, n, other) = found[table[at] - 1]
+            if other == hash && h.is_equal(h.vals[from + first], v)? {
+                found[table[at] - 1] = (first, n + 1, hash)
+                is_new = false
+                break
+            }
+            at = (at + 1) & (size - 1)
+        }
+        if is_new {
+            found.push((i, 1, hash))
+            table[at] = found.len().to_u32()
+        }
+        h.vals.push(.Int(table[at].to_i64() - 1))
+    }
+    let numbers = h.list_from(start)
+    let at = h.vals.len().to_u32()
+    h.room(found.len() * 3)?
+    for (first, n, _) in found {
+        h.vals.push(.Int(first.to_i64()))
+        h.vals.push(.Int(n.to_i64()))
+    }
+    let groups = h.pairs(at, found.len().to_u32())
+    h.left += room * 4
+    h.data(0, [numbers, groups])?
+}
+
 /// The least of a list, or the greatest.
 priv fn Heap.outermost(mut h: Heap, list: Val, sign: i32) -> Val fails { Fault } {
     let (from, len) = items(list)
@@ -361,6 +437,20 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
         .Ceil => .Float(std.f64.ceil(float(v)))
         .Round => .Float(std.f64.round(float(v)))
         .Sqrt => .Float(std.f64.sqrt(float(v)))
+        .Sin => .Float(std.f64.sin(float(v)))
+        .Cos => .Float(std.f64.cos(float(v)))
+        .Atan2 => .Float(std.f64.atan2(float(a[0]), float(v)))
+        .Pow => .Float(std.f64.pow(float(a[0]), float(v)))
+        .Log => .Float(std.f64.ln(float(v)))
+        .FloatFormat => {
+            let digits = int(a[0])
+            if digits < 0 || digits > 18 { fail failed("this can't show $digits digits: it can be 0 to 18") }
+            h.work(20)?
+            h.byte_room(400)?
+            let at = h.bytes.len()
+            h.bytes.push_str(std.text.fmt_f64_fixed(float(v), digits.to_u64()))
+            h.str_from(at)
+        }
         .StrLen => {
             let (_, len) = range(v)
             .Int(len.to_i64())
@@ -541,6 +631,7 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
         .ListMax => h.outermost(v, -1)?
         .ListSort => h.sort(v, v)?
         .SortKeys => h.sort(a[0], v)?
+        .Groups => h.groups(v)?
         .MapLen => if v is .Map { count, .. } { .Int(count.to_i64()) } else { v }
         .MapGet => if h.map_get(v, a[0])? is .Some(found) { h.some(found)? } else { none() }
         .MapSet => h.map_set(v, a[0], a[1])?

@@ -2,10 +2,13 @@
 /// Their types are in `library.blood`.
 namespace heme
 
-pub const PRELUDE: [(str, str); 6] = [
+pub const PRELUDE: [(str, str); 7] = [
     ("Int", """
 let max = 9223372036854775807
 let min = -9223372036854775807 - 1
+""")
+    ("Float", """
+let pi = 3.141592653589793
 """)
     ("Bytes", """
 let count_while f b =
@@ -81,6 +84,55 @@ let rec any f xs =
     | [] -> false
     | x :: rest -> f x || any f rest
 let sort_by f xs = Core.sort_keys (map f xs) xs
+let reduce f xs =
+    match xs with
+    | [] -> None
+    | x :: rest -> Some (fold f x rest)
+let scan f init xs =
+    let mut acc = init
+    let mut out = [init]
+    for x in xs do
+        acc <- f acc x
+        out <- List.push acc out
+    out
+let prefix f xs = match find_index (fun x -> not (f x)) xs with Some n -> n | None -> List.len xs
+let take_while f xs = List.take (prefix f xs) xs
+let drop_while f xs = List.drop (prefix f xs) xs
+let pairwise xs = List.zip xs (List.drop 1 xs)
+let chunk n xs =
+    if n < 1 then failwith $"this can't make parts of {n}"
+    let mut out = []
+    let mut rest = xs
+    while not (List.is_empty rest) do
+        out <- List.push (List.take n rest) out
+        rest <- List.drop n rest
+    out
+let sum_by f xs = List.sum (map f xs)
+let sum_by_float f xs = (List.sum (map f xs) : Float)
+let distinct xs =
+    let (_, groups) = Core.groups xs
+    filter_map (fun (first, _) -> List.get first xs) groups
+let count_by f xs =
+    let keys = map f xs
+    let (_, groups) = Core.groups keys
+    let mut out = []
+    for (first, n) in groups do
+        match List.get first keys with
+        | Some k -> out <- List.push (k, n) out
+        | None -> ()
+    out
+let group_by f xs =
+    let keys = map f xs
+    let (numbers, groups) = Core.groups keys
+    let sorted = Core.sort_keys numbers xs
+    let mut out = []
+    let mut from = 0
+    for (first, n) in groups do
+        match List.get first keys with
+        | Some k -> out <- List.push (k, List.slice from (from + n) sorted) out
+        | None -> ()
+        from <- from + n
+    out
 let rec merge order out a b =
     match a with
     | [] -> List.append out b

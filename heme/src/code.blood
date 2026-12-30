@@ -102,6 +102,9 @@ pub struct Code {
     pub names: Vec<str> = []
     /// See `Layouts.is_exact`.
     pub is_exact: Vec<bool> = []
+    /// `List.sum_by` in `protos`, and the one for floats.
+    pub sum_by: u32 = 4294967295
+    pub sum_by_float: u32 = 0
     /// Where the script itself starts, after everything of its host.
     pub own: u64 = 0
 }

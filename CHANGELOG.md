@@ -7,6 +7,12 @@ under "To change". `0.X.Y` only fixes things.
 
 For Blood 0.0.28.
 
+To change: `function` can't be a name any more.
+
+- `[1..n]`, `a @ b`, `function | A -> ...`, and operators as functions, such as `List.fold (+) 0`, all as in F#.
+- `List.sum_by`, `count_by`, `group_by`, `distinct`, `reduce`, `scan`, `take_while`, `drop_while`, `pairwise` and `chunk`.
+- `Float.sin`, `cos`, `atan2`, `pow`, `log`, `pi` and `format`.
+- `let mutable`, `elif` and `^` say what to write instead.
 - `heme_loop`, a new package: thousands of calls that wait, on one thread, for programs with an event loop of their own.
 - What `host.expect` says about the parameters helps to understand a script, such as when a field is in several records.
 - `Program.run` gives a `Run`: an instance without a copy of its program, for hosts that have very many of them.

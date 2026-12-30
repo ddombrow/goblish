@@ -613,6 +613,7 @@ priv fn Compiler.in_order(mut c: Compiler, k: heme.check.Checked, list: [u32]) -
 priv fn Compiler.outer(c: Compiler, k: heme.check.Checked, e: u32, id: u32) -> Home {
     let home = c.outside[id]
     if home is .Native(n) && c.code.natives[n].body is .Library(which) && (which == .Abs || which == .ListSum) && c.is_for_floats(k, k.expr_types[e]) { return .Native(n + 1) }
+    if home is .Fun(p) && p == c.code.sum_by && k.env.nodes[k.env.find(k.expr_types[e])] is .Fun { to, .. } && c.is_for_floats(k, to) { return .Fun(c.code.sum_by_float) }
     home
 }
 

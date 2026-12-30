@@ -77,6 +77,7 @@ test "the prelude is well typed, and as general as the library says" {
     // What only the prelude can use.
     h.env.add_native("Core.byte", "Int -> Bytes -> Int") ?? 0
     h.env.add_native("Core.sort_keys", "List<'ord> -> List<'a> -> List<'a>") ?? 0
+    h.env.add_native("Core.groups", "List<'eq> -> List<Int> * List<Int * Int>") ?? 0
     for (name, src) in PRELUDE {
         let k = heme.check.check_library(h.env, name, src)
         for d in k.problems { assert d.render(name, src) == "" }
@@ -84,6 +85,8 @@ test "the prelude is well typed, and as general as the library says" {
             if !b.is_global { continue }
             let full = "$name.${k.script.names[b.name]}"
             let id = h.env.value_ids.get(full) ?? continue
+            // This one has another for floats: see `Compiler.outer`.
+            if full == "List.sum_by" { continue }
             let mine: Vec<u32> = []
             let theirs: Vec<u32> = []
             assert "$full : ${k.env.show(b.ty, mut mine)}" == "$full : ${h.env.show(h.env.values[id].ty, mut theirs)}"

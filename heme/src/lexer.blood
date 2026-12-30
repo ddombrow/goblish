@@ -10,12 +10,12 @@ pub struct Span { pub from: u32, pub to: u32, pub line: u32, pub col: u32 }
 pub struct Diagnostic { pub message: str, pub hint: str = "", pub span: Span }
 
 @derive(Copy, Eq, Show)
-pub enum Key { Let, Rec, Mut, And, Fun, If, Then, Else, Match, With, When, Type, Of, True, False, While, Do, For, In }
+pub enum Key { Let, Rec, Mut, And, Fun, Function, If, Then, Else, Match, With, When, Type, Of, True, False, While, Do, For, In }
 
 @derive(Copy, Eq, Show)
 pub enum Sym {
     ParenL, ParenR, SquareL, SquareR, BraceL, BraceR
-    Comma, Colon, Dot, Bar, Arrow, Effect, Set, Pipe, Cons, Under
+    Comma, Colon, Dot, Range, Bar, Arrow, Effect, Set, Pipe, Cons, At, Under
     Eq, Ne, Lt, Le, Gt, Ge, Plus, Minus, Star, Slash, Percent, AndAnd, OrOr
 }
 
@@ -125,6 +125,7 @@ priv fn key_of(word: str) -> Option<Key> {
         "mut" => .Some(.Mut)
         "and" => .Some(.And)
         "fun" => .Some(.Fun)
+        "function" => .Some(.Function)
         "if" => .Some(.If)
         "then" => .Some(.Then)
         "else" => .Some(.Else)
@@ -193,7 +194,13 @@ priv fn Lexer.next(mut l: Lexer) {
         if word == "_" { return l.push(.Sym(.Under), span, spaced) }
         // A definition starts here, so any hole that's still open was never closed.
         if span.col == 1 && (word == "let" || word == "type") { l.holes = [] }
-        if word.len() <= 5 && key_of(word) is .Some(key) { return l.push(.Key(key), span, spaced) }
+        if word.len() <= 8 && key_of(word) is .Some(key) { return l.push(.Key(key), span, spaced) }
+        if word == "elif" {
+            l.complain(span, "there's no `elif`", "write `else if`")
+            // To go on as if it were that.
+            l.push(.Key(.Else), span, spaced)
+            return l.push(.Key(.If), span, spaced)
+        }
         let id = l.name(word)
         return l.push(if is_upper(b) { .Upper(id) } else { .Lower(id) }, span, spaced)
     }
@@ -258,7 +265,9 @@ priv fn Lexer.symbol(mut l: Lexer, spaced: bool) {
         ('}', _) => (.Some(.BraceR), 1)
         (',', _) => (.Some(.Comma), 1)
         (':', _) => (.Some(.Colon), 1)
+        ('.', '.') => (.Some(.Range), 2)
         ('.', _) => (.Some(.Dot), 1)
+        ('@', _) => (.Some(.At), 1)
         ('|', _) => (.Some(.Bar), 1)
         ('=', '=') => (.None, 2)
         ('=', '>') => (.Some(.Effect), 2)
@@ -285,6 +294,7 @@ priv fn Lexer.symbol(mut l: Lexer, spaced: bool) {
         "!" => "write `not x`"
         ";" => "put things on lines of their own, or `,` between them"
         "#" => "comments start with `//`"
+        "^" => "write `+` to join two texts"
         _ => ""
     }
     l.complain(span, "`$text` means nothing here", hint)

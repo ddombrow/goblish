@@ -7,6 +7,8 @@ namespace heme.check
 /// - `Str.trim`, `to_upper` and `to_lower` only know ASCII. Other blanks and letters, such as é, stay as they are.
 /// - `Str.split ""` gives the characters: code points, so an emoji or an accent can be more than one.
 /// - What's worked on comes last: `Int.shift_left 4 x` is `x` shifted by 4.
+/// - `Float.atan2 y x` and `Float.pow x y`, as in F#. `log` is the natural one. `Float.format 2 x` has two digits after the point.
+/// - `distinct`, `count_by` and `group_by` keep the order in which things come first. `scan` starts with what it's given.
 /// - `List.range 0 3` is `[0, 1, 2]`, and `slice` leaves out its end in the same way.
 priv const LIBRARY: str = """
 not : Bool -> Bool
@@ -34,6 +36,13 @@ Float.floor : Float -> Float
 Float.ceil : Float -> Float
 Float.round : Float -> Float
 Float.sqrt : Float -> Float
+Float.pi : Float
+Float.sin : Float -> Float
+Float.cos : Float -> Float
+Float.atan2 : Float -> Float -> Float
+Float.pow : Float -> Float -> Float
+Float.log : Float -> Float
+Float.format : Int -> Float -> Str
 Str.len : Str -> Int
 Str.is_empty : Str -> Bool
 Str.trim : Str -> Str
@@ -100,6 +109,16 @@ List.zip : List<'a> -> List<'b> -> List<'a * 'b>
 List.range : Int -> Int -> List<Int>
 List.repeat : Int -> 'a -> List<'a>
 List.sum : List<'num> -> 'num
+List.sum_by : ('a -> 'num) -> List<'a> -> 'num
+List.reduce : ('a -> 'a -> 'a) -> List<'a> -> Option<'a>
+List.scan : ('b -> 'a -> 'b) -> 'b -> List<'a> -> List<'b>
+List.take_while : ('a -> Bool) -> List<'a> -> List<'a>
+List.drop_while : ('a -> Bool) -> List<'a> -> List<'a>
+List.pairwise : List<'a> -> List<'a * 'a>
+List.chunk : Int -> List<'a> -> List<List<'a>>
+List.distinct : List<'eq> -> List<'eq>
+List.count_by : ('a -> 'eq) -> List<'a> -> List<'eq * Int>
+List.group_by : ('a -> 'eq) -> List<'a> -> List<'eq * List<'a>>
 List.min : List<'ord> -> Option<'ord>
 List.max : List<'ord> -> Option<'ord>
 List.sort : List<'ord> -> List<'ord>

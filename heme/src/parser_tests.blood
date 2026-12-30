@@ -276,3 +276,24 @@ test "a block in a list or record can start left of it" {
     assert dump("let x = [fun () ->\nlet y = 1").contains("indent it further")
     assert dump("let x = [fun () ->\n    ]").contains("an expression after `->`")
 }
+
+test "ranges, functions of cases, and operators as functions" {
+    assert one("[1..n]") == "(List.range 1 (n + 1))"
+    assert one("[a.b .. f x]") == "(List.range a.b ((f x) + 1))"
+    assert one("a @ b @ c") == "(List.append a (List.append b c))"
+    assert one("a :: b @ c = d") == "((List.append (a :: b) c) = d)"
+    assert one("function A -> 1 | B x -> x") == "(fun the argument -> (match the argument [A -> 1] [(B x) -> x]))"
+    assert dump("let f =\n    function\n    | [] -> 0\n    | x :: _ ->\n        match x with\n        | 1 -> 2\n        | _ -> 3\nlet y = 1") == "f = (fun the argument -> (match the argument [[] -> 0] [(x :: _) -> (match x [1 -> 2] [_ -> 3])]))\ny = 1"
+    assert one("(+)") == "(fun the left side the right side -> (the left side + the right side))"
+    assert one("(- 1)") == "-1"
+    for (src, hint) in [
+        ("let f x =\n    let mutable y = x\n    y", "`let mut`"), ("let mutable y = 1", "`let mut`")
+        ("let f x =\n    if x then 1\n    elif x then 2\n    else 3", "`else if`"), ("let f x = if x then 1 elif x then 2 else 3", "`else if`")
+        ("let x = [1..2..5]", "goes up by 1"), ("let x = \"a\" ^ \"b\"", "`+`")
+    ] {
+        let problems = parse(src).problems
+        assert problems.len() == 1 && problems[0].hint.contains(hint)
+    }
+    // Still a name everywhere else.
+    assert one("mutable + 1") == "(mutable + 1)"
+}

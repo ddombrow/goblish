@@ -38,19 +38,27 @@ pub fn Host.new() -> Host {
     }
     // Only for the prelude, as these don't say anything if they're used wrongly.
     let shown = h.env.modules.len()
-    for (name, signature) in [("Core.byte", "Int -> Bytes -> Int"), ("Core.sort_keys", "List<'ord> -> List<'a> -> List<'a>")] {
+    for (name, signature) in [("Core.byte", "Int -> Bytes -> Int"), ("Core.sort_keys", "List<'ord> -> List<'a> -> List<'a>"), ("Core.groups", "List<'eq> -> List<Int> * List<Int * Int>")] {
         h.env.add_native(name, signature) ?? 0
-        h.homes.push(if library_named(name) is .Some(which) { h.add_library(which, 2) } else { .None })
+        h.homes.push(if library_named(name) is .Some(which) { h.add_library(which, if name == "Core.groups" { 1 } else { 2 }) } else { .None })
     }
+    let floats = heme.check.NONE
     for (name, src) in PRELUDE {
         let checked = heme.check.check_library(h.env, name, src)
+        assert checked.problems.len() == 0
         for home in h.take_code(checked) ?? [] {
             let (binder, at) = home
+            if checked.script.names[checked.binders[binder].name] == "sum_by_float" && at is .Fun(p) { floats = p }
             let id = h.env.value_ids.get("$name.${checked.script.names[checked.binders[binder].name]}") ?? continue
             h.homes[id] = at
         }
     }
+    if h.homes[h.env.value_ids.get("List.sum_by") ?? 0] is .Fun(p) {
+        h.code.sum_by = p
+        h.code.sum_by_float = floats
+    }
     h.env.modules.truncate(shown)
+    let _ = h.env.value_ids.remove("Core.groups")
     let _ = h.env.value_ids.remove("Core.byte")
     let _ = h.env.value_ids.remove("Core.sort_keys")
     h

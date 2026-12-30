@@ -132,7 +132,7 @@ priv fn Parser.close(mut p: Parser, sym: Sym) -> bool {
 priv fn sym_text(s: Sym) -> str {
     match s {
         .ParenL => "(", .ParenR => ")", .SquareL => "[", .SquareR => "]", .BraceL => "{", .BraceR => "}"
-        .Comma => ",", .Colon => ":", .Dot => ".", .Bar => "|", .Arrow => "->", .Effect => "=>", .Set => "<-", .Pipe => "|>", .Cons => "::", .Under => "_"
+        .Comma => ",", .Colon => ":", .Dot => ".", .Range => "..", .Bar => "|", .Arrow => "->", .Effect => "=>", .Set => "<-", .Pipe => "|>", .Cons => "::", .At => "@", .Under => "_"
         .Eq => "=", .Ne => "<>", .Lt => "<", .Le => "<=", .Gt => ">", .Ge => ">="
         .Plus => "+", .Minus => "-", .Star => "*", .Slash => "/", .Percent => "%", .AndAnd => "&&", .OrOr => "||"
     }
@@ -140,7 +140,7 @@ priv fn sym_text(s: Sym) -> str {
 
 priv fn key_text(k: Key) -> str {
     match k {
-        .Let => "let", .Rec => "rec", .Mut => "mut", .And => "and", .Fun => "fun", .If => "if", .Then => "then", .Else => "else"
+        .Let => "let", .Rec => "rec", .Mut => "mut", .And => "and", .Fun => "fun", .Function => "function", .If => "if", .Then => "then", .Else => "else"
         .Match => "match", .With => "with", .When => "when", .Type => "type", .Of => "of", .True => "true", .False => "false"
         .While => "while", .Do => "do", .For => "for", .In => "in"
     }
@@ -495,6 +495,7 @@ priv fn Parser.let_stmt(mut p: Parser) -> Stmt fails { Stop } {
     p.at += 1
     let is_rec = p.take_key(.Rec)
     let is_mut = !is_rec && p.take_key(.Mut)
+    if !is_rec && !is_mut && p.peek() is .Lower(n) && p.out.names[n] == "mutable" { p.expected<()>("a name", "write `let mut` for one that changes")? }
     let bindings: Vec<Binding> = [p.binding(is_rec, is_mut)?]
     while p.at_key(.And) {
         if !is_rec { p.expected<()>("the end of this `let`", "`and` only goes with `let rec`")? }
@@ -530,26 +531,49 @@ priv fn Parser.binding(mut p: Parser, is_rec: bool, is_mut: bool) -> Binding fai
 
 // Expressions
 
-priv fn op_of(k: Kind) -> Option<(Op, u32)> {
+/// How tightly an operator binds. `@` is no `Op`, as it's only another way to write `List.append`.
+priv fn op_of(k: Kind) -> Option<(Option<Op>, u32)> {
     let .Sym(s) = k else { return .None }
     // As in F#, where the pipe and comparisons bind the same.
-    match s {
-        .OrOr => .Some((.Or, 1))
-        .AndAnd => .Some((.And, 2))
-        .Pipe => .Some((.Pipe, 3))
-        .Eq => .Some((.Eq, 3))
-        .Ne => .Some((.Ne, 3))
-        .Lt => .Some((.Lt, 3))
-        .Le => .Some((.Le, 3))
-        .Gt => .Some((.Gt, 3))
-        .Ge => .Some((.Ge, 3))
-        .Cons => .Some((.Cons, 4))
-        .Plus => .Some((.Add, 5))
-        .Minus => .Some((.Sub, 5))
-        .Star => .Some((.Mul, 6))
-        .Slash => .Some((.Div, 6))
-        .Percent => .Some((.Rem, 6))
-        _ => .None
+    let (op, tightness): (Op, u32) = match s {
+        .OrOr => (.Or, 1)
+        .AndAnd => (.And, 2)
+        .Pipe => (.Pipe, 3)
+        .Eq => (.Eq, 3)
+        .Ne => (.Ne, 3)
+        .Lt => (.Lt, 3)
+        .Le => (.Le, 3)
+        .Gt => (.Gt, 3)
+        .Ge => (.Ge, 3)
+        .At => return .Some((.None, 4))
+        .Cons => (.Cons, 5)
+        .Plus => (.Add, 6)
+        .Minus => (.Sub, 6)
+        .Star => (.Mul, 7)
+        .Slash => (.Div, 7)
+        .Percent => (.Rem, 7)
+        _ => return .None
+    }
+    .Some((.Some(op), tightness))
+}
+
+/// A name that isn't in the script, or that may not be.
+priv fn Parser.name(mut p: Parser, text: str) -> u32 {
+    for i in 0..p.out.names.len() { if p.out.names[i] == text { return i.to_u32() } }
+    p.out.names.push(text.clone())
+    (p.out.names.len() - 1).to_u32()
+}
+
+/// `List.name a b`
+priv fn Parser.of_list(mut p: Parser, from: Span, name: str, move args: Vec<u32>) -> u32 fails { Stop } {
+    let callee = p.expr_at(from, .Var(Name { module: p.name("List"), name: p.name(name) }))?
+    p.expr_at(from, .Call { callee, args })?
+}
+
+priv fn Parser.operation(mut p: Parser, from: Span, op: Option<Op>, left: u32, right: u32) -> u32 fails { Stop } {
+    match op {
+        .Some(o) => p.expr_at(from, .Binary { op: o, left, right })?
+        .None => p.of_list(from, "append", [left, right])?
     }
 }
 
@@ -563,9 +587,9 @@ priv fn Parser.binary(mut p: Parser, least: u32) -> u32 fails { Stop } {
     while op_of(p.peek()) is .Some((op, tightness)) {
         if tightness < least { break }
         p.at += 1
-        // `::` goes to the right.
-        let right = p.binary(if op == .Cons { tightness } else { tightness + 1 })?
-        left = p.expr_at(from, .Binary { op, left, right })?
+        // `::` and `@` go to the right.
+        let right = p.binary(if tightness == 4 || tightness == 5 { tightness } else { tightness + 1 })?
+        left = p.operation(from, op, left, right)?
     }
     p.depth -= 1
     left
@@ -681,6 +705,7 @@ priv fn Parser.atom(mut p: Parser) -> u32 fails { Stop } {
                 p.expr_at(from, .Bool(k == .True))?
             }
             .Fun => p.function()?
+            .Function => p.cases()?
             .If => p.if_expr()?
             .Match => p.match_expr()?
             _ => p.expected<u32>("an expression", if k is .Let { "a `let` goes on a line of its own" } else { "" })?
@@ -694,6 +719,15 @@ priv fn Parser.atom(mut p: Parser) -> u32 fails { Stop } {
                 while !p.close(.SquareR) {
                     p.edge = Edge { col: p.raw().span.col, start: p.at, is_inline: !p.raw().first }
                     items.push(p.expr()?)
+                    if items.len() == 1 && p.take_sym(.Range) {
+                        let last = p.expr()?
+                        if p.at_sym(.Range) { p.expected<()>("`]` after this", "a range always goes up by 1")? }
+                        if !p.close(.SquareR) { p.expected<()>("`]` after this", "")? }
+                        p.edge = old
+                        let one = p.expr_at(p.out.expr_spans[last], .Int(1))?
+                        let end = p.expr_at(p.out.expr_spans[last], .Binary { op: .Add, left: last, right: one })?
+                        return p.of_list(from, "range", [items[0], end])?
+                    }
                     if !p.separator(.SquareR, "or `]` after this")? { break }
                 }
                 p.edge = old
@@ -767,12 +801,30 @@ priv fn Parser.match_expr(mut p: Parser) -> u32 fails { Stop } {
     p.at += 1
     let subject = p.expr()?
     p.need_key(.With, "after what to match")?
+    let arms = p.arms("`with`")?
+    p.expr_at(from, .Match { subject, arms })?
+}
+
+/// `function | A -> x | B -> y`
+priv fn Parser.cases(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.at += 1
+    // Nothing in a script can be called that.
+    let name = p.name("the argument")
+    let subject = p.expr_at(from, .Var(Name { name }))?
+    let param = p.pat_at(from, .Var(name))
+    let arms = p.arms("`function`")?
+    let body = p.expr_at(from, .Match { subject, arms })?
+    p.expr_at(from, .Fun { params: [param], body })?
+}
+
+priv fn Parser.arms(mut p: Parser, opener: str) -> Vec<Arm> fails { Stop } {
     let arms: Vec<Arm> = []
     let old = p.edge
     // The least column for a line with a case. That's where the first such line starts, and it's right of the cases of a
     // match around this one.
     let least = old.cases + 1
-    if !p.at_sym(.Bar) && (p.raw().first || p.peek() is .End) { p.expected<()>("`|` and a pattern after `with`", "")? }
+    if !p.at_sym(.Bar) && (p.raw().first || p.peek() is .End) { p.expected<()>("`|` and a pattern after $opener", "")? }
     let is_lined = false
     while true {
         if p.at_sym(.Bar) {
@@ -791,7 +843,7 @@ priv fn Parser.match_expr(mut p: Parser) -> u32 fails { Stop } {
         arms.push(Arm { pat, guard, body: p.block("`->`")? })
     }
     p.edge = old
-    p.expr_at(from, .Match { subject, arms })?
+    arms
 }
 
 /// `()`, `(e)`, `(e : T)` or `(a, b)`
@@ -799,6 +851,16 @@ priv fn Parser.parens(mut p: Parser) -> u32 fails { Stop } {
     let from = p.raw().span
     p.at += 1
     if p.close(.ParenR) { return p.expr_at(from, .Unit)? }
+    if op_of(p.raw().kind) is .Some((op, _)) && p.tokens[p.at + 1].kind is .Sym(.ParenR) {
+        // `(+)`
+        p.at += 2
+        let names = [p.name("the left side"), p.name("the right side")]
+        let params: Vec<u32> = [p.pat_at(from, .Var(names[0])), p.pat_at(from, .Var(names[1]))]
+        let left = p.expr_at(from, .Var(Name { name: names[0] }))?
+        let right = p.expr_at(from, .Var(Name { name: names[1] }))?
+        let body = p.operation(from, op, left, right)?
+        return p.expr_at(from, .Fun { params, body })?
+    }
     let old = p.edge
     p.edge = Edge { col: 0, start: p.at }
     let items: Vec<u32> = [p.expr()?]
