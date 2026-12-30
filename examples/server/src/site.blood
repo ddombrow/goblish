@@ -26,7 +26,11 @@ pub layer Site(hall: Hall): http.Exchange {
 }
 
 /// Always the same loop for a request.
-priv fn Hall.post(hall: Hall, key: u64, move mail: Mail) { let _ = hall.boxes[key % hall.boxes.len_linear()].try_send(move mail) }
+priv fn Hall.post(hall: Hall, key: u64, move mail: Mail) {
+    let at = key % hall.boxes.len_linear()
+    let _ = hall.boxes[at].try_send(move mail)
+    hall.ring(at)
+}
 
 /// There's one reactor for a `Hall`, so its number doesn't matter.
 pub layer Lane(hall: Hall): http.WorkerLane {

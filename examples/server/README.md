@@ -37,14 +37,14 @@ something wrong with it, the server says what, and the old one stays.
 
 Measured on a computer with 12 threads, with the client on it as well:
 
-- 10,000 requests that each wait for a second are all answered after 1.2 seconds. The server has 71 threads, however many
+- 10,000 requests that each wait for a second are all answered after 1.2 seconds. The server has 7 threads, however many
   requests there are, and each that waits takes some 6.5 KB.
-- 108,000 requests per second for `hello`. [`web`](../web), whose scripts can't wait, does 136,000.
+- 103,000 requests per second for `hello`. [`web`](../web), whose scripts can't wait, does 136,000.
+- 4,000 requests that each load a page that takes a second are answered after 1.0 to 2.4 seconds. That needs a connection for
+  each, but no thread. `loads` in the settings says how many there can be, and more wait for their turn.
 
 ## What it can't do
 
-- **Load more than 64 pages at once.** Blood's HTTP client needs a thread for each. More wait for their turn, and one that was
-  given up keeps its thread until the upstream answers, for at most ten seconds.
 - **Notice everyone who leaves.** A connection that's reset ends its request at once. One that's only closed on the other side
   can't be told from someone who has said everything and waits for the answer, so that goes on, for at most 30 seconds. That's
   also when anyone who still waits gets a 504.

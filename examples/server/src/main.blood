@@ -7,7 +7,10 @@ namespace server
 
 /// Serves on `listener` until `is_over`, looking at the routes in `dir` once in a while.
 pub fn serve(hall: Hall, listener: std.os.Fd, dir: str, is_over: std.sync.Atomic<bool>)
-    needs { heme.Natives, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    needs { heme.Natives, http.HostLookup, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError, http.RouteConflict } {
+    // Each loop says that it's ready, or why it can't be.
+    let ready = std.sync.Channel.new<Option<std.sys.IoError>>(0)
+    defer std.sync.Channel.release(move ready)
     scope {
         let threads: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         // Whatever ends it, the threads end as well.
@@ -15,8 +18,10 @@ pub fn serve(hall: Hall, listener: std.os.Fd, dir: str, is_over: std.sync.Atomic
             hall.close()
             for t in move threads { std.tasks.Task.join_ok(move t) }
         }
-        for i in 0..hall.boxes.len_linear() { threads.push_linear(fork { work(hall, i) }) }
-        for _i in 0..std.num.max(hall.settings.loaders, 1) { threads.push_linear(fork { load(hall) }) }
+        hall.locate()
+        let n = hall.boxes.len_linear()
+        for i in 0..n { threads.push_linear(fork { work(hall, i, ready) }) }
+        for _i in 0..n { if (ready.recv() ?? .None) is .Some(e) { fail e } }
         threads.push_linear(fork { watch(hall, dir) })
         provide { http.SseHub.None, http.PipeLane.None, Site(hall), Lane(hall), Until(is_over) } {
             http.serve_exchange_on(listener, http.ServeOptions { max_conns: hall.settings.requests + 1000, tick_ms: .Some(50), drain_ms: 1000 })?
@@ -28,11 +33,14 @@ priv layer Until(is_over: std.sync.Atomic<bool>): http.Ticker {
     fn on_tick(_now_ms: u64) -> http.TickAction { if is_over.load(.Acquire) { .Stop } else { .Continue } }
 }
 
-/// Looks for changes twice a second.
-priv fn watch(hall: Hall, dir: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+/// Looks for changes twice a second, and for where the upstreams are twice a minute.
+priv fn watch(hall: Hall, dir: str) needs { http.HostLookup, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let turns: u64 = 0
     while !hall.is_closed.load(.Acquire) {
         std.sys.Clock.sleep(std.time.millis(500))
         hall.look(dir)
+        turns += 1
+        if turns % 60 == 0 { hall.locate() }
     }
 }
 
@@ -74,7 +82,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict }
         defer std.sys.Net.close_quiet(move listener)
         std.sys.Stdio.eprintln("http://localhost:$port/hello")
         let is_over = std.sync.Atomic.new(false)
-        provide { heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        provide { heme.Natives.None, http.DnsLookup, tls.Disabled } {
             serve(hall, listener, "routes", is_over)?
         }
     }

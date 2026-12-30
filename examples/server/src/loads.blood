@@ -1,0 +1,212 @@
+/// Loads pages for the scripts of one loop, thousands at once and without a thread for them.
+namespace server
+
+/// A page to load.
+pub struct Fetch { call: u64, id: u64, method: http.Method, url: str, addrs: Vec<str>, body: str, tries: u64 = 0 }
+
+/// A page that's being loaded. `body` is there once its head is.
+priv struct Load { gen: u32, fetch: Fetch, status: u16 = 0, headers: Vec<(str, heme.Value)> = [], body: Option<http.BodyHandle> = .None }
+
+/// What came of one, for `Calls.finish`.
+pub struct Page { pub call: u64, pub id: u64, pub value: heme.Value }
+
+pub struct Loads {
+    core: http.ClientReactorCore
+    config: http.ClientReactorConfig
+    /// How many at once, and how long each can take.
+    most: u64
+    time: http.ClientTimeout
+    /// Those that wait for their turn, in the order they came. One that isn't in `wanted` any more has been given up.
+    queue: Vec<(u64, u64)> = []
+    next: u64 = 0
+    wanted: Map<(u64, u64), Fetch>
+    /// Those that are going on, each at the slot it has in `core`, and where each of them is.
+    loads: Vec<Option<Load>>
+    /// What there is of each page so far.
+    bytes: Vec<Vec<u8>> = []
+    places: Map<(u64, u64), u32>
+    done: Vec<Page> = []
+}
+
+priv const READ: u64 = 65536
+/// Where it is and what went wrong there doesn't have to be known to a script.
+priv const SILENT: str = "the upstream didn't answer"
+
+pub fn Loads.open(settings: Settings, most: u64) -> Loads needs { std.sys.Poll } fails { std.sys.IoError } {
+    // An upstream is always one from the settings, which can well be in the same network.
+    let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 64, max_idle_total: 256, max_stream_body_bytes: .Some(settings.max_page) }
+    let ms = settings.load_ms
+    Loads {
+        core: http.ClientReactorCore.open(config)?, config, most
+        time: http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+        wanted: Map.new(), loads: Vec.new_linear<Option<Load>>(), places: Map.new()
+    }
+}
+
+pub fn Loads.add(mut l: Loads, move f: Fetch) {
+    let which = (f.call, f.id)
+    l.queue.push(which)
+    let _ = l.wanted.put(which, move f)
+}
+
+/// Nobody waits for this one any more.
+pub fn Loads.forget(mut l: Loads, call: u64, id: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let _ = l.wanted.remove((call, id))
+    let slot = l.places.get((call, id)) ?? return
+    let load = l.take(slot) ?? return
+    let Load { gen, fetch: _, status: _, headers: _, body } = move load
+    match move body {
+        .Some(b) => l.close(move b, .Abort)
+        // It says that it's failed then, and nobody listens.
+        .None => { let _ = l.core.submit_cancel(http.ReactorTicket { slot, gen }, std.sys.Clock.now()) }
+    }
+}
+
+/// Ends a `wait` from another thread.
+pub fn Loads.waker(mut l: Loads) -> std.sys.Waker fails { std.sys.IoError } { l.core.waker(std.sys.WAKE_TOKEN)? }
+
+/// Waits until something happens, or somebody uses the waker, or for so long.
+pub fn Loads.wait(mut l: Loads, ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { std.sys.IoError } {
+    let _ = l.core.poll_once(.Some(ns))?
+}
+
+/// When `wait` has to end for what's going on here.
+pub fn Loads.next_deadline(l: Loads) -> Option<u64> { if l.core.has_events() { .Some(0) } else { l.core.next_deadline_ns() } }
+
+/// Goes on with all of them, and gives those that are done.
+pub fn Loads.turn(mut l: Loads) -> Vec<Page> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    while true {
+        // One that fails at once gives its slot to the next, so what's new is heard before another one starts.
+        while l.core.has_events() { for e in move l.core.take_events() { l.hear(move e) } }
+        if l.places.len() >= l.most || l.next >= l.queue.len() { break }
+        let which = l.queue[l.next]
+        l.next += 1
+        l.start(l.wanted.remove(which) ?? continue)
+    }
+    if l.next * 2 >= l.queue.len() && l.next > 0 {
+        l.queue = l.queue.view_of()[l.next..l.queue.len()].to_vec()
+        l.next = 0
+    }
+    std.mem.replace<Vec<Page>>(mut l.done, [])
+}
+
+pub fn Loads.shutdown(move l: Loads) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    for slot in 0..l.loads.len_linear() { l.settle(slot.to_u32(), .Abort, .Unit) }
+    let Loads { core, config: _, most: _, time: _, queue: _, next: _, wanted: _, loads, bytes: _, places: _, done: _ } = move l
+    for one in move loads { drop_load(move one) }
+    core.shutdown()
+}
+
+priv fn Loads.start(mut l: Loads, move f: Fetch) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let req = http.ClientRequest.new(f.method, f.url)
+    if f.method == .Post { req.body = .Text { data: f.body.clone() } }
+    req.timeout = l.time
+    let ticket = try {
+        let ready = l.config.prepare_request(move req, .None, f.addrs)?
+        l.core.submit_open(move ready, std.sys.Clock.now())?
+    } catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => {
+        l.end(f, failed(SILENT))
+        return
+    } }
+    while l.loads.len_linear() <= ticket.slot.to_u64() {
+        l.loads.push_linear(.None)
+        l.bytes.push([])
+    }
+    l.put(ticket.slot, Load { gen: ticket.gen, fetch: move f })
+}
+
+/// The place has to be empty.
+priv fn Loads.put(mut l: Loads, slot: u32, move load: Load) {
+    let _ = l.places.put((load.fetch.call, load.fetch.id), slot)
+    l.bytes[slot] = []
+    let old = std.mem.replace<Option<Load>>(mut l.loads[slot], .Some(move load))
+    drop_load(move old)
+}
+
+/// Only for what's not needed any more, and has no body that's still open.
+priv fn drop_load(move old: Option<Load>) {
+    if move old is .Some(load) {
+        let Load { gen: _, fetch: _, status: _, headers: _, body } = move load
+        if move body is .Some(b) { let _ = http.BodyHandle.unpack(http.next_client_issuer(), move b) }
+    }
+}
+
+priv fn Loads.take(mut l: Loads, slot: u32) -> Option<Load> {
+    if slot.to_u64() >= l.loads.len_linear() { return .None }
+    let load = std.mem.replace<Option<Load>>(mut l.loads[slot], .None)
+    if load is .Some(one) { let _ = l.places.remove((one.fetch.call, one.fetch.id)) }
+    load
+}
+
+priv fn Loads.end(mut l: Loads, f: Fetch, move value: heme.Value) { l.done.push(Page { call: f.call, id: f.id, value: move value }) }
+
+/// Is this still the one that `slot` was given for?
+priv fn Loads.is_there(l: Loads, slot: u32, gen: u32) -> bool {
+    if slot.to_u64() >= l.loads.len_linear() { return false }
+    if l.loads[slot] is .Some(one) { one.gen == gen } else { false }
+}
+
+priv fn Loads.close(mut l: Loads, move body: http.BodyHandle, mode: http.ClientReactorCore.CloseMode) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    // It can only be closed already.
+    let _ = l.core.submit_close(move body, mode, std.sys.Clock.now()) catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => return }
+}
+
+/// Ends the one at `slot` with this.
+priv fn Loads.settle(mut l: Loads, slot: u32, mode: http.ClientReactorCore.CloseMode, move value: heme.Value) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let load = l.take(slot) ?? return
+    let Load { gen: _, fetch, status: _, headers: _, body } = move load
+    if move body is .Some(b) { l.close(move b, mode) }
+    l.bytes[slot] = []
+    l.end(fetch, move value)
+}
+
+/// Asks for more of the one at `slot`.
+priv fn Loads.read(mut l: Loads, slot: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let is_ok = if l.loads[slot] is .Some(one) && one.body is .Some(b) { (try l.core.submit_read(b, READ, std.sys.Clock.now())) is .Ok(_) } else { false }
+    if !is_ok { l.settle(slot, .Abort, failed(SILENT)) }
+}
+
+priv fn Loads.hear(mut l: Loads, move e: http.ReactorEvent) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    match move e {
+        .Opened { slot, gen, response, .. } => {
+            let (status, headers, body) = http.OpenedResponse.into_parts(move response)
+            if !l.is_there(slot, gen) {
+                l.close(move body, .Abort)
+                return
+            }
+            let list: Vec<(str, heme.Value)> = []
+            for h in headers.entries() { list.push((std.text.ascii_lower_str(h.name), .Str(headers.get(h.name) ?? ""))) }
+            let old = l.take(slot) ?? {
+                l.close(move body, .Abort)
+                return
+            }
+            let Load { gen: _, fetch, status: _, headers: _, body: none } = move old
+            if move none is .Some(b) { l.close(move b, .Abort) }
+            l.put(slot, Load { gen, fetch, status, headers: move list, body: .Some(move body) })
+            l.read(slot)
+        }
+        .OpenFailed { slot, gen, retryable_stale, .. } => {
+            if !l.is_there(slot, gen) { return }
+            let load = l.take(slot) ?? return
+            let Load { gen: _, fetch, status: _, headers: _, body: none } = move load
+            if move none is .Some(b) { l.close(move b, .Abort) }
+            // The connection was one from before that the other side had closed.
+            if retryable_stale && fetch.tries == 0 { l.add(Fetch { tries: 1, ..fetch }) } else { l.end(fetch, failed(SILENT)) }
+        }
+        .ReadDone { slot, gen, chunk } => {
+            if !l.is_there(slot, gen) { return }
+            l.bytes[slot].push_bytes(chunk.data.view_of())
+            if !chunk.done { l.read(slot) }
+            else { l.settle(slot, .Graceful, if l.loads[slot] is .Some(one) { page_value(one, l.bytes[slot]) } else { failed(SILENT) }) }
+        }
+        .ReadFailed { slot, gen, .. } => { if l.is_there(slot, gen) { l.settle(slot, .Abort, failed(SILENT)) } }
+        .Closed { .. } => {}
+    }
+}
+
+priv fn failed(why: str) -> heme.Value { .Case { name: "Error", held: [.Str(why.clone())] } }
+
+priv fn page_value(l: Load, bytes: Vec<u8>) -> heme.Value {
+    let body = std.bytes.to_str(bytes.view_of()) catch { std.Malformed { .. } => return failed("the page isn't text") }
+    .Case { name: "Ok", held: [.Record([("status", .Int(l.status.to_i64())), ("headers", .Map(l.headers.clone())), ("body", .Str(body.clone()))])] }
+}

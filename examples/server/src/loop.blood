@@ -1,4 +1,4 @@
-/// A thread that runs scripts, thousands of them together, and those that load pages for them.
+/// A thread that runs scripts, thousands of them together, and loads pages for them.
 namespace server
 
 /// A request that's being answered.
@@ -6,7 +6,6 @@ priv struct Guest { conn: http.ConnId, call: u64, page: str, slot: u64 }
 
 /// What one loop knows. Nothing in here is for the others.
 priv struct Desk {
-    at: u64
     calls: heme_loop.Calls
     guests: Map<u64, Guest>
     /// When each guest has waited long enough, by its `slot`, and which guest that is.
@@ -16,38 +15,55 @@ priv struct Desk {
     version: u64 = 0
     /// The name of each route, and its number in `calls`.
     pages: Map<str, u32>
-    /// The pages to load that don't have a loader yet, in the order they came. One that isn't in `wanted` any more has been
-    /// given up.
-    queue: Vec<(u64, u64)> = []
-    next: u64 = 0
-    wanted: Map<(u64, u64), Fetch>
-    loading: u64 = 0
+    loads: Loads
+    /// Is there more in the box?
+    is_more: bool = false
 }
 
 /// Runs until the hall is closed.
-pub fn work(hall: Hall, at: u64) needs { heme.Natives, std.sys.Clock, std.sys.Stdio } {
+pub fn work(hall: Hall, at: u64, ready: std.sync.Channel<Option<std.sys.IoError>>) needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, tls.Tls } {
     let n = hall.boxes.len_linear()
+    let loads = Loads.open(hall.settings, std.num.max(hall.settings.loads / n, 1)) catch { e => {
+        let _ = ready.try_send(.Some(e))
+        return
+    } }
+    match (try loads.waker()) {
+        .Ok(waker) => {
+            let old = hall.bells[at].with { mut b => std.mem.replace<Option<std.sys.Waker>>(mut b, .Some(move waker)) }
+            if move old is .Some(w) { w.release() }
+            let _ = ready.try_send(.None)
+        }
+        .Err(e) => {
+            let _ = ready.try_send(.Some(e))
+            loads.shutdown()
+            return
+        }
+    }
     let room = heme_loop.Room { calls: hall.settings.requests, bytes: hall.settings.bytes / n }
-    let desk = Desk { at, calls: heme_loop.Calls.new(room), guests: Map.new(), ends: std.sys.TimerHeap.new(), pages: Map.new(), wanted: Map.new() }
-    let most = std.num.max(hall.settings.loaders / n, 1)
+    let desk = Desk { calls: heme_loop.Calls.new(room), guests: Map.new(), ends: std.sys.TimerHeap.new(), pages: Map.new(), loads: move loads }
     while true {
         let now = std.sys.Clock.now()
         for e in desk.calls.turn(now) { desk.hear(hall, e, now) }
-        desk.load(hall, most)
+        for p in move desk.loads.turn() { let _ = desk.calls.finish(p.call, p.id, .Ok(p.value), now) }
         desk.give_up(hall, now)
         let next = std.num.min(desk.calls.next_deadline() ?? now + 1000000000, desk.ends.next() ?? now + 1000000000)
-        let wait: u64 = if next > now { next - now } else { 0 }
+        next = std.num.min(next, desk.loads.next_deadline() ?? next)
+        let wait: u64 = if next > now && !desk.is_more { next - now } else { 0 }
         if hall.is_closed.load(.Acquire) { break }
+        // Whoever puts something in the box rings after that, so nothing can lie there unseen.
+        desk.loads.wait(wait) catch { std.sys.IoError { .. } => std.sys.Clock.sleep(std.time.millis(10)) }
         // The scripts have to have their turn as well, so it's not everything that's there.
-        for i in 0..64u64 { if !desk.take(hall, if i == 0 { wait } else { 0 }) { break } }
+        desk.is_more = false
+        for i in 0..64u64 {
+            match hall.boxes[at].try_recv() {
+                .Ok(mail) => desk.get(hall, move mail)
+                .Err(_) => break
+            }
+            desk.is_more = i == 63
+        }
     }
-}
-
-/// Does the next thing that comes in time, if there is one.
-priv fn Desk.take(mut d: Desk, hall: Hall, wait: u64) -> bool needs { heme.Natives, std.sys.Clock } {
-    let mail: Mail = match hall.boxes[d.at].recv_timeout(wait) { .Ok(m) => m, .Err(_) => return false }
-    d.get(hall, move mail)
-    true
+    let Desk { loads, .. } = move desk
+    loads.shutdown()
 }
 
 priv fn Desk.get(mut d: Desk, hall: Hall, move mail: Mail) needs { heme.Natives, std.sys.Clock } {
@@ -57,10 +73,6 @@ priv fn Desk.get(mut d: Desk, hall: Hall, move mail: Mail) needs { heme.Natives,
             let guest = d.leave(key) ?? return
             d.calls.cancel(guest.call)
             let _ = hall.waiting.fetch_sub(1, .AcqRel)
-        }
-        .Came { call, id, value } => {
-            d.loading -= 1
-            let _ = d.calls.finish(call, id, .Ok(move value), std.sys.Clock.now())
         }
     }
 }
@@ -126,9 +138,9 @@ priv fn Desk.renew(mut d: Desk, hall: Hall) {
 
 priv fn text_at(args: Vec<heme.Value>, i: u64) -> str { args[i].text() ?? "" }
 
-priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs { heme.Natives, std.sys.Stdio } {
+priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, tls.Tls } {
     match e {
-        .Gone { call, id } => { let _ = d.wanted.remove((call, id)) }
+        .Gone { call, id } => d.loads.forget(call, id)
         .Done { tag, answer, .. } => {
             let guest = d.leave(tag) ?? return
             let problem = match answer {
@@ -164,12 +176,9 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
                 }
                 _ => match hall.target(text_at(args, 0), text_at(args, 1)) {
                     .Err(why) => failed(why)
-                    .Ok(url) => {
+                    .Ok((url, addrs)) => {
                         let is_post = name == "Http.post"
-                        d.queue.push((call, id))
-                        let _ = d.wanted.put((call, id), Fetch {
-                            loop_at: d.at, call, id, method: if is_post { .Post } else { .Get }, url: url.clone(), body: if is_post { text_at(args, 2) } else { "" }
-                        })
+                        d.loads.add(Fetch { call, id, method: if is_post { .Post } else { .Get }, url: url.clone(), addrs: addrs.clone(), body: if is_post { text_at(args, 2) } else { "" } })
                         return
                     }
                 }
@@ -180,52 +189,12 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
 }
 
 /// The address of a page. A script has the name of an upstream and a path, and can't get anywhere else with these.
-priv fn Hall.target(hall: Hall, name: str, path: str) -> Result<str, str> {
+priv fn Hall.target(hall: Hall, name: str, path: str) -> Result<(str, Vec<str>), str> {
     if !path.starts_with("/") { return .Err("`$path` has to begin with /") }
     for i in 0..path.len() {
         let b = path.byte(i)
         if b <= 32 || b >= 127 { return .Err("`$path` has something in it that can't be in an address") }
     }
-    for u in hall.settings.upstreams { if u.name == name { return .Ok("${u.url}$path") } }
+    for u in hall.settings.upstreams { if u.name == name { return .Ok(("${u.url}$path", hall.addrs.with { mut a => a.get(name) ?? [] })) } }
     .Err("there's no upstream `$name`")
-}
-
-/// Hands out what there is to load, but not more than `most` at once, so that each loop has its share of the loaders.
-priv fn Desk.load(mut d: Desk, hall: Hall, most: u64) {
-    while d.loading < most && d.next < d.queue.len() {
-        let which = d.queue[d.next]
-        d.next += 1
-        let fetch = d.wanted.remove(which) ?? continue
-        if hall.fetches.try_send(move fetch) is .Ok(_) { d.loading += 1 }
-    }
-    if d.next * 2 >= d.queue.len() && d.next > 0 {
-        d.queue = d.queue.view_of()[d.next..d.queue.len()].to_vec()
-        d.next = 0
-    }
-}
-
-/// Loads pages, one at a time.
-pub fn load(hall: Hall) needs { http.Client } {
-    while true {
-        let f = hall.fetches.recv() catch { std.sync.ChannelClosed { .. } => return }
-        let req = http.ClientRequest.new(f.method, f.url)
-        if f.method == .Post { req.body = .Text { data: f.body.clone() } }
-        req.timeout = http.ClientTimeout { connect_ms: hall.settings.load_ms, headers_ms: hall.settings.load_ms, total_ms: hall.settings.load_ms, idle_ms: hall.settings.load_ms }
-        req.max_response_bytes = hall.settings.max_page
-        let value = match (try http.Client.execute(req)) {
-            // Where it is doesn't have to be known to a script.
-            .Err(_) => failed("the upstream didn't answer")
-            .Ok(r) => page_value(r)
-        }
-        let _ = hall.boxes[f.loop_at].try_send(.Came { call: f.call, id: f.id, value: move value })
-    }
-}
-
-priv fn failed(why: str) -> heme.Value { .Case { name: "Error", held: [.Str(why.clone())] } }
-
-priv fn page_value(r: http.ClientResponse) -> heme.Value {
-    let body = std.bytes.to_str(r.body.view_of()) catch { std.Malformed { .. } => return failed("the page isn't text") }
-    let headers: Vec<(str, heme.Value)> = []
-    for h in r.headers.entries() { headers.push((std.text.ascii_lower_str(h.name), .Str(r.headers.get(h.name) ?? ""))) }
-    .Case { name: "Ok", held: [.Record([("status", .Int(r.status.to_i64())), ("headers", .Map(move headers)), ("body", .Str(move body))])] }
 }

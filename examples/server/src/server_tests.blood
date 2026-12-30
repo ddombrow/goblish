@@ -60,7 +60,7 @@ priv fn Notes.until(mut n: Notes, hall: Hall, many: u64) needs { std.sys.Clock }
 
 /// Runs a server with these routes besides those in `routes`, and what's to be done with it. Gives what's wrong.
 priv fn with_server(settings: Settings, extra: [(str, str)], run: |mut Notes, Hall, u16| -> ()) -> Vec<str>
-    needs { heme.Natives, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    needs { heme.Natives, http.HostLookup, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError, std.Malformed } {
     let n = Notes {}
     let r = match Routes.new(std.sys.Fs.read_text("web.heme")?) { .Ok(r) => r.clone(), .Err(why) => return [why.clone()] }
     for line in r.look("routes") { n.is(line, "/${line[1..line.len()]}") }
@@ -84,13 +84,11 @@ priv fn with_server(settings: Settings, extra: [(str, str)], run: |mut Notes, Ha
     n.bad
 }
 
-priv const NEAR: http.ClientReactorConfig = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-
 test "routes answer, wait, load pages and share a cache" {
     let echo = "let handle r = Web.text $\"{r.method} {r.path} {Map.get \"q\" r.query |> Option.default \"-\"} {Map.get \"x-a\" r.headers |> Option.default \"-\"} {r.body}\""
     let away = "let show r = match r with Ok p -> $\"{p.status} {p.body}\" | Error why -> why\nlet handle r = Web.text (Str.join \"; \" [show (Http.get \"self\" \"/echo?q=1\"), show (Http.post \"self\" \"/echo\" \"hi\"), show (Http.get \"self\" \"/nowhere\"), show (Http.get \"other\" \"/\"), show (Http.get \"self\" \"@evil.example/\"), show (Http.get \"self\" \"/ HTTP/1.1\")])"
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(NEAR) } {
-        let bad = with_server(Settings { loops: 2, loaders: 4 }, [("echo", echo), ("away", away), ("index", "let handle _ = Web.text \"home\"")]) { mut n, _hall, port =>
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled } {
+        let bad = with_server(Settings { loops: 2, loads: 4 }, [("echo", echo), ("away", away), ("index", "let handle _ = Web.text \"home\"")]) { mut n, _hall, port =>
             n.is(ask(port, "/"), ("200", "home"))
             n.is(ask(port, "/index").0, "404")
             n.is(ask(port, "/nowhere"), ("404", "there's nothing here\n"))
@@ -119,8 +117,8 @@ test "what's wrong with one request is no trouble for the others" {
         ("odd", "let handle _ = Web.error 99 \"\"")
         ("split", "let handle _ = Web.text \"x\" |> Web.header \"x-a\" \"1\\r\\nx-b: 2\" |> Web.header \"Content-Length\" \"5000\" |> Web.header \"x-c\" \"3\"")
     ]
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(NEAR) } {
-        let bad = with_server(Settings { loops: 1, loaders: 1 }, extra) { mut n, _hall, port =>
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled } {
+        let bad = with_server(Settings { loops: 1, loads: 1 }, extra) { mut n, _hall, port =>
             scope {
                 let slow = fork { ask(port, "/slow?ms=300") }
                 for name in ["endless", "asking", "big", "odd"] { n.is(ask(port, "/$name"), ("500", "this page is broken\n")) }
@@ -135,8 +133,8 @@ test "what's wrong with one request is no trouble for the others" {
 }
 
 test "someone who goes away isn't waited for, too many get a 503, and nobody waits forever" {
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(NEAR) } {
-        let bad = with_server(Settings { requests: 3, loops: 2, loaders: 1, answer_ms: 1500 }, []) { mut n, hall, port =>
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled } {
+        let bad = with_server(Settings { requests: 3, loops: 2, loads: 1, answer_ms: 1500 }, []) { mut n, hall, port =>
             let is_ok = try {
                 let from = std.sys.Clock.now()
                 let a = send(port, "/slow?ms=60000", "", "")?
@@ -245,4 +243,33 @@ test "the cache does what a simple one does" (seed: u64) {
         model.push((key.clone(), text.clone(), ends))
     }
     assert c.used <= 2000 && c.places.len() == model.len()
+}
+
+test "pages of any size are loaded, a few at a time or many, and given up with whoever wanted them" {
+    let big = "let rec grow n (s: Str) = if n = 0 then s else grow (n - 1) (s + s)\nlet handle r = Web.text (grow (Map.get \"n\" r.query |> Option.bind Int.parse |> Option.default 0) \"0123456789abcdef\")"
+    let size = "let handle r = match Http.get \"self\" (Map.get \"path\" r.query |> Option.default \"/\") with Ok p -> Web.text $\"{Str.len p.body}\" | Error why -> Web.error 502 why"
+    let race = "let handle r = match Task.timeout 50 (fun () -> Http.get \"self\" \"/slow?ms=60000\") with Some _ -> Web.text \"some\" | None -> Web.text \"none\""
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled } {
+        for loads in [1u64, 400] {
+            let bad = with_server(Settings { loops: 1, loads, max_page: 1000000, answer_ms: 3000 }, [("big", big.clone()), ("size", size.clone()), ("race", race.clone())]) { mut n, hall, port =>
+                n.is(ask(port, "/size?path=/big?n=0"), ("200", "16"))
+                // Many reads, and one that's larger than it can be.
+                n.is(ask(port, "/size?path=/big?n=15"), ("200", "524288"))
+                n.is(ask(port, "/size?path=/big?n=16"), ("502", "the upstream didn't answer\n"))
+                let is_ok = try {
+                    let fds = Vec.new_linear<std.os.Fd>()
+                    defer { for fd in move fds { std.sys.Net.close_quiet(move fd) } }
+                    for _i in 0..100u64 { fds.push_linear(send(port, "/size?path=/big?n=3", "", "")?) }
+                    for i in 0..100u64 { n.is(answered(all_of(fds[i])?), ("200", "128")) }
+                    true
+                } catch { std.sys.IoError { .. } => false }
+                n.is(is_ok, true)
+                // If this one kept its place, nothing else could be loaded with only one.
+                n.is(ask(port, "/race"), ("200", "none"))
+                n.is(ask(port, "/size?path=/big?n=1"), ("200", "32"))
+                n.until(hall, 0)
+            }?
+            assert std.text.join(bad, "\n") == ""
+        }
+    }
 }
