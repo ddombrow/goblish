@@ -16,6 +16,9 @@ pub struct Settings {
     /// For all that wait together, and for the cache.
     pub bytes: u64 = 1073741824
     pub cache_bytes: u64 = 67108864
+    /// How long a request can take, whatever it waits for. Someone who has gone often can't be told from someone who only
+    /// has nothing more to say, so this is what ends those.
+    pub answer_ms: u64 = 30000
     /// How long it takes to give up on an upstream.
     pub load_ms: u64 = 10000
     pub max_page: u64 = 4194304
@@ -25,7 +28,7 @@ pub struct Settings {
 priv enum Mail {
     /// `key` is the number of the request, as connections are used again.
     Asked { key: u64, conn: http.ConnId, req: http.Request }
-    /// Whoever asked has gone.
+    /// Whoever asked has gone for certain.
     Left { key: u64 }
     /// A page was loaded.
     Came { call: u64, id: u64, value: heme.Value }

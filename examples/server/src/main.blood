@@ -54,6 +54,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict }
             let at = std.text.find(arg, "=") ?? 0
             if at > 0 {
                 let (name, url) = (arg[0..at].clone(), arg[at + 1..arg.len()].clone())
+                if !url.starts_with("http://") {
+                    std.sys.Stdio.eprintln("$name: `$url` has to begin with http://, as there's no TLS here")
+                    return 1
+                }
                 settings.upstreams.push(Upstream { name: name.clone(), url: std.text.strip_suffix(url, "/") ?? url.clone() }) }
             else { port = std.num.parse_u64(arg) ?? 8080 }
         }
@@ -70,7 +74,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict }
         defer std.sys.Net.close_quiet(move listener)
         std.sys.Stdio.eprintln("http://localhost:$port/hello")
         let is_over = std.sync.Atomic.new(false)
-        provide { heme.Natives.None, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        provide { heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
             serve(hall, listener, "routes", is_over)?
         }
     }

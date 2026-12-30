@@ -18,7 +18,8 @@ pub layer Site(hall: Hall): http.Exchange {
         http.Outcome.Reply(http.Response.text(405, "this can't be done here\n"))
     }
 
-    /// Whoever asked has their answer, or has gone. `http` calls that `Closed` or not, but a loop knows better if it's done.
+    /// Whoever asked has their answer, which is `Closed`, or has gone. That's known if the connection is reset. If it's only
+    /// closed on their side, they may still want the answer.
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
         if reason != http.StreamCloseReason.Closed { hall.post(meta.request_id, .Left { key: meta.request_id }) }
     }

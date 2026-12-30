@@ -2,13 +2,17 @@
 namespace server
 
 /// A request that's being answered.
-priv struct Guest { conn: http.ConnId, call: u64, page: str }
+priv struct Guest { conn: http.ConnId, call: u64, page: str, slot: u64 }
 
 /// What one loop knows. Nothing in here is for the others.
 priv struct Desk {
     at: u64
     calls: heme_loop.Calls
     guests: Map<u64, Guest>
+    /// When each guest has waited long enough, by its `slot`, and which guest that is.
+    ends: std.sys.TimerHeap
+    slots: Vec<u64> = []
+    free: Vec<u64> = []
     version: u64 = 0
     /// The name of each route, and its number in `calls`.
     pages: Map<str, u32>
@@ -24,13 +28,15 @@ priv struct Desk {
 pub fn work(hall: Hall, at: u64) needs { heme.Natives, std.sys.Clock, std.sys.Stdio } {
     let n = hall.boxes.len_linear()
     let room = heme_loop.Room { calls: hall.settings.requests, bytes: hall.settings.bytes / n }
-    let desk = Desk { at, calls: heme_loop.Calls.new(room), guests: Map.new(), pages: Map.new(), wanted: Map.new() }
+    let desk = Desk { at, calls: heme_loop.Calls.new(room), guests: Map.new(), ends: std.sys.TimerHeap.new(), pages: Map.new(), wanted: Map.new() }
     let most = std.num.max(hall.settings.loaders / n, 1)
     while true {
         let now = std.sys.Clock.now()
         for e in desk.calls.turn(now) { desk.hear(hall, e, now) }
         desk.load(hall, most)
-        let wait: u64 = if desk.calls.next_deadline() is .Some(t) { if t > now { t - now } else { 0 } } else { 1000000000 }
+        desk.give_up(hall, now)
+        let next = std.num.min(desk.calls.next_deadline() ?? now + 1000000000, desk.ends.next() ?? now + 1000000000)
+        let wait: u64 = if next > now { next - now } else { 0 }
         if hall.is_closed.load(.Acquire) { break }
         // The scripts have to have their turn as well, so it's not everything that's there.
         for i in 0..64u64 { if !desk.take(hall, if i == 0 { wait } else { 0 }) { break } }
@@ -48,7 +54,7 @@ priv fn Desk.get(mut d: Desk, hall: Hall, move mail: Mail) needs { heme.Natives,
     match move mail {
         .Asked { key, conn, req } => d.begin(hall, key, conn, req)
         .Left { key } => {
-            let guest = d.guests.remove(key) ?? return
+            let guest = d.leave(key) ?? return
             d.calls.cancel(guest.call)
             let _ = hall.waiting.fetch_sub(1, .AcqRel)
         }
@@ -81,7 +87,30 @@ priv fn Desk.begin(mut d: Desk, hall: Hall, key: u64, conn: http.ConnId, req: ht
         hall.answer(conn, http.Response.text(503, "there's too much to do\n"))
         return
     }
-    let _ = d.guests.put(key, Guest { conn, call, page: move page })
+    let slot = d.free.pop() ?? {
+        d.slots.push(key)
+        d.slots.len() - 1
+    }
+    d.slots[slot] = key
+    d.ends.set(slot, .Some(std.sys.Clock.now() + hall.settings.answer_ms * 1000000))
+    let _ = d.guests.put(key, Guest { conn, call, page: move page, slot })
+}
+
+/// Forgets a guest, if it's still there.
+priv fn Desk.leave(mut d: Desk, key: u64) -> Option<Guest> {
+    let guest = d.guests.remove(key) ?? return .None
+    d.ends.set(guest.slot, .None)
+    d.free.push(guest.slot)
+    .Some(guest)
+}
+
+/// Answers those that have waited for too long.
+priv fn Desk.give_up(mut d: Desk, hall: Hall, now: u64) {
+    while d.ends.pop_due(now) is .Some(slot) {
+        let guest = d.leave(d.slots[slot]) ?? continue
+        d.calls.cancel(guest.call)
+        hall.answer(guest.conn, http.Response.text(504, "this took too long\n"))
+    }
 }
 
 /// Gets the routes if they've changed. Requests that have begun go on with what they had.
@@ -101,7 +130,7 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
     match e {
         .Gone { call, id } => { let _ = d.wanted.remove((call, id)) }
         .Done { tag, answer, .. } => {
-            let guest = d.guests.remove(tag) ?? return
+            let guest = d.leave(tag) ?? return
             let problem = match answer {
                 .Ok(a) => match response(a.value) {
                     .Ok(r) => {

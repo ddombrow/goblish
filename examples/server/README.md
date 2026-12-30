@@ -45,6 +45,9 @@ Measured on a computer with 12 threads, with the client on it as well:
 
 - **Load more than 64 pages at once.** Blood's HTTP client needs a thread for each. More wait for their turn, and one that was
   given up keeps its thread until the upstream answers, for at most ten seconds.
+- **Notice everyone who leaves.** A connection that's reset ends its request at once. One that's only closed on the other side
+  can't be told from someone who has said everything and waits for the answer, so that goes on, for at most 30 seconds. That's
+  also when anyone who still waits gets a 504.
 - Interrupt a script that works: it holds up others on its thread until it has used up its `max_steps`, some milliseconds.
 - TLS, WebSockets, and bodies that come bit by bit. It only listens on `localhost`: it's an example, and belongs behind something
   that's made for the internet.

@@ -89,7 +89,7 @@ priv const NEAR: http.ClientReactorConfig = http.ClientReactorConfig { allow_htt
 test "routes answer, wait, load pages and share a cache" {
     let echo = "let handle r = Web.text $\"{r.method} {r.path} {Map.get \"q\" r.query |> Option.default \"-\"} {Map.get \"x-a\" r.headers |> Option.default \"-\"} {r.body}\""
     let away = "let show r = match r with Ok p -> $\"{p.status} {p.body}\" | Error why -> why\nlet handle r = Web.text (Str.join \"; \" [show (Http.get \"self\" \"/echo?q=1\"), show (Http.post \"self\" \"/echo\" \"hi\"), show (Http.get \"self\" \"/nowhere\"), show (Http.get \"other\" \"/\"), show (Http.get \"self\" \"@evil.example/\"), show (Http.get \"self\" \"/ HTTP/1.1\")])"
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, http.Client.Reactor(NEAR) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(NEAR) } {
         let bad = with_server(Settings { loops: 2, loaders: 4 }, [("echo", echo), ("away", away), ("index", "let handle _ = Web.text \"home\"")]) { mut n, _hall, port =>
             n.is(ask(port, "/"), ("200", "home"))
             n.is(ask(port, "/index").0, "404")
@@ -119,7 +119,7 @@ test "what's wrong with one request is no trouble for the others" {
         ("odd", "let handle _ = Web.error 99 \"\"")
         ("split", "let handle _ = Web.text \"x\" |> Web.header \"x-a\" \"1\\r\\nx-b: 2\" |> Web.header \"Content-Length\" \"5000\" |> Web.header \"x-c\" \"3\"")
     ]
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, http.Client.Reactor(NEAR) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(NEAR) } {
         let bad = with_server(Settings { loops: 1, loaders: 1 }, extra) { mut n, _hall, port =>
             scope {
                 let slow = fork { ask(port, "/slow?ms=300") }
@@ -134,20 +134,31 @@ test "what's wrong with one request is no trouble for the others" {
     }
 }
 
-test "someone who goes away isn't waited for, and too many get a 503" {
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, http.Client.Reactor(NEAR) } {
-        let bad = with_server(Settings { requests: 3, loops: 2, loaders: 1 }, []) { mut n, hall, port =>
+test "someone who goes away isn't waited for, too many get a 503, and nobody waits forever" {
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, http.DnsLookup, tls.Disabled, http.Client.Reactor(NEAR) } {
+        let bad = with_server(Settings { requests: 3, loops: 2, loaders: 1, answer_ms: 1500 }, []) { mut n, hall, port =>
             let is_ok = try {
+                let from = std.sys.Clock.now()
                 let a = send(port, "/slow?ms=60000", "", "")?
                 defer std.sys.Net.close_quiet(move a)
-                let b = send(port, "/slow?ms=60000", "", "")?
-                defer std.sys.Net.close_quiet(move b)
-                let c = send(port, "/slow?ms=60000", "", "")?
-                n.until(hall, 3)
-                n.is(ask(port, "/hello").0, "503")
-                std.sys.Net.close_quiet(move c)
-                n.until(hall, 2)
-                n.is(ask(port, "/hello").0, "200")
+                {
+                    // This one closes and could still want its answer.
+                    let b = send(port, "/slow?ms=60000", "", "")?
+                    defer std.sys.Net.close_quiet(move b)
+                    {
+                        // And this one without having read its first answer. That resets the connection, so it's certain.
+                        let gone = dial(port)?
+                        defer std.sys.Net.close_quiet(move gone)
+                        std.sys.Net.send(gone, "GET /hello HTTP/1.1\r\nHost: x\r\n\r\nGET /slow?ms=60000 HTTP/1.1\r\nHost: x\r\n\r\n")?
+                        n.until(hall, 3)
+                        n.is(ask(port, "/hello").0, "503")
+                    }
+                    n.until(hall, 2)
+                    n.is(std.sys.Clock.now() - from < 1000000000, true)
+                    n.is(ask(port, "/hello").0, "200")
+                }
+                n.is(answered(all_of(a)?), ("504", "this took too long\n"))
+                n.is(std.sys.Clock.now() - from >= 1500000000, true)
                 true
             } catch { std.sys.IoError { .. } => false }
             n.is(is_ok, true)
