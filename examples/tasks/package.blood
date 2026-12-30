@@ -2,6 +2,6 @@
 Package {
     name: "tasks"
     src: "src"
-    deps: [Dep { name: "heme", source: .Path { path: "../.." } }, Dep { name: "heme_tasks", source: .Path { path: "../../tasks" } }]
+    deps: [Dep { name: "heme", source: .Path { path: "../../heme" } }, Dep { name: "heme_tasks", source: .Path { path: "../../tasks" }, caps: [.Clock, .Scheduler] }]
     entry: "tasks.main"
 }

@@ -2,6 +2,6 @@
 Package {
     name: "hello"
     src: "src"
-    deps: [Dep { name: "heme", source: .Path { path: "../.." } }]
+    deps: [Dep { name: "heme", source: .Path { path: "../../heme" } }]
     entry: "hello.main"
 }

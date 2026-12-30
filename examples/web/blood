@@ -9,7 +9,7 @@ root=$(cd "$here/../.." && pwd)
 stage="$here/.blood/stage"
 rm -rf "$stage/src" "$stage/heme" "$stage"/*.heme
 mkdir -p "$stage/heme"
-cp -R "$root/src" "$root/package.blood" "$stage/heme/"
+cp -R "$root/heme/src" "$root/heme/package.blood" "$stage/heme/"
 cp -R "$here/src" "$here/package.blood" "$here"/*.heme "$stage/"
 cp "$here/stage.blood" "$stage/workspace.blood"
 cd "$stage"

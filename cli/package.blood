@@ -2,6 +2,6 @@
 Package {
     name: "heme_cli"
     src: "src"
-    deps: [Dep { name: "heme", source: .Path { path: ".." } }]
+    deps: [Dep { name: "heme", source: .Path { path: "../heme" } }]
     entry: "heme_cli.main"
 }

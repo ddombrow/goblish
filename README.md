@@ -20,6 +20,22 @@ let total shapes = shapes |> List.map area |> List.sum
 - **Bounded.** Every call has a limit for steps and for memory. A script that never ends is a failure like any other.
 - **Small.** All of it is Blood, with no C and no dependencies other than Blood's `std`.
 
+## Pin a version
+
+In `package.blood` of a program, or with `blood pkg add github:ddombrow/heme@v0.1.0 --path heme`:
+
+```blood
+deps: [
+    Dep { name: "heme", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.1.0", path: "heme" }, caps: [] }
+    // Only for scripts that wait for several things at once
+    Dep { name: "heme_tasks", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.1.0", path: "tasks" }, caps: [.Clock, .Scheduler] }
+]
+```
+
+Then `blood pkg lock` writes the commit and a hash of it to `package.lock`. To go to another version, change `tag` and do that
+again. `caps: []` means that Heme itself can't reach anything. [CHANGELOG.md](CHANGELOG.md) says what's in each version, which
+Blood it's for, and what to change.
+
 ## In a program
 
 ```blood
@@ -196,7 +212,10 @@ tools/get-blood.sh                                 # the Blood compiler for this
 
 ## Working on it
 
-`./blood check`, `./blood test`, and `./blood lint`, and the same in `examples/web`.
+`tools/check.sh` does all of this: `./blood check`, `./blood test`, `./blood lint`, and the tests of `examples/web`.
+
+For a new version, write its part of `CHANGELOG.md` and run `tools/release.sh 0.2.0`. That tries everything and pushes a tag,
+and GitHub makes the release after trying it as a project that pins it. A version doesn't change after that.
 
 ## License
 

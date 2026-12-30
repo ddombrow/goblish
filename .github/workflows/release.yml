@@ -1,0 +1,27 @@
+# Makes a release when tools/release.sh has pushed a tag, once that has been tried as a project that pins it would use it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/check_version.sh "${GITHUB_REF_NAME#v}"
+      - run: test -n "$(tools/notes.sh "${GITHUB_REF_NAME#v}")"
+      - run: tools/get-blood.sh
+      - run: tools/check.sh
+      - run: tools/check_pin.sh "$GITHUB_REF_NAME"
+      - run: tools/notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Heme ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
