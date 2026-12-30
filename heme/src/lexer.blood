@@ -125,7 +125,7 @@ priv fn key_of(word: str) -> Option<Key> {
         // The second is for those who know F#.
         "mut" | "mutable" => .Some(.Mut)
         "and" => .Some(.And)
-        "fun" => .Some(.Fun)
+        "fun" | "fn" => .Some(.Fun)
         "function" => .Some(.Function)
         "if" => .Some(.If)
         "then" => .Some(.Then)

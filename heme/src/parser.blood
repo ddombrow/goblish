@@ -772,6 +772,15 @@ priv fn Parser.text(mut p: Parser) -> u32 fails { Stop } {
 priv fn Parser.function(mut p: Parser) -> u32 fails { Stop } {
     let from = p.raw().span
     p.at += 1
+    if p.at_sym(.Bar) {
+        p.at -= 1
+        return p.cases()?
+    }
+    p.lambda(from)?
+}
+
+/// What comes after `fun`.
+priv fn Parser.lambda(mut p: Parser, from: Span) -> u32 fails { Stop } {
     let params: Vec<u32> = []
     while p.starts_pattern() { params.push(p.pattern_atom()?) }
     if params.len() == 0 { p.expected<()>("a parameter after `fun`", "a function of nothing is `fun () -> ...`")? }
@@ -804,10 +813,18 @@ priv fn Parser.match_expr(mut p: Parser) -> u32 fails { Stop } {
     p.expr_at(from, .Match { subject, arms })?
 }
 
-/// `function | A -> x | B -> y`
+/// `function | A -> x | B -> y`, also with `fun`. Without the first `|` they differ: what comes after `fun x -> x` is another
+/// case of the match around it, and after `function x -> x` it's one of this.
 priv fn Parser.cases(mut p: Parser) -> u32 fails { Stop } {
     let from = p.raw().span
     p.at += 1
+    if p.peek() is .Lower(_) | .Sym(.Under) {
+        // More than one parameter is only for `fun`.
+        p.at += 1
+        let is_fun = p.starts_pattern()
+        p.at -= 1
+        if is_fun { return p.lambda(from)? }
+    }
     // Nothing in a script can be called that.
     let name = p.name("the argument")
     let subject = p.expr_at(from, .Var(Name { name }))?

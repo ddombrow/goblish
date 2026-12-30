@@ -284,6 +284,15 @@ test "ranges, functions of cases, and operators as functions" {
     assert one("a :: b @ c = d") == "((List.append (a :: b) c) = d)"
     assert one("function A -> 1 | B x -> x") == "(fun the argument -> (match the argument [A -> 1] [(B x) -> x]))"
     assert dump("let f =\n    function\n    | [] -> 0\n    | x :: _ ->\n        match x with\n        | 1 -> 2\n        | _ -> 3\nlet y = 1") == "f = (fun the argument -> (match the argument [[] -> 0] [(x :: _) -> (match x [1 -> 2] [_ -> 3])]))\ny = 1"
+    // `fn`, `fun` and `function` are the same, wherever that's clear.
+    for word in ["fn", "fun", "function"] {
+        assert one("$word x y -> x") == "(fun x y -> x)"
+        assert one("$word _ (a, b) -> a") == "(fun _ (a, b) -> a)"
+        assert one("$word | A -> 1 | B x -> x") == one("function A -> 1 | B x -> x")
+        assert one("$word\n    | A -> 1\n    | B -> 2") == one("function A -> 1 | B -> 2")
+    }
+    assert one("match a with A -> fn x -> x | B -> b") == "(match a [A -> (fun x -> x)] [B -> b])"
+    assert one("match a with A -> function x -> x | B -> b") == "(match a [A -> ${one("function x -> x | B -> b")}])"
     assert one("(+)") == "(fun the left side the right side -> (the left side + the right side))"
     assert one("(- 1)") == "-1"
     for (src, hint) in [
