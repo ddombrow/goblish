@@ -5,5 +5,5 @@ cd "$(dirname "$0")/.."
 ./blood check
 ./blood lint
 ./blood test
-./blood test --release
+./blood test --release --skip-tag vm
 (cd examples/web && ./blood test -k web.)

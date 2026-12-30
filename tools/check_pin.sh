@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes a new project that pins Heme, as another repository would, and runs a script in it with both packages.
 #
-#     tools/check_pin.sh             the last commit here
+#     tools/check_pin.sh             what's here, also if it isn't committed
 #     tools/check_pin.sh v0.1.0      that version on GitHub
 set -eu
 cd "$(dirname "$0")/.."
@@ -9,8 +9,12 @@ root=$(pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if [ $# -gt 0 ]; then url=https://github.com/ddombrow/heme.git tag=$1; else
-    # From a copy, as it needs a tag.
+    # From a copy, as it needs a commit and a tag.
     git clone -q "$root" "$tmp/heme"
+    if ! git diff --quiet HEAD; then
+        git diff --binary HEAD | git -C "$tmp/heme" apply --index
+        git -C "$tmp/heme" -c user.name=check -c user.email=check@localhost commit -qm "What's here"
+    fi
     git -C "$tmp/heme" tag -f v0.0.0-check >/dev/null
     url=file://$tmp/heme tag=v0.0.0-check
     export BLOOD_PKG_ALLOW_LOCAL=1

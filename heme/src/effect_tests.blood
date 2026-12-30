@@ -360,3 +360,18 @@ test "waiting changes nothing else" (seed: u64) {
         }
     }
 }
+
+test "who has to be pure" {
+    let h = Host.new()
+    h.expect("run", "(Int => Int) => Int")?
+    // The script may have effects, but what it's given can have some too.
+    assert problem_in(h, "type P = { f: Int -> Int }\nlet run g =\n    let p = { f = g }\n    p.f 1") == "`run` is `(Int -> Int) -> Int`, but it has to be `(Int => Int) => Int`"
+    assert problem_in(h, "let run g = g 1") == ""
+}
+
+test "a module `Core` of the host" {
+    let h = Host.new()
+    assert h.module("Core", "let one = 1").len() == 0
+    h.tasks()
+    assert problem_in(h, "let x = Core.one") == ""
+}

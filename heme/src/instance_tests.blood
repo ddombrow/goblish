@@ -64,7 +64,7 @@ test "what's kept has to be of the right type" {
         assert said(mut one, "use_a", [.Kept("a")]) == "2"
         assert said(mut one, "use_b", [.Kept("b")]) == "2"
         assert said(mut one, "use_a", [.Kept("b")]) == "in `argument 1 of use_a`: what's kept as `b` is a `B`, but this has to be a `A`"
-        for name in ["functions", "boxed", "other", "nothing"] { assert kept(mut one, "x", name, []) == "what `$name` gives can't be kept, as its type isn't fixed" }
+        for name in ["functions", "boxed", "other", "nothing"] { assert kept(mut one, "x", name, []) == "what `$name` gives can't be kept: its type isn't fixed, or it has a function that isn't in a record or union that says its type" }
         assert !one.has("x")
         // Only what's in an instance can be given to it.
         assert called(one.program, "use_a", [.Kept("a")]) == "misuse: in `argument 1 of use_a`: nothing is kept as `a`"

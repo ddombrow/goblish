@@ -103,6 +103,7 @@ pub fn Host.effect(mut h: Host, name: str, signature: str) fails { heme.syntax.D
 /// which is an effect like those that are added with `effect`: it's `Unit`, after as many milliseconds as its argument says.
 pub fn Host.tasks(mut h: Host) {
     if h.env.value_ids.contains("Task.sleep") { return }
+    let has_core = h.env.modules.contains("Core")
     h.effect("Task.sleep", "Int => Unit") ?? ()
     let core: Vec<str> = []
     for (name, signature, how) in TOGETHER {
@@ -114,9 +115,9 @@ pub fn Host.tasks(mut h: Host) {
     let checked = heme.check.check_library(h.env, "Task", TASKS)
     let homes = h.take_code(checked) ?? []
     for name in core { let _ = h.env.value_ids.remove(name) }
-    // Only for the module itself.
+    // Only for the module itself, unless the host has a `Core` of its own.
     let shown: Vec<str> = []
-    for m in h.env.modules { if m != "Core" { shown.push(m.clone()) } }
+    for m in h.env.modules { if has_core || m != "Core" { shown.push(m.clone()) } }
     h.env.modules = move shown
     for (name, signature) in TASK_TYPES {
         h.env.add_native("Task.$name", signature) ?? continue
@@ -157,6 +158,7 @@ priv fn problem(message: str, hint: str) -> heme.syntax.Diagnostic {
 /// of functions, as the driver can use it.
 pub fn Host.expect(mut h: Host, name: str, signature: str) fails { heme.syntax.Diagnostic } {
     let modules = h.env.modules.len()
+    h.env.refill()
     let full = "Script.$name"
     let id = h.env.add_native(full, signature)?
     // Only the driver sees it.
@@ -230,7 +232,10 @@ pub fn Host.compile(h: Host, src: str) -> Result<Program, Vec<heme.syntax.Diagno
         let is = k.env.show(k.binders[binder].ty, mut names)
         let mine = k.env.instantiate(k.binders[binder].ty, 1)
         let clash = k.env.unify(mine, want)
-        if clash is .Some(.Effect(e)) {
+        // What it does itself, and not what it wants from the functions it's given.
+        let (early, last) = k.env.effects(k.binders[binder].ty)
+        let (may_early, may_last) = k.env.effects(want)
+        if clash is .Some(.Effect(e)) && (early > may_early || (last && !may_last)) {
             let why = match k.env.nodes[k.env.find(e)] {
                 .Effect(at) if at != heme.check.NONE && at.to_u64() >= h.env.causes.len() => "uses ${k.env.causes[at].name} in line ${k.env.causes[at].line}"
                 _ => "has effects"

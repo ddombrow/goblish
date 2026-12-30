@@ -157,3 +157,59 @@ test "every answer gets where it belongs" (seed: u64) {
         std.sync.Shared.release_mutex(move counts)
     }
 }
+
+@timeout(ms: 6000)
+test "what was stopped gives its place to the next" {
+    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
+        provide { Slow(counts) } {
+            let (said, ms, c) = timed(counts, "let x () = (Task.timeout 50 (fun () -> Net.wait 9000) |> Option.default 7) + Net.wait 5", 1)
+            assert said == "12" && is_about(ms, 55) && c == Counts { most: 1, done: 1, stopped: 1 }
+            let (said, ms, c) = timed(counts, "let x () = (Task.timeout 50 (fun () -> List.sum (Task.all [fun () -> Net.wait 9000, fun () -> Net.wait 9001])) |> Option.default 7) + Net.wait 5", 2)
+            assert said == "12" && is_about(ms, 55) && c == Counts { most: 2, done: 1, stopped: 2 }
+            // Without waiting for what else goes on: 50 and then 100, and not 1500 first.
+            let (said, ms, _) = timed(counts, "let x () =\n    let quick () = (Task.timeout 50 (fun () -> Net.wait 9000) |> Option.default 7) + Net.wait 100\n    Task.race [quick, fun () -> Net.wait 1500]", 2)
+            assert said == "107" && ms >= 150 && ms < 1500
+        }
+        std.sync.Shared.release_mutex(move counts)
+    }
+}
+
+/// A call that only sleeps, which nothing else could wake.
+priv fn sleeper() -> str needs { Effects, heme.Natives, std.sys.Clock, std.tasks.Tasks } {
+    let one = started("let x () = Task.sleep 5000") catch { heme.syntax.Diagnostic { message, .. } => return message.clone(), heme.RunError { fault, .. } => return fault.message.clone() }
+    long(mut one)
+}
+
+@timeout(ms: 9000)
+test "a call that sleeps ends with the scope it's in" {
+    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
+        let from = std.sys.Clock.now()
+        let first = provide { Slow(counts) } {
+            race {
+                sleeper()
+                soon()
+            }
+        }
+        std.sync.Shared.release_mutex(move counts)
+        let ms = (std.sys.Clock.now() - from) / 1000000
+        assert first == "soon" && is_about(ms, 300)
+    }
+}
+
+// Only Blood's VM can simulate time, and `--release` doesn't use it.
+@tag("vm")
+test "simulated time takes no time" {
+    provide { heme.Natives.None, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
+        provide { Slow(counts) } {
+            let (said, ms, c) = timed(counts, "let x () =\n    let _ = Task.sleep 60000\n    Task.timeout 5000 (fun () -> Net.wait 90000) |> Option.default 7", 4)
+            assert (said, ms) == ("7", 65000) && c == Counts { most: 1, stopped: 1 }
+            // This is given up before it's begun, so it never is, and its place is free.
+            let (said, ms, c) = timed(counts, "let x () =\n    let one = Net.wait 1\n    let _ = Task.race [fun () -> Task.sleep 0, fun () -> Task.sleep (Net.wait 9000)]\n    one + Net.wait 5", 1)
+            assert (said, ms) == ("6", 6) && c == Counts { most: 1, done: 2 }
+        }
+        std.sync.Shared.release_mutex(move counts)
+    }
+}

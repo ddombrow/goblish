@@ -169,7 +169,7 @@ priv fn Instance.once(mut one: Instance, name: str, args: [Value], slot: Option<
     one.vm.heap.steps = one.limits.max_steps
     // Before it does anything.
     if slot is .Some(_) && one.program.entries.get_view(name) is .Some(e) && args.len() < e.types.len() && !one.program.code.is_exact[e.types[args.len()]] {
-        fail nowhere(misuse("what `$name` gives can't be kept, as its type isn't fixed"))
+        fail nowhere(misuse("what `$name` gives can't be kept: its type isn't fixed, or it has a function that isn't in a record or union that says its type"))
     }
     let (v, layout) = one.vm.work_out(one.program, name, args, may_wait)?
     one.come_to(v, Waiting { name: name.clone(), layout, slot: slot.clone() })?
