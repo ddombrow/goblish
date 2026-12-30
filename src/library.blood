@@ -1,0 +1,154 @@
+/// What every script can use, apart from what its host adds.
+namespace heme.check
+
+/// The names of type variables matter here: see `class_of`. What the types don't say:
+///
+/// - Places and lengths in a `Str` are in bytes. Going past an end is fine, but cutting a character in two is a failure.
+/// - `Str.trim`, `to_upper` and `to_lower` only know ASCII. Other blanks and letters, such as é, stay as they are.
+/// - `Str.split ""` gives the characters: code points, so an emoji or an accent can be more than one.
+/// - What's worked on comes last: `Int.shift_left 4 x` is `x` shifted by 4.
+/// - `List.range 0 3` is `[0, 1, 2]`, and `slice` leaves out its end in the same way.
+priv const LIBRARY: str = """
+not : Bool -> Bool
+min : 'ord -> 'ord -> 'ord
+max : 'ord -> 'ord -> 'ord
+abs : 'num -> 'num
+fst : 'a * 'b -> 'a
+snd : 'a * 'b -> 'b
+ignore : 'a -> Unit
+failwith : Str -> 'a
+Int.max : Int
+Int.min : Int
+Int.to_str : Int -> Str
+Int.to_float : Int -> Float
+Int.parse : Str -> Option<Int>
+Int.bit_and : Int -> Int -> Int
+Int.bit_or : Int -> Int -> Int
+Int.bit_xor : Int -> Int -> Int
+Int.shift_left : Int -> Int -> Int
+Int.shift_right : Int -> Int -> Int
+Float.to_str : Float -> Str
+Float.to_int : Float -> Int
+Float.parse : Str -> Option<Float>
+Float.floor : Float -> Float
+Float.ceil : Float -> Float
+Float.round : Float -> Float
+Float.sqrt : Float -> Float
+Str.len : Str -> Int
+Str.is_empty : Str -> Bool
+Str.trim : Str -> Str
+Str.trim_start : Str -> Str
+Str.trim_end : Str -> Str
+Str.starts_with : Str -> Str -> Bool
+Str.ends_with : Str -> Str -> Bool
+Str.contains : Str -> Str -> Bool
+Str.find : Str -> Str -> Option<Int>
+Str.drop_prefix : Str -> Str -> Str
+Str.drop_suffix : Str -> Str -> Str
+Str.take : Int -> Str -> Str
+Str.drop : Int -> Str -> Str
+Str.slice : Int -> Int -> Str -> Str
+Str.split : Str -> Str -> List<Str>
+Str.lines : Str -> List<Str>
+Str.join : Str -> List<Str> -> Str
+Str.concat : List<Str> -> Str
+Str.replace : Str -> Str -> Str -> Str
+Str.repeat : Int -> Str -> Str
+Str.to_upper : Str -> Str
+Str.to_lower : Str -> Str
+Str.bytes : Str -> Bytes
+Bytes.len : Bytes -> Int
+Bytes.is_empty : Bytes -> Bool
+Bytes.get : Int -> Bytes -> Option<Int>
+Bytes.take : Int -> Bytes -> Bytes
+Bytes.drop : Int -> Bytes -> Bytes
+Bytes.slice : Int -> Int -> Bytes -> Bytes
+Bytes.concat : List<Bytes> -> Bytes
+Bytes.all : (Int -> Bool) -> Bytes -> Bool
+Bytes.any : (Int -> Bool) -> Bytes -> Bool
+Bytes.count_while : (Int -> Bool) -> Bytes -> Int
+Bytes.fold : ('a -> Int -> 'a) -> 'a -> Bytes -> 'a
+Bytes.to_list : Bytes -> List<Int>
+Bytes.of_list : List<Int> -> Bytes
+Bytes.to_str : Bytes -> Str
+List.len : List<'a> -> Int
+List.is_empty : List<'a> -> Bool
+List.get : Int -> List<'a> -> Option<'a>
+List.first : List<'a> -> Option<'a>
+List.last : List<'a> -> Option<'a>
+List.map : ('a -> 'b) -> List<'a> -> List<'b>
+List.mapi : (Int -> 'a -> 'b) -> List<'a> -> List<'b>
+List.flat_map : ('a -> List<'b>) -> List<'a> -> List<'b>
+List.filter : ('a -> Bool) -> List<'a> -> List<'a>
+List.filter_map : ('a -> Option<'b>) -> List<'a> -> List<'b>
+List.partition : ('a -> Bool) -> List<'a> -> List<'a> * List<'a>
+List.fold : ('b -> 'a -> 'b) -> 'b -> List<'a> -> 'b
+List.fold_back : ('a -> 'b -> 'b) -> List<'a> -> 'b -> 'b
+List.all : ('a -> Bool) -> List<'a> -> Bool
+List.any : ('a -> Bool) -> List<'a> -> Bool
+List.find : ('a -> Bool) -> List<'a> -> Option<'a>
+List.find_index : ('a -> Bool) -> List<'a> -> Option<Int>
+List.contains : 'eq -> List<'eq> -> Bool
+List.push : 'a -> List<'a> -> List<'a>
+List.append : List<'a> -> List<'a> -> List<'a>
+List.concat : List<List<'a>> -> List<'a>
+List.take : Int -> List<'a> -> List<'a>
+List.drop : Int -> List<'a> -> List<'a>
+List.slice : Int -> Int -> List<'a> -> List<'a>
+List.rev : List<'a> -> List<'a>
+List.zip : List<'a> -> List<'b> -> List<'a * 'b>
+List.range : Int -> Int -> List<Int>
+List.repeat : Int -> 'a -> List<'a>
+List.sum : List<'num> -> 'num
+List.min : List<'ord> -> Option<'ord>
+List.max : List<'ord> -> Option<'ord>
+List.sort : List<'ord> -> List<'ord>
+List.sort_by : ('a -> 'ord) -> List<'a> -> List<'a>
+List.sort_with : ('a -> 'a -> Int) -> List<'a> -> List<'a>
+Map.empty : Map<Str, 'a>
+Map.len : Map<Str, 'a> -> Int
+Map.get : Str -> Map<Str, 'a> -> Option<'a>
+Map.set : Str -> 'a -> Map<Str, 'a> -> Map<Str, 'a>
+Map.remove : Str -> Map<Str, 'a> -> Map<Str, 'a>
+Map.contains : Str -> Map<Str, 'a> -> Bool
+Map.keys : Map<Str, 'a> -> List<Str>
+Map.values : Map<Str, 'a> -> List<'a>
+Map.map : (Str -> 'a -> 'b) -> Map<Str, 'a> -> Map<Str, 'b>
+Map.fold : ('b -> Str -> 'a -> 'b) -> 'b -> Map<Str, 'a> -> 'b
+Map.to_list : Map<Str, 'a> -> List<Str * 'a>
+Map.of_list : List<Str * 'a> -> Map<Str, 'a>
+Option.map : ('a -> 'b) -> Option<'a> -> Option<'b>
+Option.bind : ('a -> Option<'b>) -> Option<'a> -> Option<'b>
+Option.default : 'a -> Option<'a> -> 'a
+Option.is_some : Option<'a> -> Bool
+Option.is_none : Option<'a> -> Bool
+Result.map : ('a -> 'b) -> Result<'a, 'e> -> Result<'b, 'e>
+Result.map_error : ('e -> 'f) -> Result<'a, 'e> -> Result<'a, 'f>
+Result.bind : ('a -> Result<'b, 'e>) -> Result<'a, 'e> -> Result<'b, 'e>
+Result.default : 'a -> Result<'a, 'e> -> 'a
+Result.is_ok : Result<'a, 'e> -> Bool
+Result.to_option : Result<'a, 'e> -> Option<'a>
+"""
+
+pub fn Env.standard() -> Env {
+    let v = Env { value_ids: Map.new(), type_ids: Map.new(), case_ids: Map.new(), field_ids: Map.new() }
+    for con in 0..6u32 { v.add(.Con { con, first: 0, count: 0 }) }
+    v.add(.Bad)
+    v.add(.Pure)
+    v.add(.Effect(NONE))
+    for name in ["Int", "Float", "Bool", "Str", "Bytes", "Unit"] { v.add_type(TypeInfo { name: name.clone(), module: "", params: 0, shape: .Base }) }
+    v.add_type(TypeInfo { name: "List", module: "", params: 1, shape: .Base })
+    v.add_type(TypeInfo { name: "Map", module: "", params: 2, shape: .Base })
+    let a = v.add(.Param(0))
+    let b = v.add(.Param(1))
+    // The modules let a case be written as `Option.None` where something else is called that too.
+    let option = v.add_type(TypeInfo { name: "Option", module: "Option", params: 1, shape: .Union, parts: [PartInfo { name: "None", ty: NONE }, PartInfo { name: "Some", ty: a }] })
+    let result = v.add_type(TypeInfo { name: "Result", module: "Result", params: 2, shape: .Union, parts: [PartInfo { name: "Ok", ty: a }, PartInfo { name: "Error", ty: b }] })
+    v.name_parts(option)
+    v.name_parts(result)
+    for line in LIBRARY.lines() {
+        let at = line.find(" : ") ?? continue
+        v.add_library(line[0..at].clone(), line[at + 3..line.len()].clone()) ?? 0
+    }
+    v
+}

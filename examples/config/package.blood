@@ -1,0 +1,7 @@
+/// Settings of a program, written in Heme.
+Package {
+    name: "config"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: "../.." } }]
+    entry: "config.main"
+}

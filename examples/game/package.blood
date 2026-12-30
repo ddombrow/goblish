@@ -1,0 +1,7 @@
+/// Creatures that scripts decide for, one step at a time.
+Package {
+    name: "game"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: "../.." } }]
+    entry: "game.main"
+}

@@ -1,0 +1,50 @@
+/// As much of CSV as this example needs: quotes, and commas, quotes and line breaks in them.
+namespace filter
+
+/// The rows of `src`, each with all of its fields.
+pub fn read_csv(src: str) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let at = 0u64
+    while at < src.len() {
+        let field = ""
+        if src.byte(at) == '"' {
+            at += 1
+            while at < src.len() {
+                let from = at
+                while at < src.len() && src.byte(at) != '"' { at += 1 }
+                field.push(src[from..at])
+                at += 1
+                // Two of them are one that's meant.
+                if at >= src.len() || src.byte(at) != '"' { break }
+                field.push("\"")
+                at += 1
+            }
+        }
+        let from = std.num.min(at, src.len())
+        while at < src.len() && src.byte(at) != ',' && src.byte(at) != '\n' { at += 1 }
+        let to = std.num.min(at, src.len())
+        field.push(if to > from && src.byte(to - 1) == '\r' { src[from..to - 1] } else { src[from..to] })
+        row.push(move field)
+        if at < src.len() && src.byte(at) == ',' {
+            at += 1
+            // Nothing after the last comma is a field too.
+            if at < src.len() { continue }
+            row.push("")
+        }
+        at += 1
+        rows.push(move row)
+        row = []
+    }
+    rows
+}
+
+pub fn write_field(mut out: str, field: str) {
+    if !field.contains(",") && !field.contains("\"") && !field.contains("\n") && !field.contains("\r") {
+        out.push(field)
+        return
+    }
+    out.push("\"")
+    out.push(field.replace("\"", "\"\""))
+    out.push("\"")
+}

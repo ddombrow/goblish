@@ -1,0 +1,10 @@
+// Of three pairs of shoes, the cheapest is free. `Shop.matches` is written in Blood.
+let discount order =
+    let shoes =
+        order.items
+        |> List.filter (fun item -> Shop.matches "shoe-*" item.code)
+        |> List.flat_map (fun item -> List.repeat item.count item.price)
+        |> List.sort
+    match shoes with
+    | cheapest :: _ :: _ :: _ -> cheapest
+    | _ -> 0

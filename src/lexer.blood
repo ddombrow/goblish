@@ -1,0 +1,480 @@
+/// Source text to tokens. Layout is left to the parser, which goes by the line and column of each token.
+namespace heme.syntax
+
+/// Bytes `from` up to `to` of the source, and where that starts for people: both counted from 1, `col` in characters.
+@derive(Copy, Eq, Show)
+pub struct Span { pub from: u32, pub to: u32, pub line: u32, pub col: u32 }
+
+/// Something wrong with a script. `hint` says what to do about it, if there's something to say.
+@derive(Eq, Show)
+pub struct Diagnostic { pub message: str, pub hint: str = "", pub span: Span }
+
+@derive(Copy, Eq, Show)
+pub enum Key { Let, Rec, Mut, And, Fun, If, Then, Else, Match, With, When, Type, Of, True, False, While, Do, For, In }
+
+@derive(Copy, Eq, Show)
+pub enum Sym {
+    ParenL, ParenR, SquareL, SquareR, BraceL, BraceR
+    Comma, Colon, Dot, Bar, Arrow, Effect, Set, Pipe, Cons, Under
+    Eq, Ne, Lt, Le, Gt, Ge, Plus, Minus, Star, Slash, Percent, AndAnd, OrOr
+}
+
+/// The numbers in names and texts are places in `Lexed.names` and `Lexed.strings`.
+@derive(Copy)
+pub enum Kind {
+    Lower(u32), Upper(u32), TypeVar(u32)
+    Int(u64), Float(f64), Str(u32)
+    /// `$"`, then pieces of text and holes with an expression in them, then the closing quote.
+    TextStart, Piece(u32), HoleStart, HoleEnd, TextEnd
+    Key(Key), Sym(Sym)
+    /// What there's a diagnostic for already.
+    Bad
+    End
+}
+
+/// `first` is for the first token on a line, and `spaced` for one with a blank or line start before it.
+@derive(Copy)
+pub struct Token { pub kind: Kind, pub span: Span, pub first: bool, pub spaced: bool }
+
+/// There's always an `End` token last.
+pub struct Lexed {
+    pub tokens: Vec<Token>
+    pub names: Vec<str>
+    pub strings: Vec<str>
+    pub problems: Vec<Diagnostic>
+}
+
+/// Scripts are small. This also keeps every place in one within 32 bits.
+pub const MAX_SOURCE: u64 = 1048576
+pub const MAX_PROBLEMS: u64 = 20
+
+priv struct Lexer {
+    src: str
+    at: u64 = 0
+    line: u32 = 1
+    /// The column of `col_at`, so that columns take one pass over the text.
+    col: u32 = 1
+    col_at: u64 = 0
+    fresh: bool = true
+    /// Open braces inside each open hole.
+    holes: Vec<u64> = []
+    /// What lines are indented with, once one is: a space, a tab or 0.
+    indent: u8 = 0
+    ids: Map<str, u32>
+    out: Lexed
+}
+
+/// The byte `n` after the current one, or 0.
+priv fn Lexer.peek(l: Lexer, n: u64) -> u8 { if l.at + n < l.src.len() { l.src.byte(l.at + n) } else { 0 } }
+
+/// Where the byte `from` is, which can't be before the last place asked for. What may complain about something inside a
+/// token asks for the token's start first, and then uses `reaching`.
+priv fn Lexer.span_from(mut l: Lexer, from: u64) -> Span {
+    let col = l.col
+    for i in l.col_at..from { if l.src.byte(i) & 0xC0 != 0x80 { col += 1 } }
+    l.col = col
+    if from > l.col_at { l.col_at = from }
+    Span { from: from.to_u32(), to: l.at.to_u32(), line: l.line, col: l.col }
+}
+
+/// From `start` to where the lexer is now.
+priv fn Lexer.reaching(l: Lexer, start: Span) -> Span { Span { to: l.at.to_u32(), ..start } }
+
+priv fn Lexer.complain(mut l: Lexer, span: Span, message: str, hint: str) {
+    if l.out.problems.len() < MAX_PROBLEMS { l.out.problems.push(Diagnostic { message: message.clone(), hint: hint.clone(), span }) }
+}
+
+priv fn Lexer.push(mut l: Lexer, kind: Kind, span: Span, spaced: bool) {
+    l.out.tokens.push(Token { kind, span, first: l.fresh, spaced })
+    l.fresh = false
+}
+
+priv fn Lexer.name(mut l: Lexer, text: str) -> u32 {
+    if l.ids.get_cloned(text) is .Some(id) { return id }
+    let id = l.out.names.len().to_u32()
+    l.out.names.push(text.clone())
+    l.ids.insert(text.clone(), id)
+    id
+}
+
+priv fn Lexer.string(mut l: Lexer, move text: str) -> u32 {
+    l.out.strings.push(move text)
+    (l.out.strings.len() - 1).to_u32()
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn is_lower(b: u8) -> bool { (b >= 'a' && b <= 'z') || b == '_' }
+priv fn is_upper(b: u8) -> bool { b >= 'A' && b <= 'Z' }
+priv fn is_word(b: u8) -> bool { is_lower(b) || is_upper(b) || is_digit(b) }
+
+/// Whether every `_` in a number is between digits. In base 10 that leaves out ones next to a `.` or `e`.
+priv fn has_good_breaks(word: str, base: u64) -> bool {
+    let first: u64 = if base == 10 { 0 } else { 2 }
+    for i in first..word.len() {
+        if word.byte(i) != '_' { continue }
+        if i == first || i + 1 == word.len() { return false }
+        if base == 10 && !((is_digit(word.byte(i - 1)) || word.byte(i - 1) == '_') && (is_digit(word.byte(i + 1)) || word.byte(i + 1) == '_')) { return false }
+    }
+    true
+}
+
+priv fn key_of(word: str) -> Option<Key> {
+    match word {
+        "let" => .Some(.Let)
+        "rec" => .Some(.Rec)
+        "mut" => .Some(.Mut)
+        "and" => .Some(.And)
+        "fun" => .Some(.Fun)
+        "if" => .Some(.If)
+        "then" => .Some(.Then)
+        "else" => .Some(.Else)
+        "match" => .Some(.Match)
+        "with" => .Some(.With)
+        "when" => .Some(.When)
+        "type" => .Some(.Type)
+        "of" => .Some(.Of)
+        "true" => .Some(.True)
+        "false" => .Some(.False)
+        "while" => .Some(.While)
+        "do" => .Some(.Do)
+        "for" => .Some(.For)
+        "in" => .Some(.In)
+        _ => .None
+    }
+}
+
+pub fn lex(src: str) -> Lexed {
+    let l = Lexer { src: src.clone(), ids: Map.new(), out: Lexed { tokens: [], names: [], strings: [], problems: [] } }
+    if src.len() > MAX_SOURCE {
+        l.complain(Span { from: 0, to: 0, line: 1, col: 1 }, "this script is too long", "the most is $MAX_SOURCE bytes")
+    } else {
+        while l.at < l.src.len() { l.next() }
+    }
+    l.fresh = true
+    let end = l.span_from(l.at)
+    l.push(.End, end, true)
+    l.out
+}
+
+/// Skips blanks and comments, then reads one token, or a whole piece of text.
+priv fn Lexer.next(mut l: Lexer) {
+    let before = l.at
+    let start = l.fresh
+    while true {
+        let b = l.peek(0)
+        if b == '\n' {
+            l.at += 1
+            l.line += 1
+            l.col = 1
+            l.col_at = l.at
+            l.fresh = true
+            start = true
+            before = l.at
+        } else if b == ' ' || b == '\t' || (b == '\r' && l.peek(1) == '\n') {
+            l.at += 1
+        } else if b == '/' && l.peek(1) == '/' {
+            let i = l.at
+            while i < l.src.len() && l.src.byte(i) != '\n' { i += 1 }
+            l.at = i
+        } else { break }
+    }
+    if l.at >= l.src.len() { return }
+    if start && l.fresh { l.check_indent(before) }
+    let spaced = l.fresh || l.at > before
+    let from = l.at
+    let b = l.peek(0)
+    if is_digit(b) { return l.number(spaced) }
+    if is_lower(b) || is_upper(b) {
+        let i = from
+        while i < l.src.len() && is_word(l.src.byte(i)) { i += 1 }
+        l.at = i
+        let span = l.span_from(from)
+        let word = l.src[from..l.at].clone()
+        if word == "_" { return l.push(.Sym(.Under), span, spaced) }
+        // A definition starts here, so any hole that's still open was never closed.
+        if span.col == 1 && (word == "let" || word == "type") { l.holes = [] }
+        if word.len() <= 5 && key_of(word) is .Some(key) { return l.push(.Key(key), span, spaced) }
+        let id = l.name(word)
+        return l.push(if is_upper(b) { .Upper(id) } else { .Lower(id) }, span, spaced)
+    }
+    if b == '"' {
+        l.at += 1
+        return l.text(from, spaced)
+    }
+    if b == '$' && l.peek(1) == '"' {
+        l.at += 2
+        let span = l.span_from(from)
+        l.push(.TextStart, span, spaced)
+        return l.piece()
+    }
+    if b == '\'' { return l.quote(spaced) }
+    if l.holes.len() > 0 {
+        let last = l.holes.len() - 1
+        if b == '{' { l.holes[last] += 1 }
+        if b == '}' {
+            if l.holes[last] == 0 {
+                l.holes.pop() ?? 0
+                l.at += 1
+                let span = l.span_from(from)
+                l.push(.HoleEnd, span, spaced)
+                return l.piece()
+            }
+            l.holes[last] -= 1
+        }
+    }
+    l.symbol(spaced)
+}
+
+/// Columns only mean something if all lines are indented with the same thing.
+priv fn Lexer.check_indent(mut l: Lexer, from: u64) {
+    for i in from..l.at {
+        let b = l.src.byte(i)
+        if l.indent == 0 { l.indent = b }
+        if b != l.indent {
+            let span = l.span_from(i)
+            l.complain(span, "this line mixes tabs and spaces with the rest of the script", "indent with only one of them")
+            return
+        }
+    }
+}
+
+priv fn Lexer.symbol(mut l: Lexer, spaced: bool) {
+    let from = l.at
+    let (sym, size): (Option<Sym>, u64) = match (l.peek(0), l.peek(1)) {
+        ('|', '>') => (.Some(.Pipe), 2)
+        ('|', '|') => (.Some(.OrOr), 2)
+        ('&', '&') => (.Some(.AndAnd), 2)
+        ('-', '>') => (.Some(.Arrow), 2)
+        ('<', '-') => (.Some(.Set), 2)
+        ('<', '>') => (.Some(.Ne), 2)
+        ('<', '=') => (.Some(.Le), 2)
+        ('>', '=') => (.Some(.Ge), 2)
+        (':', ':') => (.Some(.Cons), 2)
+        ('(', _) => (.Some(.ParenL), 1)
+        (')', _) => (.Some(.ParenR), 1)
+        ('[', _) => (.Some(.SquareL), 1)
+        (']', _) => (.Some(.SquareR), 1)
+        ('{', _) => (.Some(.BraceL), 1)
+        ('}', _) => (.Some(.BraceR), 1)
+        (',', _) => (.Some(.Comma), 1)
+        (':', _) => (.Some(.Colon), 1)
+        ('.', _) => (.Some(.Dot), 1)
+        ('|', _) => (.Some(.Bar), 1)
+        ('=', '=') => (.None, 2)
+        ('=', '>') => (.Some(.Effect), 2)
+        ('=', _) => (.Some(.Eq), 1)
+        ('!', '=') => (.None, 2)
+        ('<', _) => (.Some(.Lt), 1)
+        ('>', _) => (.Some(.Gt), 1)
+        ('+', _) => (.Some(.Plus), 1)
+        ('-', _) => (.Some(.Minus), 1)
+        ('*', _) => (.Some(.Star), 1)
+        ('/', _) => (.Some(.Slash), 1)
+        ('%', _) => (.Some(.Percent), 1)
+        _ => (.None, 1)
+    }
+    l.at += size
+    // A character that's several bytes goes whole.
+    while l.at < l.src.len() && l.peek(0) & 0xC0 == 0x80 { l.at += 1 }
+    let span = l.span_from(from)
+    if sym is .Some(s) { return l.push(.Sym(s), span, spaced) }
+    let text = l.src[from..l.at].clone()
+    let hint = match text {
+        "==" => "write `=` to compare"
+        "!=" => "write `<>` for not equal"
+        "!" => "write `not x`"
+        ";" => "put things on lines of their own, or `,` between them"
+        "#" => "comments start with `//`"
+        _ => ""
+    }
+    l.complain(span, "`$text` means nothing here", hint)
+    l.push(.Bad, span, spaced)
+}
+
+priv fn Lexer.number(mut l: Lexer, spaced: bool) {
+    let from = l.at
+    // Most are a few digits and nothing else.
+    let small: u64 = 0
+    let i = from
+    while i < l.src.len() && i < from + 15 && is_digit(l.src.byte(i)) {
+        small = small * 10 + (l.src.byte(i) - '0').to_u64()
+        i += 1
+    }
+    if i == l.src.len() || !(is_word(l.src.byte(i)) || l.src.byte(i) == '.') {
+        l.at = i
+        let span = l.span_from(from)
+        return l.push(.Int(small), span, spaced)
+    }
+    let base: u64 = if l.peek(0) != '0' { 10 } else { match l.peek(1) { 'x' => 16, 'o' => 8, 'b' => 2, _ => 10 } }
+    if base != 10 { l.at += 2 }
+    while is_word(l.peek(0)) && !(base == 10 && (l.peek(0) == 'e' || l.peek(0) == 'E')) { l.at += 1 }
+    let is_float = false
+    if base == 10 {
+        if l.peek(0) == '.' && is_digit(l.peek(1)) {
+            is_float = true
+            l.at += 1
+            while is_digit(l.peek(0)) || l.peek(0) == '_' { l.at += 1 }
+        }
+        if l.peek(0) == 'e' || l.peek(0) == 'E' {
+            is_float = true
+            l.at += 1
+            if l.peek(0) == '-' || l.peek(0) == '+' { l.at += 1 }
+        }
+        while is_word(l.peek(0)) { l.at += 1 }
+    }
+    let span = l.span_from(from)
+    let word = l.src[from..l.at].clone()
+    let text = word.replace("_", "")
+    if !has_good_breaks(word, base) {
+        l.complain(span, "`$word` is not a number", "")
+        return l.push(.Bad, span, spaced)
+    }
+    if is_float {
+        let value = std.num.parse_f64(text) ?? 1.0 / 0.0
+        if value - value == 0.0 { return l.push(.Float(value), span, spaced) }
+        l.complain(span, "`$text` is not a number", "")
+        return l.push(.Bad, span, spaced)
+    }
+    let value: u64 = 0
+    let digits = if base == 10 { 0u64 } else { 2 }
+    let problem = if digits == text.len() { "`$text` is not a number" } else { "" }
+    for i in digits..text.len() {
+        let b = text.byte(i)
+        let worth: u64 = if is_digit(b) { (b - '0').to_u64() } else if b >= 'a' && b <= 'z' { (b - 'a').to_u64() + 10 } else if is_upper(b) { (b - 'A').to_u64() + 10 } else { 99 }
+        if worth >= base { problem = "`$text` is not a number"; break }
+        // One more than the largest is let through for the parser, as it's fine after a minus.
+        if value > (9223372036854775808 - worth) / base { problem = "this number is too large"; break }
+        value = value * base + worth
+    }
+    if problem == "" { return l.push(.Int(value), span, spaced) }
+    l.complain(span, problem, if problem == "this number is too large" { "an Int goes up to 9223372036854775807" } else { "" })
+    l.push(.Bad, span, spaced)
+}
+
+/// What comes after a backslash, which is at `at`. Moves past both.
+priv fn Lexer.escape(mut l: Lexer) -> u8 {
+    let from = l.at
+    let c = l.peek(1)
+    l.at += 1
+    let value: Option<u8> = match c {
+        'n' => .Some('\n')
+        't' => .Some('\t')
+        'r' => .Some('\r')
+        '0' => .Some(0)
+        '\\' => .Some('\\')
+        '"' => .Some('"')
+        '\'' => .Some('\'')
+        _ => .None
+    }
+    if value is .Some(v) {
+        l.at += 1
+        return v
+    }
+    // The whole character, but not a line's end.
+    if l.at < l.src.len() && c != '\n' && c != '\r' { l.at += 1 }
+    while l.at < l.src.len() && l.peek(0) & 0xC0 == 0x80 { l.at += 1 }
+    let span = l.span_from(from)
+    l.complain(span, "there's no such escape", "these are: \\n \\t \\r \\0 \\\\ \\\" \\'")
+    '?'
+}
+
+/// `'a'` is the number of a character, and `'a` a type that can be anything.
+priv fn Lexer.quote(mut l: Lexer, spaced: bool) {
+    let from = l.at
+    let start = l.span_from(from)
+    if l.peek(1) == '\\' {
+        l.at += 1
+        let value = l.escape()
+        let closed = l.peek(0) == '\''
+        if closed { l.at += 1 }
+        let span = l.reaching(start)
+        if closed { return l.push(.Int(value.to_u64()), span, spaced) }
+        l.complain(span, "this character has no closing quote", "")
+        return l.push(.Bad, span, spaced)
+    }
+    let c = l.peek(1)
+    if c >= ' ' && c < 127 && c != '\'' && l.peek(2) == '\'' {
+        l.at += 3
+        let span = l.reaching(start)
+        return l.push(.Int(c.to_u64()), span, spaced)
+    }
+    l.at += 1
+    if is_lower(c) {
+        while is_word(l.peek(0)) { l.at += 1 }
+        // Otherwise it's text, as in `'hello'`.
+        if l.peek(0) != '\'' {
+            let span = l.reaching(start)
+            let id = l.name(l.src[from + 1..l.at].clone())
+            return l.push(.TypeVar(id), span, spaced)
+        }
+    }
+    while l.at < l.src.len() && l.peek(0) >= 128 { l.at += 1 }
+    if l.peek(0) == '\'' { l.at += 1 }
+    let span = l.reaching(start)
+    l.complain(span, "this isn't a character", "between single quotes goes one ASCII character, and text goes between double quotes")
+    l.push(.Bad, span, spaced)
+}
+
+priv fn to_text(b: std.bytes.Bytes) -> str { b.to_str() ?? "" }
+
+/// Plain text, from after its opening quote.
+priv fn Lexer.text(mut l: Lexer, from: u64, spaced: bool) {
+    let start = l.span_from(from)
+    let out = std.bytes.Bytes.new()
+    while l.at < l.src.len() && l.peek(0) != '"' && l.peek(0) != '\n' {
+        if l.peek(0) == '\\' { out.push_byte(l.escape()) } else {
+            out.push_byte(l.peek(0))
+            l.at += 1
+        }
+    }
+    let closed = l.peek(0) == '"'
+    if closed { l.at += 1 }
+    let span = l.reaching(start)
+    if !closed {
+        l.complain(span, "this text has no closing quote", "text ends on the line it starts on; `\\n` is a line break")
+        return l.push(.Bad, span, spaced)
+    }
+    let id = l.string(to_text(out))
+    l.push(.Str(id), span, spaced)
+}
+
+/// Text with holes, up to the next hole or the closing quote.
+priv fn Lexer.piece(mut l: Lexer) {
+    let from = l.at
+    let start = l.span_from(from)
+    let out = std.bytes.Bytes.new()
+    while l.at < l.src.len() && l.peek(0) != '"' && l.peek(0) != '\n' {
+        let b = l.peek(0)
+        if b == '\\' { out.push_byte(l.escape()); continue }
+        if b == '{' && l.peek(1) != '{' { break }
+        if b == '}' && l.peek(1) != '}' {
+            l.at += 1
+            let span = l.span_from(l.at - 1)
+            l.complain(span, "this `}` closes nothing", "write `}}` for a brace in this kind of text")
+            continue
+        }
+        l.at += if b == '{' || b == '}' { 2 } else { 1 }
+        out.push_byte(b)
+    }
+    let b = l.peek(0)
+    if l.at > from {
+        let span = l.reaching(start)
+        let id = l.string(to_text(out))
+        l.push(.Piece(id), span, false)
+    }
+    let mark = l.at
+    if b == '{' {
+        l.at += 1
+        let span = l.span_from(mark)
+        l.holes.push(0)
+        return l.push(.HoleStart, span, false)
+    }
+    if b == '"' {
+        l.at += 1
+        let span = l.span_from(mark)
+        return l.push(.TextEnd, span, false)
+    }
+    let span = l.span_from(mark)
+    l.complain(span, "this text has no closing quote", "text ends on the line it starts on; `\\n` is a line break")
+    l.push(.Bad, span, false)
+}

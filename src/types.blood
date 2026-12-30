@@ -1,0 +1,644 @@
+/// Types, and everything that's known by name: the standard library, and what a host adds.
+///
+/// A type is a place in `Env.nodes`, so that finding out what a variable is shows everywhere it's used.
+namespace heme.check
+
+/// What a type variable can still be. Each allows less than the one before it, so two together are the later one.
+@derive(Copy, Eq, Ord, Show)
+pub enum Class {
+    Any
+    /// Without functions in it.
+    Eq
+    /// Int, Float, Str or Bool, which can go in text.
+    Show
+    /// Int, Float or Str.
+    Ord
+    /// The same, but it's Int if nothing says otherwise.
+    Add
+    /// Int or Float, and Int if nothing says otherwise.
+    Num
+}
+
+@derive(Copy)
+pub enum Ty {
+    /// Of something that's wrong and has been reported. It fits everywhere.
+    Bad
+    /// `link` is what it turned out to be, or `NONE`. Variables of `level` `GENERIC` stand for any type.
+    Var { link: u32, level: u32, class: Class }
+    /// A parameter of a type definition, in its parts.
+    Param(u32)
+    /// `count` types in `Env.args`, from `first`.
+    Con { con: u32, first: u32, count: u32 }
+    Tuple { first: u32, count: u32 }
+    /// `effect` is `PURE`, some `Effect`, or a variable for as long as it's not known. See `effects.blood`.
+    Fun { from: u32, to: u32, effect: u32 }
+    /// What calling a function can do besides giving something: nothing, or make the script wait for its host. That's
+    /// because of `Env.causes[_]`, or `NONE` if a type says so.
+    Pure
+    Effect(u32)
+}
+
+pub const NONE: u32 = 4294967295
+pub const GENERIC: u32 = 4294967295
+
+// These are in `Env.types`, and the ones without parameters in the same place in `Env.nodes`.
+pub const INT: u32 = 0
+pub const FLOAT: u32 = 1
+pub const BOOL: u32 = 2
+pub const STR: u32 = 3
+pub const BYTES: u32 = 4
+pub const UNIT: u32 = 5
+pub const LIST: u32 = 6
+pub const MAP: u32 = 7
+pub const OPTION: u32 = 8
+pub const RESULT: u32 = 9
+/// The type `Bad`, in `Env.nodes`.
+pub const BAD: u32 = 6
+pub const PURE: u32 = 7
+pub const EFFECT: u32 = 8
+
+/// A field or case. `ty` is `NONE` for a case that holds nothing.
+pub struct PartInfo { pub name: str, pub ty: u32 }
+
+@derive(Copy, Eq)
+pub enum Shape { Base, Record, Union }
+
+pub struct TypeInfo {
+    pub name: str
+    /// The module it's from, or nothing.
+    pub module: str
+    pub params: u32
+    pub shape: Shape
+    pub parts: Vec<PartInfo> = []
+    /// Whether there's a function somewhere in it, apart from in its parameters.
+    pub has_fun: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct Case { pub con: u32, pub case: u32 }
+
+/// `name` is `List.map`, or `not` for what isn't in a module.
+pub struct ValueInfo { pub name: str, pub ty: u32 }
+
+pub struct Env {
+    pub nodes: Vec<Ty> = []
+    pub args: Vec<u32> = []
+    pub types: Vec<TypeInfo> = []
+    pub values: Vec<ValueInfo> = []
+    pub modules: Vec<str> = []
+    /// By name, and by module and name.
+    pub value_ids: Map<str, u32>
+    pub type_ids: Map<str, Vec<u32>>
+    pub case_ids: Map<str, Vec<Case>>
+    /// The records that have a field.
+    pub field_ids: Map<str, Vec<u32>>
+    /// Variables that are to be Int if nothing says otherwise. See `settle_numbers`.
+    pub numbers: Vec<u32> = []
+    /// What's still to be settled about effects.
+    pub flows: Vec<Flow> = []
+    pub causes: Vec<Cause> = []
+    /// Where new `flows` are from.
+    pub here: heme.syntax.Span = heme.syntax.Span { from: 0, to: 0, line: 1, col: 1 }
+    /// Steps left before a script is given up on. Types can get very much larger than the script they come from.
+    pub work: u64 = MAX_WORK
+    pub is_dead: bool = false
+}
+
+priv const MAX_WORK: u64 = 4000000
+
+/// The most fields or cases a type can have.
+pub const MAX_PARTS: u64 = 500
+/// Types nested deeper than this are given up on too.
+priv const MAX_DEPTH: u32 = 300
+
+/// Why two types don't go together.
+@derive(Copy, Eq)
+pub enum Clash {
+    Types
+    /// A type would have to contain itself.
+    Endless
+    /// The type isn't in the class that's needed.
+    Class(Class)
+    /// A function with this effect is where there has to be a pure one.
+    Effect(u32)
+}
+
+/// Starts counting again, for something else. Once there are no steps left, any two types go together and those that are
+/// made are `Bad`, so whatever is done with types has to have enough, or look at `is_dead` after it.
+pub fn Env.refill(mut v: Env) {
+    v.work = MAX_WORK
+    v.is_dead = false
+}
+
+/// Counts a step. False if there are none left.
+pub fn Env.step(mut v: Env, depth: u32) -> bool {
+    if v.work == 0 || depth > MAX_DEPTH { v.is_dead = true }
+    if v.is_dead { return false }
+    v.work -= 1
+    true
+}
+
+/// Counts `n` steps, for something that takes that long.
+pub fn Env.spend(mut v: Env, n: u64) {
+    if v.work < n { v.is_dead = true } else { v.work -= n }
+}
+
+pub fn Env.add(mut v: Env, t: Ty) -> u32 {
+    v.nodes.push(t)
+    (v.nodes.len() - 1).to_u32()
+}
+
+pub fn Env.fresh(mut v: Env, level: u32, class: Class) -> u32 {
+    let t = v.add(.Var { link: NONE, level, class })
+    if class >= .Add && level != GENERIC { v.numbers.push(t) }
+    t
+}
+pub fn Env.fun(mut v: Env, from: u32, to: u32, effect: u32) -> u32 { v.add(.Fun { from, to, effect }) }
+
+priv fn Env.add_args(mut v: Env, list: [u32]) -> u32 {
+    let first = v.args.len().to_u32()
+    for a in list { v.args.push(a) }
+    first
+}
+
+pub fn Env.con(mut v: Env, con: u32, list: [u32]) -> u32 {
+    if con <= UNIT { return con }
+    let first = v.add_args(list)
+    v.add(.Con { con, first, count: list.len().to_u32() })
+}
+
+pub fn Env.tuple(mut v: Env, list: [u32]) -> u32 {
+    let first = v.add_args(list)
+    v.add(.Tuple { first, count: list.len().to_u32() })
+}
+
+pub fn Env.list_of(mut v: Env, item: u32) -> u32 { v.con(LIST, [item]) }
+
+/// What `t` is for as far as it's known.
+pub fn Env.find(v: Env, t: u32) -> u32 {
+    let at = t
+    while v.nodes[at] is .Var { link, .. } {
+        if link == NONE { break }
+        at = link
+    }
+    at
+}
+
+/// The same, and makes the way there short for the next time. Without this, a long script could make it ever longer.
+pub fn Env.root(mut v: Env, t: u32) -> u32 {
+    let end = v.find(t)
+    let at = t
+    while v.nodes[at] is .Var { link, level, class } {
+        if link == NONE || link == end { break }
+        v.nodes[at] = .Var { link: end, level, class }
+        at = link
+    }
+    end
+}
+
+pub fn Env.is_var(v: Env, t: u32) -> bool { v.nodes[v.find(t)] is .Var { .. } }
+pub fn Env.is_bad(v: Env, t: u32) -> bool { v.nodes[v.find(t)] is .Bad }
+
+/// How what's given goes to where it's needed: as it is, the other way around for what a function gets, or both.
+@derive(Copy, Eq)
+pub enum Way { There, Back, Both }
+
+/// Makes `a`, which something is, and `b`, which it has to be, the same type, but for the effects of functions: those of `a`
+/// can be less. If it can't be done, some of what's in them may already be the same.
+pub fn Env.unify(mut v: Env, a: u32, b: u32) -> Option<Clash> { v.unify_in(a, b, .There, 0) }
+
+priv fn Env.unify_in(mut v: Env, a: u32, b: u32, way: Way, depth: u32) -> Option<Clash> {
+    if !v.step(depth) { return .None }
+    let x = v.root(a)
+    let y = v.root(b)
+    if x == y { return .None }
+    let left = v.nodes[x]
+    let right = v.nodes[y]
+    if left is .Bad || right is .Bad { return .None }
+    if left is .Var { class, level, .. } { return v.bind(x, y, class, level) }
+    if right is .Var { class, level, .. } { return v.bind(y, x, class, level) }
+    if left is .Fun { from, to, effect } {
+        if right is .Fun { from: other_from, to: other_to, effect: other } {
+            let back = match way { .There => Way.Back, .Back => Way.There, .Both => Way.Both }
+            if v.unify_in(from, other_from, back, depth + 1) is .Some(clash) { return .Some(clash) }
+            if way != .Back { if v.at_most(effect, other, NONE) is .Some(clash) { return .Some(clash) } }
+            if way != .There { if v.at_most(other, effect, NONE) is .Some(clash) { return .Some(clash) } }
+            return v.unify_in(to, other_to, way, depth + 1)
+        }
+        return .Some(.Types)
+    }
+    let (a_first, b_first, count, inner): (u32, u32, u32, Way) = match (left, right) {
+        // What a script's own type does with its parameters isn't looked at.
+        (.Con { con, first, count }, .Con { con: other, first: from, .. }) if con == other => (first, from, count, if con <= RESULT { way } else { .Both })
+        (.Tuple { first, count }, .Tuple { first: from, count: other }) if count == other => (first, from, count, way)
+        _ => return .Some(.Types)
+    }
+    for i in 0..count { if v.unify_in(v.args[a_first + i], v.args[b_first + i], inner, depth + 1) is .Some(clash) { return .Some(clash) } }
+    .None
+}
+
+/// Makes the variable `x` the type `t`.
+priv fn Env.bind(mut v: Env, x: u32, t: u32, class: Class, level: u32) -> Option<Clash> {
+    if v.reaches(t, x, level, 0) { return .Some(.Endless) }
+    if !v.fits(t, class, 0) { return .Some(.Class(class)) }
+    v.nodes[x] = .Var { link: t, level, class }
+    .None
+}
+
+/// Whether the variable `x` is in `t`. Makes the variables in `t` last at least as long as `level`.
+priv fn Env.reaches(mut v: Env, t: u32, x: u32, level: u32, depth: u32) -> bool {
+    if !v.step(depth) { return false }
+    let at = v.root(t)
+    if at == x { return true }
+    match v.nodes[at] {
+        .Var { link, level: own, class } => {
+            if own > level { v.nodes[at] = .Var { link, level, class } }
+            false
+        }
+        .Fun { from, to, effect } => {
+            if effect != PURE { let _ = v.reaches(effect, NONE, level, depth + 1) }
+            v.reaches(from, x, level, depth + 1) || v.reaches(to, x, level, depth + 1)
+        }
+        .Con { first, count, .. } | .Tuple { first, count } => {
+            for i in 0..count { if v.reaches(v.args[first + i], x, level, depth + 1) { return true } }
+            false
+        }
+        .Bad | .Param(_) | .Pure | .Effect(_) => false
+    }
+}
+
+/// Makes the variables in `t` last at least as long as `level`.
+pub fn Env.lower(mut v: Env, t: u32, level: u32) { let _ = v.reaches(t, NONE, level, 0) }
+
+/// Whether `t` is in `class`. If that's up to variables in it, makes it so.
+pub fn Env.fits(mut v: Env, t: u32, class: Class, depth: u32) -> bool {
+    if class == .Any || !v.step(depth) { return true }
+    let at = v.root(t)
+    match v.nodes[at] {
+        .Bad | .Param(_) | .Pure | .Effect(_) => true
+        .Var { link, level, class: own } => {
+            if class > own { v.nodes[at] = .Var { link, level, class } }
+            if class >= .Add && own < .Add { v.numbers.push(at) }
+            true
+        }
+        .Fun { .. } => false
+        .Tuple { first, count } => {
+            if class != .Eq { return false }
+            for i in 0..count { if !v.fits(v.args[first + i], class, depth + 1) { return false } }
+            true
+        }
+        .Con { con, first, count } => {
+            if con == INT || con == FLOAT { return true }
+            if con == STR { return class != .Num }
+            if con == BOOL { return class <= .Show }
+            if class != .Eq || v.types[con].has_fun { return false }
+            for i in 0..count { if !v.fits(v.args[first + i], class, depth + 1) { return false } }
+            true
+        }
+    }
+}
+
+/// Makes the numbers from inside `level` that could still be of several types Int, whether or not anything uses them.
+pub fn Env.settle_numbers(mut v: Env, level: u32) {
+    v.spend(v.numbers.len())
+    // One that turned out to be another is left out, as that one is in here too.
+    for t in std.mem.take(mut v.numbers) {
+        let at = v.root(t)
+        if v.nodes[at] is .Var { level: own, class, .. } && class >= .Add {
+            if own > level { v.nodes[at] = .Var { link: INT, level: own, class } } else if at == t { v.numbers.push(at) }
+        }
+    }
+}
+
+/// Makes what only `t` still depends on stand for any type.
+pub fn Env.generalize(mut v: Env, t: u32, level: u32, depth: u32) {
+    if !v.step(depth) { return }
+    let at = v.root(t)
+    match v.nodes[at] {
+        .Var { link, level: own, class } => {
+            if own <= level || own == GENERIC { return }
+            v.nodes[at] = .Var { link, level: GENERIC, class }
+        }
+        .Fun { from, to, effect } => {
+            if effect != PURE { v.generalize(effect, level, depth + 1) }
+            v.generalize(from, level, depth + 1)
+            v.generalize(to, level, depth + 1)
+        }
+        .Con { first, count, .. } | .Tuple { first, count } => for i in 0..count { v.generalize(v.args[first + i], level, depth + 1) }
+        .Bad | .Param(_) | .Pure | .Effect(_) => {}
+    }
+}
+
+/// `t` with new variables for those that stand for any type.
+pub fn Env.instantiate(mut v: Env, t: u32, level: u32) -> u32 {
+    let made: Vec<(u32, u32)> = []
+    v.replace(t, [], mut made, level, 0)
+}
+
+/// `t` with `params` for the parameters of the type definition it's in.
+pub fn Env.fill(mut v: Env, t: u32, params: [u32]) -> u32 {
+    let made: Vec<(u32, u32)> = []
+    v.replace(t, params, mut made, GENERIC, 0)
+}
+
+/// Gives back `t` itself if there's nothing to replace in it. With `level` `GENERIC`, only replaces parameters.
+priv fn Env.replace(mut v: Env, t: u32, params: [u32], mut made: Vec<(u32, u32)>, level: u32, depth: u32) -> u32 {
+    if !v.step(depth) { return BAD }
+    let at = v.root(t)
+    match v.nodes[at] {
+        .Bad | .Pure | .Effect(_) => at
+        .Param(i) => if i < params.len() { params[i] } else { at }
+        .Var { level: own, class, .. } => {
+            if own != GENERIC || level == GENERIC { return at }
+            for i in 0..made.len() {
+                if made[i].0 == at { return made[i].1 }
+                v.step(0)
+            }
+            let new = v.fresh(level, class)
+            made.push((at, new))
+            new
+        }
+        .Fun { from, to, effect } => {
+            let new_effect = if effect == PURE { PURE } else { v.replace(effect, params, mut made, level, depth + 1) }
+            let new_from = v.replace(from, params, mut made, level, depth + 1)
+            let new_to = v.replace(to, params, mut made, level, depth + 1)
+            if new_from == v.root(from) && new_to == v.root(to) && new_effect == v.root(effect) { at } else { v.fun(new_from, new_to, new_effect) }
+        }
+        .Con { first, count, .. } | .Tuple { first, count } => {
+            let list: Vec<u32> = []
+            let is_new = false
+            for i in 0..count {
+                let old = v.args[first + i]
+                let new = v.replace(old, params, mut made, level, depth + 1)
+                if new != v.root(old) { is_new = true }
+                list.push(new)
+            }
+            if !is_new { at } else if v.nodes[at] is .Con { con, .. } { v.con(con, list) } else { v.tuple(list) }
+        }
+    }
+}
+
+/// The type as it's written. `names` has the variables so far, so that several types can share them.
+pub fn Env.show(mut v: Env, t: u32, mut names: Vec<u32>) -> str {
+    let out = ""
+    v.show_in(t, mut names, 0, 0, mut out)
+    out
+}
+
+/// `tightness` is 1 for what's before `->`, and 2 for a part of a tuple.
+priv fn Env.show_in(mut v: Env, t: u32, mut names: Vec<u32>, tightness: u32, depth: u32, mut out: str) {
+    if depth > 12 || out.len() > 400 { return out.push("...") }
+    let at = v.find(t)
+    match v.nodes[at] {
+        .Bad | .Pure | .Effect(_) => out.push("_")
+        .Param(i) => out.push("'$i")
+        .Var { .. } => {
+            let n = names.len()
+            for i in 0..names.len() { if names[i] == at { n = i } }
+            if n == names.len() { names.push(at) }
+            let letter: u8 = 'a' + (n % 26).to_u8()
+            out.push("'")
+            out.push(std.bytes.to_str([letter]) ?? "a")
+            if n >= 26 { out.push("${n / 26}") }
+        }
+        .Fun { from, to, effect } => {
+            if tightness > 0 { out.push("(") }
+            v.show_in(from, mut names, 1, depth + 1, mut out)
+            out.push(if v.nodes[v.find(effect)] is .Effect(_) { " => " } else { " -> " })
+            v.show_in(to, mut names, 0, depth + 1, mut out)
+            if tightness > 0 { out.push(")") }
+        }
+        .Tuple { first, count } => {
+            if tightness > 1 { out.push("(") }
+            for i in 0..count {
+                if i > 0 { out.push(" * ") }
+                v.show_in(v.args[first + i], mut names, 2, depth + 1, mut out)
+            }
+            if tightness > 1 { out.push(")") }
+        }
+        .Con { con, first, count } => {
+            out.push(v.type_name(con))
+            if count == 0 { return }
+            out.push("<")
+            for i in 0..count {
+                if i > 0 { out.push(", ") }
+                v.show_in(v.args[first + i], mut names, 0, depth + 1, mut out)
+            }
+            out.push(">")
+        }
+    }
+}
+
+/// With its module if there are several types by this name.
+pub fn Env.type_name(v: Env, con: u32) -> str {
+    let name = v.types[con].name.clone()
+    let module = v.types[con].module.clone()
+    if v.type_ids.get_view(name) is .Some(ids) && ids.len() > 1 && module != "" { "$module.$name" } else { name }
+}
+
+/// The place of a field or case in a type, or `NONE`.
+pub fn Env.part(v: Env, con: u32, name: str) -> u32 {
+    for i in 0..v.types[con].parts.len() { if v.types[con].parts[i].name == name { return i.to_u32() } }
+    NONE
+}
+
+priv fn note<T: std.Clone>(mut map: Map<str, Vec<T>>, name: str, move x: T) {
+    map.push_entry(name.clone(), move x)
+}
+
+/// Makes a type known by its name. Its parts are added with `name_parts`, once they're there.
+pub fn Env.add_type(mut v: Env, move info: TypeInfo) -> u32 {
+    let con = v.types.len().to_u32()
+    note(mut v.type_ids, info.name, con)
+    if info.module != "" { note(mut v.type_ids, "${info.module}.${info.name}", con) }
+    v.types.push(move info)
+    con
+}
+
+pub fn Env.name_parts(mut v: Env, con: u32) {
+    let info = v.types[con].clone()
+    for i in 0..info.parts.len() {
+        let name = info.parts[i].name.clone()
+        if info.shape == .Record { note(mut v.field_ids, name, con) } else {
+            let case = Case { con, case: i.to_u32() }
+            note(mut v.case_ids, name, case)
+            if info.module != "" { note(mut v.case_ids, "${info.module}.$name", case) }
+        }
+    }
+}
+
+/// Finds out which of the types from `from` on have functions in them.
+pub fn Env.find_functions(mut v: Env, from: u32) {
+    let is_changed = true
+    while is_changed {
+        is_changed = false
+        for con in from..v.types.len().to_u32() {
+            if v.types[con].has_fun { continue }
+            for i in 0..v.types[con].parts.len() {
+                let ty = v.types[con].parts[i].ty
+                if ty != NONE && v.holds_function(ty, 0) {
+                    v.types[con].has_fun = true
+                    is_changed = true
+                    break
+                }
+            }
+        }
+    }
+}
+
+priv fn Env.holds_function(mut v: Env, t: u32, depth: u32) -> bool {
+    if !v.step(depth) { return false }
+    match v.nodes[t] {
+        .Fun { .. } => true
+        .Con { con, first, count } => {
+            if v.types[con].has_fun { return true }
+            for i in 0..count { if v.holds_function(v.args[first + i], depth + 1) { return true } }
+            false
+        }
+        .Tuple { first, count } => {
+            for i in 0..count { if v.holds_function(v.args[first + i], depth + 1) { return true } }
+            false
+        }
+        _ => false
+    }
+}
+
+pub fn Env.add_value(mut v: Env, name: str, ty: u32) -> u32 {
+    let id = v.values.len().to_u32()
+    v.values.push(ValueInfo { name: name.clone(), ty })
+    v.value_ids.insert(name.clone(), id)
+    id
+}
+
+pub fn Env.add_module(mut v: Env, name: str) { if !v.modules.contains(name) { v.modules.push(name.clone()) } }
+
+/// The variables' names in a signature say what they can be: `'num`, `'ord`, `'show`, `'eq`, or anything else for all.
+priv fn class_of(name: str) -> Class { match name { "num" => .Num, "ord" => .Ord, "show" => .Show, "eq" => .Eq, _ => .Any } }
+
+/// Adds a function or value that isn't written in Heme, such as `Str.len` of type `Str -> Int`.
+pub fn Env.add_native(mut v: Env, name: str, signature: str) -> u32 fails { heme.syntax.Diagnostic } { v.add_signature(name, signature, .Pure)? }
+
+/// The same for the library, where a function that's given others does what they do: `List.map` waits if what it calls does.
+pub fn Env.add_library(mut v: Env, name: str, signature: str) -> u32 fails { heme.syntax.Diagnostic } {
+    let own = v.fresh(GENERIC, .Any)
+    let id = v.add_signature(name, signature, .One(own))?
+    let ty = v.values[id].ty
+    let effect = PURE
+    let froms: Vec<u32> = []
+    while v.nodes[ty] is .Fun { from, to, .. } {
+        if v.holds_function(from, 0) { effect = own }
+        froms.push(from)
+        ty = to
+    }
+    // Only the last arrow, as nothing is done before that.
+    for i in 0..froms.len() { ty = v.fun(froms[froms.len() - 1 - i], ty, if i == 0 { effect } else { PURE }) }
+    v.values[id].ty = ty
+    id
+}
+
+priv fn Env.add_signature(mut v: Env, name: str, signature: str, arrows: Arrows) -> u32 fails { heme.syntax.Diagnostic } {
+    let parsed = heme.syntax.parse_type(signature)
+    if parsed.problems.len() > 0 { fail parsed.problems[0].clone() }
+    let vars: Vec<(u32, u32)> = []
+    for id in 0..parsed.script.names.len().to_u32() { vars.push((id, v.fresh(GENERIC, class_of(parsed.script.names[id])))) }
+    let ty = v.read_type(parsed.script, parsed.ty, vars, arrows)?
+    let dot = name.find(".") ?? 0
+    if dot > 0 { v.add_module(name[0..dot].clone()) }
+    v.add_value(name, ty)
+}
+
+/// What `->` stands for in a type: a pure function, or one with this effect, or with any, which gets a variable of this level.
+@derive(Copy)
+pub enum Arrows { Pure, One(u32), Any(u32) }
+
+/// The type that's written as `t` in a script. `vars` has the type variables it can use, by the places of their names.
+pub fn Env.read_type(mut v: Env, s: heme.syntax.Script, t: u32, vars: Vec<(u32, u32)>, arrows: Arrows) -> u32 fails { heme.syntax.Diagnostic } {
+    let span = s.type_spans[t]
+    match s.types[t] {
+        .Var(name) => {
+            for (id, ty) in vars { if id == name { return ty } }
+            fail heme.syntax.Diagnostic { message: "there's no type parameter `'${s.names[name]}`", hint: "put it after the type's name: `type T<'${s.names[name]}> = ...`", span }
+        }
+        .Fun { from, to, is_pure } => {
+            let a = v.read_type(s, from, vars, arrows)?
+            let b = v.read_type(s, to, vars, arrows)?
+            let effect = if !is_pure { EFFECT } else { match arrows { .Pure => PURE, .One(e) => e, .Any(level) => v.fresh(level, .Any) } }
+            v.fun(a, b, effect)
+        }
+        .Tuple(list) => {
+            let types: Vec<u32> = []
+            for x in list { types.push(v.read_type(s, x, vars, arrows)?) }
+            v.tuple(types)
+        }
+        .Named { name, args } => {
+            let con = v.type_called(s.text_of(name), span)?
+            let wanted = v.types[con].params.to_u64()
+            if args.len() != wanted {
+                fail heme.syntax.Diagnostic { message: "`${v.types[con].name}` takes ${count_text(wanted, "type")}, but is given ${args.len()}", hint: if con == MAP { "such as `Map<Str, Int>`" } else if con == LIST { "such as `List<Int>`" } else { "" }, span }
+            }
+            let types: Vec<u32> = []
+            for x in args { types.push(v.read_type(s, x, vars, arrows)?) }
+            if con == MAP && types[0] != STR { fail heme.syntax.Diagnostic { message: "the keys of a `Map` can only be `Str`", span } }
+            v.con(con, types)
+        }
+    }
+}
+
+pub fn count_text(n: u64, what: str) -> str { if n == 0 { "no ${what}s" } else if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+/// `x` or `M.x`
+pub fn heme.syntax.Script.text_of(s: heme.syntax.Script, n: heme.syntax.Name) -> str {
+    if n.module == NONE { s.names[n.name].clone() } else { "${s.names[n.module]}.${s.names[n.name]}" }
+}
+
+priv fn Env.type_called(v: Env, name: str, span: heme.syntax.Span) -> u32 fails { heme.syntax.Diagnostic } {
+    let ids: Vec<u32> = v.type_ids.get_cloned(name) ?? []
+    if ids.len() == 0 {
+        let known: Vec<str> = []
+        for t in v.types { known.push(t.name.clone()) }
+        let hint = match name { "String" | "string" => "text is `Str`", "Boolean" => "that's `Bool`", "Double" => "that's `Float`", _ => closest(name, known) }
+        fail heme.syntax.Diagnostic { message: "there's no type `$name`", hint, span }
+    }
+    let last = ids[ids.len() - 1]
+    // A script's own types hide others.
+    if ids.len() > 1 && v.types[last].module != "" && !name.contains(".") {
+        let all: Vec<str> = []
+        for i in ids { all.push("`${v.type_name(i)}`") }
+        fail heme.syntax.Diagnostic { message: "there are several types called `$name`", hint: "write one of ${std.text.join(all, ", ")}", span }
+    }
+    last
+}
+
+/// Says which of `known` may have been meant, if any is close enough.
+pub fn closest(name: str, known: Vec<str>) -> str {
+    let best = ""
+    let least: u64 = if name.len() <= 3 { 2 } else { 3 }
+    if name.len() > 40 || name.len() < 2 { return "" }
+    for k in known {
+        if k.len() > name.len() + 2 || name.len() > k.len() + 2 || k == name { continue }
+        let d = distance(name, k)
+        if d < least {
+            least = d
+            best = k.clone()
+        }
+    }
+    if best == "" { "" } else { "did you mean `$best`?" }
+}
+
+/// How many letters to change, add, take away or swap with the next one.
+priv fn distance(a: str, b: str) -> u64 {
+    let above: Vec<u64> = []
+    let row: Vec<u64> = []
+    for i in 0..b.len() + 1 { row.push(i) }
+    for i in 0..a.len() {
+        let next: Vec<u64> = [i + 1]
+        for k in 0..b.len() {
+            let least = std.num.min(row[k] + if a.byte(i) == b.byte(k) { 0 } else { 1 }, std.num.min(next[k], row[k + 1]) + 1)
+            if i > 0 && k > 0 && a.byte(i) == b.byte(k - 1) && a.byte(i - 1) == b.byte(k) { least = std.num.min(least, above[k - 1] + 1) }
+            next.push(least)
+        }
+        above = move row
+        row = move next
+    }
+    row[b.len()]
+}

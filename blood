@@ -1,0 +1,5 @@
+#!/bin/sh
+# The Blood compiler pinned to this project. tools/get-blood.sh puts it there.
+own="$(dirname "$(realpath "$0")")/.tools/blood/blood"
+[ -x "$own" ] || { echo "there is no Blood compiler yet: run tools/get-blood.sh" >&2; exit 1; }
+exec "$own" "$@"

@@ -1,0 +1,14 @@
+namespace tasks
+
+@timeout(ms: 10000)
+test "pages are the same in any way they're loaded" {
+    provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Server } {
+        let one = match started(std.sys.Fs.read_text("examples/tasks/pages.heme")?) { .Ok(one) => one.clone(), .Err(why) => { assert why == ""; return } }
+        let urls = ["/home", "/news", "/shop", "/nowhere"]
+        let plain = titles(mut one, "one_by_one", urls)
+        assert plain == ["/home: Welcome", "/news: News", "/shop: Shop", "/nowhere: not found"]
+        assert titles(mut one, "together", urls) == plain
+        assert titles(mut one, "in_time", ["/archive"]) == ["/archive: too slow"]
+        assert titles(mut one, "fastest", ["/archive", "/home"]) == ["/home: Welcome"]
+    }
+}

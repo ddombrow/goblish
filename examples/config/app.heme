@@ -1,0 +1,11 @@
+// The settings. Try a wrong name for one, a text for the port, or 0 workers.
+
+let services = ["users", "orders", "search"]
+
+let config machine =
+    let is_live = Str.starts_with "live-" machine.name
+    let reports = Settings.route "/reports" "http://reports.internal"
+    { Settings.default with
+        workers = if is_live then machine.cores * 2 else 2,
+        level = if is_live then Warning else Debug,
+        routes = { reports with seconds = 300 } :: List.map (fun s -> Settings.route $"/{s}" $"http://{s}.internal") services }

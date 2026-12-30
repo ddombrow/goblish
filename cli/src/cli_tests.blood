@@ -1,0 +1,69 @@
+namespace heme_cli
+
+/// Runs `src` with these arguments and this on stdin, and gives what was written to stdout and to stderr.
+priv fn outcome(src: str, args: Vec<str>, input: str, limits: heme.Limits) -> (bool, str, str) needs { heme.Natives, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("s.heme", src)?
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(input)
+        let is_fine = run("s.heme", args, limits, false)?
+        let out = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stdout_bytes().view_of())
+        let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
+        (is_fine, move out, move err)
+    }
+}
+
+test "a script gets arguments and stdin" {
+    provide { heme.Natives.None } {
+        provide { std.sys.MemFs } {
+            assert outcome("let main args = Str.join \"+\" args", ["a", "b"], "", heme.Limits {})? == (true, "a+b", "")
+            assert outcome("let main _ = \"fixed\"", [], "unread", heme.Limits {})? == (true, "fixed", "")
+            assert outcome("let main args input = $\"{List.len args}:{Str.to_upper input}\"", ["a"], "text", heme.Limits {})? == (true, "1:TEXT", "")
+        }
+    }
+}
+
+test "what goes wrong is on stderr, with where" {
+    provide { heme.Natives.None } {
+        provide { std.sys.MemFs } {
+            for (src, why) in [
+                ("let main args = args", "s.heme:1:5: `main` is "),
+                ("let other = 1", "s.heme:1:1: this has to define `main`"),
+                ("let main args =\n    $\"{1 / List.len args}\"", "s.heme:2:8: this divides by zero"),
+                ("let rec f x = f x\nlet main args = f args", "s.heme:"),
+                ("let main args =", "s.heme:")
+            ] {
+                let (is_fine, out, err) = outcome(src, [], "", heme.Limits { max_steps: 10000 })?
+                assert !is_fine && out == ""
+                assert err.starts_with(why)
+            }
+            provide { std.sys.Stdio.Capture } {
+                assert !run("none.heme", [], heme.Limits {}, false)?
+                assert std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of()).starts_with("heme: can't read none.heme")
+            }
+        }
+    }
+}
+
+test "check looks at every file" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("good.heme", "let x = 1")?
+        std.sys.write_text("bad.heme", "let x = y")?
+        provide { std.sys.Stdio.Capture } {
+            assert check(["good.heme"])
+            assert !check(["bad.heme", "good.heme", "none.heme"])
+            let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
+            assert err.contains("bad.heme:1:9: ") && err.contains("none.heme") && !err.contains("good.heme")
+        }
+    }
+}
+
+test "the tour runs" {
+    provide { heme.Natives.None } {
+        let src = provide { std.sys.Host } { std.sys.Fs.read_text("examples/tour.heme")? }
+        provide { std.sys.MemFs } {
+            let (is_fine, out, err) = outcome(src, ["Ada", "Grace"], "", heme.Limits {})?
+            assert is_fine && err == ""
+            for line in ["Hello, Ada and Grace!\n", "\nsum_of_even_squares = 20\n", "\ndescribe = nothing, just 1, something that starts below 0, 1 and 2 more\n", "\ncount_words = be:2 not:1 or:1 to:2\n"] { assert out.contains(line) }
+        }
+    }
+}

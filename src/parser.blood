@@ -1,0 +1,982 @@
+/// Tokens to a `Script`.
+///
+/// Layout works by columns. A block that starts on a new line is a list of statements that all start in its column. In
+/// it, a line that starts further right continues the statement before it, and one that starts in the same column is the
+/// next one, unless its first token can't start a statement, such as `|>` or `else`. One further left ends the block.
+/// A block that starts on the line it belongs to, as in `let x = 1`, is one statement.
+namespace heme.syntax
+
+/// How far things can be nested. This and `MAX_HEIGHT` keep every pass from running out of stack.
+priv const MAX_DEPTH: u32 = 200
+/// The same for what grows without nesting, such as `a + b + c`.
+priv const MAX_HEIGHT: u32 = 400
+
+/// There's a diagnostic for what went wrong.
+@derive(Copy)
+priv struct Stop {}
+
+/// The column lines have to be right of, except for the token `start`, which it was taken from.
+///
+/// The others are for a `match` or `if` inside another one, with no bracket between them. Lines that start with `|` up to
+/// the column `cases` are the outer match's. `has_then` is for being between an outer `then` and its `else`. `is_inline` is for
+/// something in a list or record that isn't at the start of its line: a block in it can start left of it.
+@derive(Copy)
+priv struct Edge { col: u32, start: u64, cases: u32 = 0, has_then: bool = false, is_inline: bool = false }
+
+priv struct Parser {
+    tokens: Vec<Token>
+    at: u64 = 0
+    edge: Edge
+    depth: u32 = 0
+    out: Script
+    /// For each expression, how many are below each other in it.
+    heights: Vec<u32> = []
+    problems: Vec<Diagnostic>
+}
+
+pub struct Parsed { pub script: Script, pub problems: Vec<Diagnostic> }
+
+priv fn Parser.new(src: str) -> Parser {
+    let lexed = lex(src)
+    Parser {
+        tokens: lexed.tokens.clone(), problems: lexed.problems.clone(), edge: Edge { col: 0, start: 0 },
+        out: Script { names: lexed.names.clone(), strings: lexed.strings.clone(), exprs: [], expr_spans: [], pats: [], pat_spans: [], types: [], type_spans: [], items: [] },
+    }
+}
+
+pub fn parse(src: str) -> Parsed {
+    let p = Parser.new(src)
+    while !(p.raw().kind is .End) {
+        p.edge = Edge { col: 1, start: p.at }
+        p.depth = 0
+        let start = p.at
+        try { p.item()? } catch {
+            Stop {} => {
+                // On to the next definition.
+                if p.at == start && !(p.raw().kind is .End) { p.at += 1 }
+                while !(p.raw().kind is .End) && !(p.raw().first && p.raw().span.col == 1 && p.raw().kind is .Key(.Let | .Type)) { p.at += 1 }
+            }
+        }
+    }
+    p.problems.sort_by { a, b => a.span.from.cmp(b.span.from) }
+    Parsed { script: p.out.clone(), problems: p.problems.clone() }
+}
+
+/// A type on its own, as in the signature of a host function. It's `ty` in `script`, if there are no problems.
+pub struct ParsedType { pub script: Script, pub ty: u32, pub problems: Vec<Diagnostic> }
+
+pub fn parse_type(src: str) -> ParsedType {
+    let p = Parser.new(src)
+    let ty = try { p.lone_type()? } catch { Stop {} => NONE }
+    ParsedType { script: p.out.clone(), ty, problems: p.problems.clone() }
+}
+
+priv fn Parser.lone_type(mut p: Parser) -> u32 fails { Stop } {
+    let ty = p.type_expr()?
+    if !(p.raw().kind is .End) { p.expected<()>("the end of the type", "")? }
+    ty
+}
+
+// Tokens
+
+/// The next token, wherever it is.
+priv fn Parser.raw(p: Parser) -> Token { p.tokens[p.at] }
+
+/// Whether the next token can't start a statement, so that it can go on with one from the same column.
+priv fn Parser.continues(p: Parser) -> bool {
+    match p.raw().kind {
+        .Sym(s) => match s {
+            .Minus => !p.is_prefix()
+            .ParenL | .SquareL | .BraceL | .Under => false
+            _ => true
+        }
+        .Key(k) => k is .Then | .Else | .With | .Do | .And | .In | .Of | .When
+        _ => false
+    }
+}
+
+/// The next token, or `End` if it's on a line that isn't part of this.
+priv fn Parser.peek(p: Parser) -> Kind {
+    let t = p.raw()
+    if t.first && p.at != p.edge.start && (t.span.col < p.edge.col || (t.span.col == p.edge.col && !p.continues())) { return .End }
+    t.kind
+}
+
+/// `-x` rather than `- x` or `a-x`.
+priv fn Parser.is_prefix(p: Parser) -> bool {
+    p.raw().kind is .Sym(.Minus) && p.raw().spaced && p.at + 1 < p.tokens.len() && !p.tokens[p.at + 1].spaced
+}
+
+priv fn Parser.at_sym(p: Parser, sym: Sym) -> bool { if p.peek() is .Sym(s) { s == sym } else { false } }
+priv fn Parser.at_key(p: Parser, key: Key) -> bool { if p.peek() is .Key(k) { k == key } else { false } }
+
+priv fn Parser.take_sym(mut p: Parser, sym: Sym) -> bool {
+    let is_it = p.at_sym(sym)
+    if is_it { p.at += 1 }
+    is_it
+}
+
+priv fn Parser.take_key(mut p: Parser, key: Key) -> bool {
+    let is_it = p.at_key(key)
+    if is_it { p.at += 1 }
+    is_it
+}
+
+/// Whether the next token closes a bracket, wherever it is. If so, takes it.
+priv fn Parser.close(mut p: Parser, sym: Sym) -> bool {
+    let is_it = if p.raw().kind is .Sym(s) { s == sym } else { false }
+    if is_it { p.at += 1 }
+    is_it
+}
+
+priv fn sym_text(s: Sym) -> str {
+    match s {
+        .ParenL => "(", .ParenR => ")", .SquareL => "[", .SquareR => "]", .BraceL => "{", .BraceR => "}"
+        .Comma => ",", .Colon => ":", .Dot => ".", .Bar => "|", .Arrow => "->", .Effect => "=>", .Set => "<-", .Pipe => "|>", .Cons => "::", .Under => "_"
+        .Eq => "=", .Ne => "<>", .Lt => "<", .Le => "<=", .Gt => ">", .Ge => ">="
+        .Plus => "+", .Minus => "-", .Star => "*", .Slash => "/", .Percent => "%", .AndAnd => "&&", .OrOr => "||"
+    }
+}
+
+priv fn key_text(k: Key) -> str {
+    match k {
+        .Let => "let", .Rec => "rec", .Mut => "mut", .And => "and", .Fun => "fun", .If => "if", .Then => "then", .Else => "else"
+        .Match => "match", .With => "with", .When => "when", .Type => "type", .Of => "of", .True => "true", .False => "false"
+        .While => "while", .Do => "do", .For => "for", .In => "in"
+    }
+}
+
+/// What the next token is, for a diagnostic.
+priv fn Parser.found(p: Parser) -> str {
+    match p.raw().kind {
+        .Lower(n) | .Upper(n) => "`${p.out.names[n]}`"
+        .TypeVar(n) => "`'${p.out.names[n]}`"
+        .Int(_) | .Float(_) => "a number"
+        .Str(_) | .TextStart | .Piece(_) | .TextEnd => "text"
+        .HoleStart => "`{`"
+        .HoleEnd => "`}`"
+        .Key(k) => "`${key_text(k)}`"
+        .Sym(s) => "`${sym_text(s)}`"
+        .Bad => "this"
+        .End => "the end of the script"
+    }
+}
+
+priv fn Parser.complain(mut p: Parser, span: Span, message: str, hint: str) {
+    if p.problems.len() < MAX_PROBLEMS { p.problems.push(Diagnostic { message: message.clone(), hint: hint.clone(), span }) }
+}
+
+/// Fails at the next token. `wanted` is what should have been there.
+priv fn Parser.expected<T>(mut p: Parser, wanted: str, hint: str) -> T fails { Stop } {
+    let t = p.raw()
+    // The lexer has said so already.
+    if t.kind is .Bad { fail Stop {} }
+    let is_out = !(t.kind is .End) && p.peek() is .End
+    let found = p.found()
+    let why = if hint != "" { hint.clone() } else if is_out { "this line isn't indented enough to go on with what's before it" } else { "" }
+    p.complain(t.span, "expected $wanted, but found $found", why)
+    fail Stop {}
+}
+
+priv fn Parser.need_sym(mut p: Parser, sym: Sym, after: str) fails { Stop } {
+    if !p.take_sym(sym) { p.expected<()>("`${sym_text(sym)}` $after", "")? }
+}
+
+priv fn Parser.need_key(mut p: Parser, key: Key, after: str) fails { Stop } {
+    if !p.take_key(key) { p.expected<()>("`${key_text(key)}` $after", "")? }
+}
+
+/// From where `from` starts to the end of the last token that was taken.
+priv fn Parser.span_since(p: Parser, from: Span) -> Span {
+    Span { to: if p.at == 0 { from.to } else { std.num.max(p.tokens[p.at - 1].span.to, from.to) }, ..from }
+}
+
+priv fn Parser.enter(mut p: Parser) fails { Stop } {
+    p.depth += 1
+    if p.depth > MAX_DEPTH {
+        p.complain(p.raw().span, "this is nested too deeply", "give parts of it a name with `let`")
+        fail Stop {}
+    }
+}
+
+// Tables
+
+priv fn Parser.height(p: Parser, e: u32) -> u32 { if e == NONE { 0 } else { p.heights[e] } }
+
+priv fn Parser.highest(p: Parser, list: Vec<u32>) -> u32 {
+    let most: u32 = 0
+    for e in list { most = std.num.max(most, p.height(e)) }
+    most
+}
+
+priv fn Parser.highest_init(p: Parser, list: Vec<Init>) -> u32 {
+    let most: u32 = 0
+    for i in list { most = std.num.max(most, p.height(i.value)) }
+    most
+}
+
+priv fn Parser.height_below(p: Parser, e: Expr) -> u32 {
+    match e {
+        .Unit | .Bool(_) | .Int(_) | .Float(_) | .Str(_) | .Var(_) | .Ctor(_) => 0
+        .Text(list) | .Tuple(list) | .List(list) => p.highest(list)
+        .Fun { body, .. } => p.height(body)
+        .Call { callee, args } => std.num.max(p.height(callee), p.highest(args))
+        .Binary { left, right, .. } => std.num.max(p.height(left), p.height(right))
+        .Negate(x) => p.height(x)
+        .If { cond, yes, no } => std.num.max(p.height(cond), std.num.max(p.height(yes), p.height(no)))
+        .Match { subject, arms } => {
+            let most = p.height(subject)
+            for a in arms { most = std.num.max(most, std.num.max(p.height(a.guard), p.height(a.body))) }
+            most
+        }
+        .Record(inits) => p.highest_init(inits)
+        .Update { base, inits } => std.num.max(p.height(base), p.highest_init(inits))
+        .Field { base, .. } => p.height(base)
+        .Typed { expr, .. } => p.height(expr)
+        .Block(stmts) => {
+            let most: u32 = 0
+            for s in stmts {
+                let h = match s {
+                    .Let { bindings, .. } => {
+                        let high: u32 = 0
+                        for b in bindings { high = std.num.max(high, p.height(b.body)) }
+                        high
+                    }
+                    .Set { value, .. } => p.height(value)
+                    .While { cond, body } => std.num.max(p.height(cond), p.height(body))
+                    .For { list, body, .. } => std.num.max(p.height(list), p.height(body))
+                    .Do(x) => p.height(x)
+                }
+                most = std.num.max(most, h)
+            }
+            most
+        }
+    }
+}
+
+priv fn Parser.expr_at(mut p: Parser, from: Span, move e: Expr) -> u32 fails { Stop } {
+    let height = p.height_below(e) + 1
+    if height > MAX_HEIGHT {
+        p.complain(from, "this expression is too long", "give parts of it a name with `let`")
+        fail Stop {}
+    }
+    p.heights.push(height)
+    p.out.expr_spans.push(p.span_since(from))
+    p.out.exprs.push(move e)
+    (p.out.exprs.len() - 1).to_u32()
+}
+
+priv fn Parser.pat_at(mut p: Parser, from: Span, move x: Pat) -> u32 {
+    p.out.pat_spans.push(p.span_since(from))
+    p.out.pats.push(move x)
+    (p.out.pats.len() - 1).to_u32()
+}
+
+priv fn Parser.type_at(mut p: Parser, from: Span, move t: Type) -> u32 {
+    p.out.type_spans.push(p.span_since(from))
+    p.out.types.push(move t)
+    (p.out.types.len() - 1).to_u32()
+}
+
+// The top level
+
+priv fn Parser.item(mut p: Parser) fails { Stop } {
+    let t = p.raw()
+    if t.first && t.span.col != 1 {
+        p.complain(t.span, "this line is indented, but isn't part of anything", "start definitions in the first column")
+        fail Stop {}
+    }
+    if p.take_key(.Type) { p.type_def()? } else if p.at_key(.Let) {
+        let from = p.raw().span
+        let s = p.let_stmt()?
+        match s {
+            .Let { is_rec, is_mut, bindings } => {
+                if is_mut {
+                    p.complain(from, "only something inside a function can be `mut`", "take out `mut`, or move this into the function that changes it")
+                    fail Stop {}
+                }
+                p.out.items.push(.Let { is_rec, bindings: bindings.clone() })
+            }
+            _ => {}
+        }
+    } else { p.expected<()>("`let` or `type`", "a script is a list of definitions")? }
+    if !(p.peek() is .End) { p.expected<()>("the end of this definition", "")? }
+}
+
+priv fn Parser.type_def(mut p: Parser) fails { Stop } {
+    let span = p.raw().span
+    let name = p.upper("a name for the type")?
+    let params: Vec<u32> = []
+    if p.take_sym(.Lt) {
+        while true {
+            if p.peek() is .TypeVar(v) {
+                p.at += 1
+                params.push(v)
+            } else { p.expected<()>("a type parameter, such as `'a`", "")? }
+            if !p.take_sym(.Comma) { break }
+        }
+        p.need_sym(.Gt, "after the type parameters")?
+    }
+    p.need_sym(.Eq, "after the type's name")?
+    let parts: Vec<Part> = []
+    let is_record = p.take_sym(.BraceL)
+    if is_record {
+        let old = p.edge
+        while !p.close(.BraceR) {
+            p.edge = Edge { col: p.raw().span.col, start: p.at }
+            let at = p.raw().span
+            let field = p.lower("a field's name")?
+            p.need_sym(.Colon, "after the field's name")?
+            parts.push(Part { name: field, span: at, ty: p.type_expr()? })
+            if !p.separator(.BraceR, "or `}` after this field")? { break }
+        }
+        p.edge = old
+    } else {
+        p.take_sym(.Bar)
+        while true {
+            let at = p.raw().span
+            let case = p.upper("a case's name")?
+            parts.push(Part { name: case, span: at, ty: if p.take_key(.Of) { p.type_expr()? } else { NONE } })
+            if !p.take_sym(.Bar) { break }
+        }
+    }
+    if parts.len() == 0 {
+        p.complain(span, "a record needs at least one field", "")
+        fail Stop {}
+    }
+    p.out.items.push(.Type(TypeDef { name, span, params, is_record, parts }))
+}
+
+priv fn Parser.upper(mut p: Parser, what: str) -> u32 fails { Stop } {
+    if p.peek() is .Upper(n) {
+        p.at += 1
+        return n
+    }
+    p.expected<u32>(what, if p.peek() is .Lower(_) { "types and cases start with a capital letter" } else { "" })?
+}
+
+priv fn Parser.lower(mut p: Parser, what: str) -> u32 fails { Stop } {
+    if p.peek() is .Lower(n) {
+        p.at += 1
+        return n
+    }
+    p.expected<u32>(what, if p.peek() is .Upper(_) { "names of values and fields start with a small letter" } else { "" })?
+}
+
+/// After one of several things between brackets: takes a comma, or sees that the next one is on a line of its own. False
+/// after taking the closing bracket.
+priv fn Parser.separator(mut p: Parser, closing: Sym, wanted: str) -> bool fails { Stop } {
+    if p.close(closing) { return false }
+    if p.close(.Comma) { return !p.close(closing) }
+    let t = p.raw()
+    if t.first && t.span.col == p.edge.col && !(t.kind is .End) { return true }
+    p.expected<bool>("`,` $wanted", if t.first { "or line it up with the one before it" } else { "" })?
+}
+
+// Types
+
+/// `A -> B` or `A => B`, where the arrows go to the right.
+priv fn Parser.type_expr(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.enter()?
+    let left = p.type_product()?
+    let is_pure = p.at_sym(.Arrow)
+    let out = if is_pure || p.at_sym(.Effect) {
+        p.at += 1
+        let to = p.type_expr()?
+        p.type_at(from, .Fun { from: left, to, is_pure })
+    } else { left }
+    p.depth -= 1
+    out
+}
+
+/// `A * B`
+priv fn Parser.type_product(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    let parts: Vec<u32> = [p.type_atom()?]
+    while p.take_sym(.Star) { parts.push(p.type_atom()?) }
+    if parts.len() == 1 { parts[0] } else { p.type_at(from, .Tuple(parts)) }
+}
+
+priv fn Parser.type_atom(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    if p.peek() is .TypeVar(v) {
+        p.at += 1
+        return p.type_at(from, .Var(v))
+    }
+    if p.take_sym(.ParenL) {
+        let old = p.edge
+        p.edge = Edge { col: 0, start: p.at }
+        if p.at_sym(.ParenR) { p.expected<()>("a type", "the type of `()` is `Unit`")? }
+        let inner = p.type_expr()?
+        p.need_sym(.ParenR, "after this type")?
+        p.edge = old
+        return inner
+    }
+    let first = p.upper("a type")?
+    let name = if p.take_sym(.Dot) { Name { module: first, name: p.upper("a type")? } } else { Name { name: first } }
+    let args: Vec<u32> = []
+    if p.take_sym(.Lt) {
+        while true {
+            args.push(p.type_expr()?)
+            if !p.take_sym(.Comma) { break }
+        }
+        p.need_sym(.Gt, "after what the type is of")?
+    }
+    p.type_at(from, .Named { name, args })
+}
+
+// Statements
+
+/// What comes after `=`, `->`, `then` and the like. `opener` is that, for diagnostics.
+priv fn Parser.block(mut p: Parser, opener: str) -> u32 fails { Stop } {
+    let t = p.raw()
+    let old = p.edge
+    p.enter()?
+    let is_left = old.is_inline && t.first && t.span.col > 1 && t.span.col < old.col && !p.continues() && !(t.kind is .End)
+    if !is_left && p.peek() is .End { p.expected<()>("an expression after $opener", if t.kind is .End { "" } else { "indent it further than the line it belongs to" })? }
+    if !t.first {
+        if p.at_key(.Let) { p.expected<()>("an expression after $opener", "a `let` in here goes on a line of its own, with what it's for below it")? }
+        let s = p.stmt()?
+        p.depth -= 1
+        return match s {
+            .Do(e) => e
+            _ => p.expr_at(t.span, .Block([s.clone()]))?
+        }
+    }
+    p.edge = Edge { col: t.span.col, start: p.at, has_then: false, is_inline: false, ..old }
+    let stmts: Vec<Stmt> = []
+    while true {
+        stmts.push(p.stmt()?)
+        let next = p.raw()
+        if !(p.peek() is .End) {
+            // Something around this may want it, on the same line or a later one.
+            if !next.first { break }
+            if p.continues() { break }
+        }
+        if !(next.first && next.span.col == t.span.col) || next.kind is .End { break }
+        p.edge = Edge { col: t.span.col, start: p.at, has_then: false, is_inline: false, ..old }
+    }
+    p.edge = old
+    p.depth -= 1
+    if stmts.len() == 1 && stmts[0] is .Do(e) { return e }
+    if stmts[stmts.len() - 1] is .Let { .. } {
+        p.complain(p.span_since(t.span), "this ends with a `let`, so it has no value", "add a line below it that says what the result is")
+        fail Stop {}
+    }
+    p.expr_at(t.span, .Block(stmts))?
+}
+
+priv fn Parser.stmt(mut p: Parser) -> Stmt fails { Stop } {
+    if p.at_key(.Let) { return p.let_stmt()? }
+    if p.take_key(.While) {
+        let cond = p.expr()?
+        p.need_key(.Do, "after the condition")?
+        return .While { cond, body: p.block("`do`")? }
+    }
+    if p.take_key(.For) {
+        let pat = p.pattern()?
+        p.need_key(.In, "after the name")?
+        let list = p.expr()?
+        p.need_key(.Do, "after the list")?
+        return .For { pat, list, body: p.block("`do`")? }
+    }
+    if p.peek() is .Lower(name) && p.at + 1 < p.tokens.len() && p.tokens[p.at + 1].kind is .Sym(.Set) {
+        let at = p.raw().span
+        p.at += 2
+        return .Set { name, at, value: p.block("`<-`")? }
+    }
+    let e = p.expr()?
+    if p.at_sym(.Set) { p.expected<()>("the end of this expression", "only a name made with `let mut` can be changed; for a record, write `{ r with x = 1 }`")? }
+    .Do(e)
+}
+
+priv fn Parser.let_stmt(mut p: Parser) -> Stmt fails { Stop } {
+    p.at += 1
+    let is_rec = p.take_key(.Rec)
+    let is_mut = !is_rec && p.take_key(.Mut)
+    let bindings: Vec<Binding> = [p.binding(is_rec, is_mut)?]
+    while p.at_key(.And) {
+        if !is_rec { p.expected<()>("the end of this `let`", "`and` only goes with `let rec`")? }
+        p.at += 1
+        bindings.push(p.binding(is_rec, false)?)
+    }
+    .Let { is_rec, is_mut, bindings }
+}
+
+priv fn Parser.binding(mut p: Parser, is_rec: bool, is_mut: bool) -> Binding fails { Stop } {
+    let from = p.raw().span
+    // `let h :: t = xs` is no function.
+    let is_cons = !is_rec && !is_mut && p.peek() is .Lower(_) && p.tokens[p.at + 1].kind is .Sym(.Cons)
+    let pat = if p.peek() is .Lower(n) && !is_cons {
+        p.at += 1
+        p.pat_at(from, .Var(n))
+    } else if is_rec || is_mut { p.expected<u32>("a name", "")? } else { p.pattern()? }
+    let is_name = p.out.pats[pat] is .Var(_)
+    let params: Vec<u32> = []
+    while is_name && p.starts_pattern() { params.push(p.pattern_atom()?) }
+    if is_mut && params.len() > 0 {
+        p.complain(from, "a function can't be `mut`", "")
+        fail Stop {}
+    }
+    if is_rec && params.len() == 0 {
+        p.complain(from, "`let rec` is for functions, and this has no parameters", "")
+        fail Stop {}
+    }
+    let result = if p.take_sym(.Colon) { p.type_expr()? } else { NONE }
+    p.need_sym(.Eq, if params.len() == 0 { "after the name" } else { "after the parameters" })?
+    Binding { pat, params, result, body: p.block("`=`")? }
+}
+
+// Expressions
+
+priv fn op_of(k: Kind) -> Option<(Op, u32)> {
+    let .Sym(s) = k else { return .None }
+    // As in F#, where the pipe and comparisons bind the same.
+    match s {
+        .OrOr => .Some((.Or, 1))
+        .AndAnd => .Some((.And, 2))
+        .Pipe => .Some((.Pipe, 3))
+        .Eq => .Some((.Eq, 3))
+        .Ne => .Some((.Ne, 3))
+        .Lt => .Some((.Lt, 3))
+        .Le => .Some((.Le, 3))
+        .Gt => .Some((.Gt, 3))
+        .Ge => .Some((.Ge, 3))
+        .Cons => .Some((.Cons, 4))
+        .Plus => .Some((.Add, 5))
+        .Minus => .Some((.Sub, 5))
+        .Star => .Some((.Mul, 6))
+        .Slash => .Some((.Div, 6))
+        .Percent => .Some((.Rem, 6))
+        _ => .None
+    }
+}
+
+priv fn Parser.expr(mut p: Parser) -> u32 fails { Stop } { p.binary(1)? }
+
+/// Operators that bind at least as tightly as `least`.
+priv fn Parser.binary(mut p: Parser, least: u32) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.enter()?
+    let left = p.unary()?
+    while op_of(p.peek()) is .Some((op, tightness)) {
+        if tightness < least { break }
+        p.at += 1
+        // `::` goes to the right.
+        let right = p.binary(if op == .Cons { tightness } else { tightness + 1 })?
+        left = p.expr_at(from, .Binary { op, left, right })?
+    }
+    p.depth -= 1
+    left
+}
+
+priv fn Parser.unary(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    if !p.at_sym(.Minus) { return p.call()? }
+    p.at += 1
+    if p.peek() is .Int(n) && !(p.tokens[p.at + 1].kind is .Sym(.Dot)) && !p.starts_argument_at(p.at + 1) { return p.int(from, n, true)? }
+    p.enter()?
+    let e = p.unary()?
+    p.depth -= 1
+    p.expr_at(from, .Negate(e))?
+}
+
+priv fn Parser.int(mut p: Parser, from: Span, n: u64, is_negative: bool) -> u32 fails { Stop } {
+    p.at += 1
+    if n == 9223372036854775808 {
+        if is_negative { return p.expr_at(from, .Int(std.i64.MIN))? }
+        p.complain(from, "this number is too large", "an Int goes up to 9223372036854775807")
+        fail Stop {}
+    }
+    p.expr_at(from, .Int(if is_negative { -n.to_i64() } else { n.to_i64() }))?
+}
+
+/// Whether the token at `i`, which is on the same line, would be an argument.
+priv fn Parser.starts_argument_at(p: Parser, i: u64) -> bool {
+    !p.tokens[i].first && match p.tokens[i].kind {
+        .Lower(_) | .Upper(_) | .Int(_) | .Float(_) | .Str(_) | .TextStart => true
+        .Sym(s) => s is .ParenL | .SquareL | .BraceL
+        .Key(k) => k is .True | .False
+        _ => false
+    }
+}
+
+priv fn Parser.starts_argument(p: Parser) -> bool {
+    match p.peek() {
+        .Lower(_) | .Upper(_) | .Int(_) | .Float(_) | .Str(_) | .TextStart | .Bad => true
+        .Sym(s) => s is .ParenL | .SquareL | .BraceL || p.is_prefix()
+        .Key(k) => k is .True | .False
+        _ => false
+    }
+}
+
+/// `f a b`
+priv fn Parser.call(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    let callee = p.postfix()?
+    let args: Vec<u32> = []
+    while p.starts_argument() {
+        let at = p.raw().span
+        if p.is_prefix() {
+            p.at += 1
+            if p.peek() is .Int(n) { args.push(p.int(at, n, true)?) } else {
+                let e = p.postfix()?
+                args.push(p.expr_at(at, .Negate(e))?)
+            }
+        } else { args.push(p.postfix()?) }
+    }
+    if args.len() == 0 { callee } else { p.expr_at(from, .Call { callee, args })? }
+}
+
+/// `r.x.y`, with no blanks before the dots.
+priv fn Parser.postfix(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    let e = p.atom()?
+    while p.at_sym(.Dot) && !p.raw().spaced {
+        p.at += 1
+        let at = p.raw().span
+        let name = p.lower("a field's name after `.`")?
+        e = p.expr_at(from, .Field { base: e, name, at })?
+    }
+    e
+}
+
+priv fn Parser.atom(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    match p.peek() {
+        .Lower(name) => {
+            p.at += 1
+            p.expr_at(from, .Var(Name { name }))?
+        }
+        .Upper(first) => {
+            p.at += 1
+            if !p.at_sym(.Dot) || p.raw().spaced { return p.expr_at(from, .Ctor(Name { name: first }))? }
+            p.at += 1
+            match p.peek() {
+                .Lower(name) => {
+                    p.at += 1
+                    p.expr_at(from, .Var(Name { module: first, name }))?
+                }
+                .Upper(name) => {
+                    p.at += 1
+                    p.expr_at(from, .Ctor(Name { module: first, name }))?
+                }
+                _ => p.expected<u32>("a name after `.`", "")?
+            }
+        }
+        .Int(n) => p.int(from, n, false)?
+        .Float(x) => {
+            p.at += 1
+            p.expr_at(from, .Float(x))?
+        }
+        .Str(s) => {
+            p.at += 1
+            p.expr_at(from, .Str(s))?
+        }
+        .TextStart => p.text()?
+        .Key(k) => match k {
+            .True | .False => {
+                p.at += 1
+                p.expr_at(from, .Bool(k == .True))?
+            }
+            .Fun => p.function()?
+            .If => p.if_expr()?
+            .Match => p.match_expr()?
+            _ => p.expected<u32>("an expression", if k is .Let { "a `let` goes on a line of its own" } else { "" })?
+        }
+        .Sym(s) => match s {
+            .ParenL => p.parens()?
+            .SquareL => {
+                p.at += 1
+                let old = p.edge
+                let items: Vec<u32> = []
+                while !p.close(.SquareR) {
+                    p.edge = Edge { col: p.raw().span.col, start: p.at, is_inline: !p.raw().first }
+                    items.push(p.expr()?)
+                    if !p.separator(.SquareR, "or `]` after this")? { break }
+                }
+                p.edge = old
+                p.expr_at(from, .List(items))?
+            }
+            .BraceL => p.record()?
+            _ => p.expected<u32>("an expression", "")?
+        }
+        _ => p.expected<u32>("an expression", "")?
+    }
+}
+
+priv fn Parser.text(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.at += 1
+    let pieces: Vec<u32> = []
+    while true {
+        let t = p.raw()
+        match t.kind {
+            .Piece(s) => {
+                p.at += 1
+                pieces.push(p.expr_at(t.span, .Str(s))?)
+            }
+            .HoleStart => {
+                p.at += 1
+                let old = p.edge
+                p.edge = Edge { col: 0, start: p.at }
+                pieces.push(p.expr()?)
+                if !(p.raw().kind is .HoleEnd) { p.expected<()>("`}` after this expression", "")? }
+                p.edge = old
+                p.at += 1
+            }
+            .TextEnd => {
+                p.at += 1
+                break
+            }
+            _ => p.expected<()>("the rest of this text", "")?
+        }
+    }
+    p.expr_at(from, .Text(pieces))?
+}
+
+priv fn Parser.function(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.at += 1
+    let params: Vec<u32> = []
+    while p.starts_pattern() { params.push(p.pattern_atom()?) }
+    if params.len() == 0 { p.expected<()>("a parameter after `fun`", "a function of nothing is `fun () -> ...`")? }
+    p.need_sym(.Arrow, "after the parameters")?
+    let body = p.block("`->`")?
+    p.expr_at(from, .Fun { params, body })?
+}
+
+priv fn Parser.if_expr(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.at += 1
+    let cond = p.expr()?
+    p.need_key(.Then, "after the condition")?
+    let old = p.edge
+    p.edge = Edge { has_then: true, ..old }
+    let yes = p.block("`then`")?
+    p.edge = old
+    // An `else` on a line further left than this is that of an `if` around it that still lacks one.
+    let is_outer = old.has_then && p.raw().first && p.raw().span.col < from.col
+    let no = if !is_outer && p.take_key(.Else) { p.block("`else`")? } else { NONE }
+    p.expr_at(from, .If { cond, yes, no })?
+}
+
+priv fn Parser.match_expr(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.at += 1
+    let subject = p.expr()?
+    p.need_key(.With, "after what to match")?
+    let arms: Vec<Arm> = []
+    let old = p.edge
+    // The least column for a line with a case. That's where the first such line starts, and it's right of the cases of a
+    // match around this one.
+    let least = old.cases + 1
+    if !p.at_sym(.Bar) && (p.raw().first || p.peek() is .End) { p.expected<()>("`|` and a pattern after `with`", "")? }
+    let is_lined = false
+    while true {
+        if p.at_sym(.Bar) {
+            let t = p.raw()
+            if t.first && t.span.col < least { break }
+            if t.first && !is_lined {
+                is_lined = true
+                least = t.span.col
+            }
+            p.at += 1
+        } else if arms.len() > 0 { break }
+        p.edge = Edge { cases: if is_lined { least } else { old.cases }, ..old }
+        let pat = p.pattern()?
+        let guard = if p.take_key(.When) { p.expr()? } else { NONE }
+        p.need_sym(.Arrow, if guard == NONE { "after the pattern" } else { "after the condition" })?
+        arms.push(Arm { pat, guard, body: p.block("`->`")? })
+    }
+    p.edge = old
+    p.expr_at(from, .Match { subject, arms })?
+}
+
+/// `()`, `(e)`, `(e : T)` or `(a, b)`
+priv fn Parser.parens(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.at += 1
+    if p.close(.ParenR) { return p.expr_at(from, .Unit)? }
+    let old = p.edge
+    p.edge = Edge { col: 0, start: p.at }
+    let items: Vec<u32> = [p.expr()?]
+    if p.take_sym(.Colon) {
+        let ty = p.type_expr()?
+        p.need_sym(.ParenR, "after the type")?
+        p.edge = old
+        return p.expr_at(from, .Typed { expr: items[0], ty })?
+    }
+    while p.take_sym(.Comma) { items.push(p.expr()?) }
+    if !p.close(.ParenR) { p.expected<()>("`)` or `,` after this", "")? }
+    p.edge = old
+    if items.len() == 1 { items[0] } else { p.expr_at(from, .Tuple(items))? }
+}
+
+/// `{ x = 1, y = 2 }` or `{ r with x = 1 }`
+priv fn Parser.record(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.at += 1
+    let old = p.edge
+    let base = NONE
+    let is_field = p.raw().kind is .Lower(_) && p.tokens[p.at + 1].kind is .Sym(.Eq | .Comma | .BraceR)
+    if !is_field && !(p.raw().kind is .Sym(.BraceR)) {
+        p.edge = Edge { col: 0, start: p.at }
+        base = p.postfix()?
+        p.need_key(.With, "or `=` after this")?
+    }
+    let inits: Vec<Init> = []
+    while !p.close(.BraceR) {
+        p.edge = Edge { col: p.raw().span.col, start: p.at, is_inline: !p.raw().first }
+        let at = p.raw().span
+        let name = p.lower("a field's name")?
+        p.need_sym(.Eq, "after the field's name")?
+        inits.push(Init { name, span: at, value: p.block("`=`")? })
+        if !p.separator(.BraceR, "or `}` after this field")? { break }
+    }
+    p.edge = old
+    if inits.len() == 0 {
+        p.complain(from, "a record needs at least one field", "")
+        fail Stop {}
+    }
+    p.expr_at(from, if base == NONE { .Record(inits) } else { .Update { base, inits } })?
+}
+
+// Patterns
+
+priv fn Parser.starts_pattern(p: Parser) -> bool {
+    match p.peek() {
+        .Lower(_) | .Upper(_) | .Int(_) | .Float(_) | .Str(_) | .TextStart | .Bad => true
+        .Sym(s) => s is .ParenL | .SquareL | .BraceL | .Under || p.is_prefix()
+        .Key(k) => k is .True | .False
+        _ => false
+    }
+}
+
+/// `A | B`
+priv fn Parser.pattern(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.enter()?
+    let any: Vec<u32> = [p.pattern_cons()?]
+    while p.take_sym(.Bar) { any.push(p.pattern_cons()?) }
+    p.depth -= 1
+    if any.len() == 1 { any[0] } else { p.pat_at(from, .Or(any)) }
+}
+
+/// `x :: rest`
+priv fn Parser.pattern_cons(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    p.enter()?
+    let head = p.pattern_case()?
+    let out = if p.take_sym(.Cons) {
+        let tail = p.pattern_cons()?
+        p.pat_at(from, .Cons { head, tail })
+    } else { head }
+    p.depth -= 1
+    out
+}
+
+/// `Some x`
+priv fn Parser.pattern_case(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    let pat = p.pattern_atom()?
+    if p.out.pats[pat] is .Ctor { name, arg } && arg == NONE && from.from == p.out.pat_spans[pat].from && !(p.tokens[p.at - 1].kind is .Sym(.ParenR)) && p.starts_pattern() {
+        let held = p.pattern_atom()?
+        return p.pat_at(from, .Ctor { name, arg: held })
+    }
+    pat
+}
+
+priv fn Parser.pattern_atom(mut p: Parser) -> u32 fails { Stop } {
+    let from = p.raw().span
+    let is_negative = p.is_prefix() && p.peek() is .Sym(.Minus)
+    if is_negative { p.at += 1 }
+    let kind = p.peek()
+    if kind is .Int(n) {
+        p.at += 1
+        if n == 9223372036854775808 && !is_negative {
+            p.complain(from, "this number is too large", "an Int goes up to 9223372036854775807")
+            fail Stop {}
+        }
+        return p.pat_at(from, .Int(if n == 9223372036854775808 { std.i64.MIN } else if is_negative { -n.to_i64() } else { n.to_i64() }))
+    }
+    if is_negative { p.expected<()>("a whole number after `-`", "")? }
+    match kind {
+        .Lower(n) => {
+            p.at += 1
+            p.pat_at(from, .Var(n))
+        }
+        .Upper(first) => {
+            p.at += 1
+            let name = if p.at_sym(.Dot) && !p.raw().spaced {
+                p.at += 1
+                Name { module: first, name: p.upper("a case's name")? }
+            } else { Name { name: first } }
+            p.pat_at(from, .Ctor { name, arg: NONE })
+        }
+        .Str(s) => {
+            p.at += 1
+            p.pat_at(from, .Str(s))
+        }
+        .Key(.True | .False) => {
+            p.at += 1
+            p.pat_at(from, .Bool(kind is .Key(.True)))
+        }
+        .Sym(.Under) => {
+            p.at += 1
+            p.pat_at(from, .Any)
+        }
+        .Sym(.ParenL) => {
+            p.at += 1
+            if p.close(.ParenR) { return p.pat_at(from, .Unit) }
+            let old = p.edge
+            p.edge = Edge { col: 0, start: p.at }
+            let items: Vec<u32> = [p.pattern()?]
+            if p.take_sym(.Colon) {
+                let ty = p.type_expr()?
+                p.need_sym(.ParenR, "after the type")?
+                p.edge = old
+                return p.pat_at(from, .Typed { pat: items[0], ty })
+            }
+            while p.take_sym(.Comma) { items.push(p.pattern()?) }
+            if !p.close(.ParenR) { p.expected<()>("`)` or `,` after this", "")? }
+            p.edge = old
+            if items.len() == 1 { items[0] } else { p.pat_at(from, .Tuple(items)) }
+        }
+        .Sym(.SquareL) => {
+            p.at += 1
+            let old = p.edge
+            let items: Vec<u32> = []
+            while !p.close(.SquareR) {
+                p.edge = Edge { col: p.raw().span.col, start: p.at }
+                items.push(p.pattern()?)
+                if !p.separator(.SquareR, "or `]` after this")? { break }
+            }
+            p.edge = old
+            p.pat_at(from, .List(items))
+        }
+        .Sym(.BraceL) => {
+            p.at += 1
+            let old = p.edge
+            let inits: Vec<Init> = []
+            while !p.close(.BraceR) {
+                p.edge = Edge { col: p.raw().span.col, start: p.at }
+                let at = p.raw().span
+                let name = p.lower("a field's name")?
+                p.need_sym(.Eq, "after the field's name")?
+                inits.push(Init { name, span: at, value: p.pattern()? })
+                if !p.separator(.BraceR, "or `}` after this field")? { break }
+            }
+            p.edge = old
+            if inits.len() == 0 {
+                p.complain(from, "a record needs at least one field", "")
+                fail Stop {}
+            }
+            p.pat_at(from, .Record(inits))
+        }
+        .Float(_) => p.expected<u32>("a pattern", "a Float can't be matched exactly; compare it after `when`")?
+        .TextStart => p.expected<u32>("a pattern", "text in a pattern can't have holes, so leave out the `$$`")?
+        _ => p.expected<u32>("a pattern", "")?
+    }
+}

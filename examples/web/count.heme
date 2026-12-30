@@ -1,0 +1,21 @@
+// curl -d 'to be or not to be' http://localhost:8080/count
+let count words =
+    let add counts word =
+        let before = Map.get word counts |> Option.default 0
+        Map.set word (before + 1) counts
+    List.fold add Map.empty words
+
+let handle request =
+    if request.method <> "POST" then Http.error 405 "send a text to count its words"
+    else
+        request.body
+        |> Str.lines
+        |> List.flat_map (Str.split " ")
+        |> List.filter (fun word -> word <> "")
+        |> count
+        |> Map.to_list
+        // Those that are there as often stay in the order of the alphabet, which a `Map` has.
+        |> List.sort_by (fun (_, n) -> -n)
+        |> List.map (fun (word, n) -> $"{n} {word}\n")
+        |> Str.concat
+        |> Http.text

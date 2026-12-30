@@ -1,0 +1,87 @@
+/// A script that turns one table into another: CSV on stdin, CSV on stdout. All of the table goes in with one call and
+/// comes back from it, so this is also how to work with much data.
+///
+///     ./blood build filter.main --release -o filter
+///     ./filter examples/filter/slow.heme < examples/filter/log.csv
+///
+/// `table.heme` has what helps scripts with it.
+namespace filter
+
+priv const TABLE: str = "examples/filter/table.heme"
+/// For large tables. The memory is also that for the table itself, once in the script's form.
+priv const LIMITS: heme.Limits = heme.Limits { max_steps: 1000000000, max_bytes: 2147483648 }
+
+pub struct Report { csv: str, rows: u64, steps: u64, bytes: u64 }
+
+pub struct File { path: str, text: str }
+
+/// What `script` makes of `csv`, or why it can't. `table` is what `table.heme` has.
+pub fn filtered(table: str, script: File, csv: str) -> Result<Report, str> needs { heme.Natives } {
+    let host = heme.Host.new()
+    for d in host.module("Table", table) { return .Err(d.render(TABLE, table)) }
+    host.expect("report", "List<Map<Str, Str>> -> List<List<Str * Str>>") catch { d => return .Err(d.message.clone()) }
+    let program = match host.compile(script.text) {
+        .Ok(p) => p.clone()
+        .Err(problems) => {
+            let all = ""
+            for p in problems { all.push(p.render(script.path, script.text)) }
+            return .Err(move all)
+        }
+    }
+
+    let lines = read_csv(csv)
+    if lines.len() == 0 { return .Err("there's no table") }
+    let rows: Vec<heme.Value> = []
+    rows.reserve(lines.len())
+    for i in 1..lines.len() {
+        let row: Vec<(str, heme.Value)> = []
+        let count = std.num.min(lines[0].len(), lines[i].len())
+        row.reserve(count)
+        for c in 0..count { row.push((lines[0][c].clone(), .Str(lines[i][c].clone()))) }
+        rows.push(.Map(move row))
+    }
+
+    let answer = program.answer("report", [.List(move rows)], LIMITS) catch { e => return .Err("${script.path}: ${e.fault.message}${if e.span is .Some(s) { ", in line ${s.line}" } else { "" }}") }
+    .Ok(Report { csv: table_of(answer.value), rows: lines.len() - 1, steps: answer.steps, bytes: answer.bytes })
+}
+
+/// The rows as CSV, with the columns that the first one has.
+priv fn table_of(v: heme.Value) -> str {
+    let out = ""
+    let .List(rows) = v else { return out }
+    for i in 0..rows.len() {
+        let .List(fields) = rows[i] else { continue }
+        if i == 0 { line_of(mut out, fields, 0) }
+        line_of(mut out, fields, 1)
+    }
+    out
+}
+
+/// The names of the fields, which are at 0, or what's in them, at 1.
+priv fn line_of(mut out: str, fields: Vec<heme.Value>, which: u64) {
+    for i in 0..fields.len() {
+        if i > 0 { out.push(",") }
+        if fields[i] is .Tuple(both) { write_field(mut out, both[which].text() ?? "") }
+    }
+    out.push("\n")
+}
+
+pub fn main() -> u8 needs { heme.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("usage: filter SCRIPT < TABLE.csv")
+        return 2
+    }
+    let csv = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+    match filtered(std.sys.Fs.read_text(TABLE)?, File { path: args[0].clone(), text: std.sys.Fs.read_text(args[0])? }, csv) {
+        .Ok(r) => {
+            std.sys.Stdio.write_out(r.csv)?
+            std.sys.Stdio.eprintln("${r.rows} rows, ${r.steps} steps, ${r.bytes / 1024} KB")
+            0
+        }
+        .Err(why) => {
+            std.sys.Stdio.eprintln(why)
+            1
+        }
+    }
+}

@@ -1,0 +1,7 @@
+// Thinks longer the hungrier it gets. When that's too long, its turn is over, and the game goes on without it.
+let start = Map.empty
+
+let tick sees =
+    let mut thoughts = 0
+    for _ in List.range 0 (40000 - sees.energy * 1000) do thoughts <- thoughts + 1
+    { move = if thoughts % 2 = 0 then South else North, memory = sees.memory }

@@ -1,0 +1,11 @@
+// Whether a file is just text, where a `#` is no comment. So is one without a name.
+let is_prose path = path = "" || List.any (fun ending -> Str.ends_with ending path) [".txt", ".text", ".rst", ".adoc", ".org"]
+
+// How many bytes of spaces and tabs a line starts with. Other blanks count as text.
+let indent_of line = line |> Str.bytes |> Bytes.count_while (fun b -> b = ' ' || b = '\t')
+
+// Which of `marks` a line starts with after its indentation, or nothing. The longest, as those of documentation often start
+// with that of another comment.
+let marker marks line =
+    let text = Str.drop (indent_of line) line
+    marks |> List.fold (fun best mark -> if Str.len mark > Str.len best && Str.starts_with mark text then mark else best) ""

@@ -1,0 +1,227 @@
+/// Does what a script asks for with Blood's tasks, so that all that a script waits for at the same time is done at the same
+/// time.
+///
+///     host.effect("Http.get", "Str => Result<Str, Str>")?
+///     host.tasks()
+///
+///     layer Web: heme_tasks.Effects { fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> { ... } }
+///
+///     provide { std.tasks.PoolTasks, Web } {
+///         let answer = heme_tasks.run(mut one, "main", [], 16)?
+///     }
+namespace heme_tasks
+
+/// What the effects of a host do. This is called from many tasks at once. It says `.Err` if something can't be done at all,
+/// which ends the call; what a script should know about is a part of what it gives.
+///
+/// When nobody waits for one any more it's cancelled, as anything in a `scope` of `std.tasks` is. One that doesn't notice goes
+/// on, and the end of `run` waits for it. `Task.sleep` never gets here.
+pub shareable service Effects { fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> }
+
+/// Something to do, and how to hear that it isn't needed any more.
+priv linear struct Job { ask: heme.Ask, stop: std.tasks.CancelSource }
+
+/// What came of it.
+priv struct News { id: u64, given: Result<heme.Value, str> }
+
+priv linear struct Running { id: u64, stop: std.tasks.CancelSource }
+
+/// All that has been asked and isn't done yet.
+priv linear struct Desk {
+    /// What waits for a place, from `at` on.
+    queue: Vec<heme.Ask> = []
+    at: u64 = 0
+    /// When something is over, as `std.sys.Clock.now` has it, and what.
+    sleeps: Vec<(u64, u64)> = []
+    running: Vec<Running> = []
+    /// How many places are taken, which is also so for what's stopped but hasn't ended.
+    busy: u64 = 0
+}
+
+/// Calls `name`, and does what it asks for, at most `max_at_once` things at the same time. Each needs up to three threads while
+/// it waits, and Blood has some hundreds: see `std.tasks.Tasks.carrier_limit`. If the scope this is in is cancelled, so is the
+/// call.
+pub fn run(mut one: heme.Instance, name: str, args: [heme.Value], max_at_once: u64) -> heme.Answer
+    needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
+    fails { heme.RunError, std.tasks.Cancelled } {
+    let step = one.begin(name, args)?
+    finish(mut one, move step, max_at_once)?
+}
+
+/// The same, and keeps what it gives as `slot`: see `heme.Instance.keep`.
+pub fn run_keep(mut one: heme.Instance, slot: str, name: str, args: [heme.Value], max_at_once: u64)
+    needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
+    fails { heme.RunError, std.tasks.Cancelled } {
+    let step = one.begin_keep(slot, name, args)?
+    let _ = finish(mut one, move step, max_at_once)?
+}
+
+/// Why it ended without an answer.
+priv enum End { Failed(heme.RunError), Cancelled }
+
+priv fn finish(mut one: heme.Instance, move first: heme.Step, max_at_once: u64) -> heme.Answer
+    needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
+    fails { heme.RunError, std.tasks.Cancelled } {
+    if first is .Done(a) { return a.clone() }
+    let jobs = std.sync.Channel.unbounded<Job>()
+    let news = std.sync.Channel.unbounded<News>()
+    let desk = Desk {}
+    let most = std.num.max(max_at_once, 1)
+    let end: Result<heme.Answer, End> = scope {
+        let step = move first
+        // As many as there have ever been things to do at once.
+        let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let end = Result<heme.Answer, End>.Err(End.Cancelled)
+        while true {
+            match step {
+                .Done(a) => {
+                    end = .Ok(a.clone())
+                    break
+                }
+                .Asks { new, gone } => {
+                    desk.drop_gone(gone)
+                    desk.add(new)
+                }
+            }
+            while desk.busy < most && desk.at < desk.queue.len() {
+                // There's always room.
+                match jobs.try_send(move desk.next_job()) {
+                    .Ok(_) => {}
+                    .Err(.Full { item } | .Closed { item }) => item.close()
+                }
+                if workers.len() < desk.busy { workers.push(fork { work(jobs, news) }) }
+            }
+            let came = desk.wait(news) ?? break
+            // Then what comes means nothing, as it was cut short.
+            if std.tasks.CancelToken.is_cancelled(std.tasks.scope_token()) { break }
+            step = one.resume(came.id, came.given) catch { e => {
+                end = .Err(.Failed(e.clone()))
+                break
+            } }
+        }
+        // Nothing that's still going on is needed.
+        desk.stop_all()
+        std.sync.Channel.close(jobs)
+        for w in move workers { std.tasks.Task.join_ok(move w) }
+        move end
+    }
+    one.cancel()
+    desk.close()
+    std.sync.Channel.close_drain(move jobs) { move job => job.close() }
+    std.sync.Channel.release(move news)
+    match move end {
+        .Ok(a) => move a
+        .Err(.Failed(e)) => fail move e
+        .Err(.Cancelled) => fail std.tasks.Cancelled {}
+    }
+}
+
+/// Does jobs, and says that each is done, whatever came of it.
+priv fn work(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { heme_tasks.Effects, std.tasks.Tasks } {
+    while true {
+        let Job { ask, stop } = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        // Whichever is first ends the other one, but only `stop` can end the one that waits for it.
+        race {
+            {
+                let given = heme_tasks.Effects.perform(ask.name, ask.args.view_of())
+                let _ = news.try_send(News { id: ask.id, given: move given })
+                stop.cancel()
+            }
+            std.tasks.CancelToken.wait(stop.token())
+        }
+        std.tasks.CancelSource.close(move stop)
+    }
+}
+
+priv fn Job.close(move job: Job) {
+    let Job { ask, stop } = move job
+    let _ = ask
+    std.tasks.CancelSource.close(move stop)
+}
+
+priv fn Desk.add(mut d: Desk, new: Vec<heme.Ask>) needs { std.sys.Clock } {
+    for ask in new {
+        if ask.name != "Task.sleep" {
+            d.queue.push(ask.clone())
+            continue
+        }
+        let ms = std.num.max(if ask.args[0] is .Int(n) { n } else { 0 }, 0).to_u64()
+        // Some hundred years are enough.
+        d.sleeps.push((std.sys.Clock.now() + std.num.min(ms, 4000000000000) * 1000000, ask.id))
+    }
+}
+
+priv fn Desk.next_job(mut d: Desk) -> Job {
+    let ask = d.queue[d.at].clone()
+    d.at += 1
+    if d.at > 64 && d.at * 2 > d.queue.len() {
+        d.queue = d.queue.view_of()[d.at..d.queue.len()].to_vec()
+        d.at = 0
+    }
+    let stop = std.tasks.CancelSource.new()
+    d.running.push(Running { id: ask.id, stop: stop.share() })
+    d.busy += 1
+    Job { ask: move ask, stop: move stop }
+}
+
+/// Forgets what nobody waits for any more, and stops it if it's going on.
+priv fn Desk.drop_gone(mut d: Desk, gone: Vec<u64>) {
+    if gone.len() == 0 { return }
+    let all: Set<u64> = Set.new()
+    for id in gone { all.insert(id) }
+    let queue: Vec<heme.Ask> = []
+    for i in d.at..d.queue.len() { if !all.contains(d.queue[i].id) { queue.push(d.queue[i].clone()) } }
+    d.queue = move queue
+    d.at = 0
+    let sleeps: Vec<(u64, u64)> = []
+    for (due, id) in d.sleeps { if !all.contains(id) { sleeps.push((due, id)) } }
+    d.sleeps = move sleeps
+    for id in gone { let _ = d.end(id, true) }
+}
+
+/// Takes `id` off the list of what's running, and says whether it was on it.
+priv fn Desk.end(mut d: Desk, id: u64, is_early: bool) -> bool {
+    for i in 0..d.running.len() {
+        if d.running[i].id != id { continue }
+        if is_early { d.running[i].stop.cancel() }
+        try { d.running.swap_remove(i)?.close() } catch { std.NotFound { .. } => return false }
+        return true
+    }
+    false
+}
+
+priv fn Running.close(move r: Running) {
+    let Running { id, stop } = move r
+    let _ = id
+    std.tasks.CancelSource.close(move stop)
+}
+
+priv fn Desk.stop_all(d: Desk) { for i in 0..d.running.len() { d.running[i].stop.cancel() } }
+
+priv fn Desk.close(move d: Desk) {
+    let Desk { running, .. } = move d
+    for r in move running { r.close() }
+}
+
+/// Waits for the next thing that's done and that's still needed. `None` if this is cancelled.
+priv fn Desk.wait(mut d: Desk, news: std.sync.Channel<News>) -> Option<News> needs { std.sys.Clock } {
+    while true {
+        let first: u64 = 0
+        for i in 1..d.sleeps.len() { if d.sleeps[i] < d.sleeps[first] { first = i } }
+        let came = if d.sleeps.len() == 0 { news.recv() catch { std.sync.ChannelClosed { .. } => return .None } } else {
+            let (due, id) = d.sleeps[first]
+            let now = std.sys.Clock.now()
+            if now >= due {
+                let _ = d.sleeps.swap_remove(first) ?? (0, 0)
+                return .Some(News { id, given: .Ok(.Unit) })
+            }
+            let got = news.recv_timeout(due - now)
+            if got is .Err(.Closed) { return .None }
+            let .Ok(n) = move got else { continue }
+            move n
+        }
+        d.busy -= 1
+        if d.end(came.id, false) { return .Some(move came) }
+    }
+    .None
+}

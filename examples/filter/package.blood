@@ -1,0 +1,7 @@
+/// A script that turns one table into another.
+Package {
+    name: "filter"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: "../.." } }]
+    entry: "filter.main"
+}

@@ -1,0 +1,312 @@
+namespace heme
+
+priv fn compiled(host: Host, src: str) -> Program fails { Fault } {
+    match host.compile(src) { .Ok(p) => p.clone(), .Err(problems) => fail failed(problems[0].message) }
+}
+
+/// What a call gives, as text.
+priv fn called(p: Program, name: str, args: [Value]) -> str needs { heme.Natives } {
+    let v = p.call(name, args, Limits {}) catch { e => return "${match e.fault.kind { .Misuse => "misuse", .Failed => "failed", .Steps => "steps", .Memory => "memory" }}: ${e.fault.message}" }
+    text(v)
+}
+
+priv fn text(v: Value) -> str {
+    let out: Vec<str> = []
+    match v {
+        .Unit => "()"
+        .Bool(b) => "$b"
+        .Int(n) => "$n"
+        .Float(x) => "$x"
+        .Str(s) => "'$s'"
+        .Bytes(b) => "<${b.len()}>"
+        .List(list) => {
+            for x in list { out.push(text(x)) }
+            "[${std.text.join(out, ", ")}]"
+        }
+        .Tuple(list) => {
+            for x in list { out.push(text(x)) }
+            "(${std.text.join(out, ", ")})"
+        }
+        .Map(list) | .Record(list) => {
+            for (name, x) in list { out.push("$name: ${text(x)}") }
+            "{${std.text.join(out, ", ")}}"
+        }
+        .Case { name, held } => if held.len() == 0 { name.clone() } else { "$name ${text(held[0])}" }
+        .Kept(name) => "kept $name"
+    }
+}
+
+priv const TYPES: str = """
+type Shape = Dot | Round of Float | Named of Tag
+type Tag = { name: Str, tags: List<Str> }
+type Tree<'a> = Leaf | Node of Tree<'a> * 'a * Tree<'a>
+let same_shape (s: Shape) = s
+let same_tree (t: Tree<Int>) = t
+let same_all (a: Unit * Bool * Int * Float * Str * Bytes) = a
+let same_map (m: Map<Str, Option<Int>>) = m
+let add a b = a + b
+let pair a b = (a, b)
+let id a = a
+let empty = []
+let table = Map.of_list [("b", 1), ("a", 2)]
+let functions = [add]
+let tagged (t: Tag) = t.name + Str.concat t.tags
+let get_adder n = add n
+"""
+
+test "values go in and come out the same" {
+    provide { heme.Natives.None } {
+        let p = compiled(Host.new(), TYPES)?
+        let all: Value = .Tuple([.Unit, .Bool(true), .Int(-5), .Float(1.5), .Str("é"), .Bytes([1, 2, 255])])
+        assert called(p, "same_all", [all]) == "((), true, -5, 1.5, 'é', <3>)"
+        assert called(p, "same_shape", [.Case { name: "Dot", held: [] }]) == "Dot"
+        assert called(p, "same_shape", [.Case { name: "Round", held: [.Float(2.0)] }]) == "Round 2.0"
+        // Fields in any order.
+        let tag: Value = .Record([("tags", .List([.Str("a"), .Str("")])), ("name", .Str("n"))])
+        assert called(p, "same_shape", [.Case { name: "Named", held: [tag.clone()] }]) == "Named {name: 'n', tags: ['a', '']}"
+        assert called(p, "tagged", [tag]) == "'na'"
+        let leaf: Value = .Case { name: "Leaf", held: [] }
+        let node: Value = .Case { name: "Node", held: [.Tuple([leaf.clone(), .Int(1), leaf.clone()])] }
+        assert called(p, "same_tree", [.Case { name: "Node", held: [.Tuple([node, .Int(2), leaf])] }]) == "Node (Node (Leaf, 1, Leaf), 2, Leaf)"
+        assert called(p, "same_map", [.Map([("b", .Case { name: "None", held: [] }), ("a", .Case { name: "Some", held: [.Int(1)] }), ("b", .Case { name: "Some", held: [.Int(2)] })])]) == "{a: Some 1, b: Some 2}"
+        assert called(p, "add", [.Int(2), .Int(3)]) == "5"
+        assert called(p, "table", []) == "{a: 2, b: 1}"
+        assert called(p, "empty", []) == "[]"
+    }
+}
+
+test "what doesn't fit is said" {
+    provide { heme.Natives.None } {
+        let p = compiled(Host.new(), TYPES)?
+        assert called(p, "add", [.Int(2)]) == "misuse: `add` takes 2 arguments, not 1"
+        assert called(p, "add", []) == "misuse: `add` takes 2 arguments, not 0"
+        assert called(p, "add", [.Int(2), .Int(3), .Int(4)]) == "misuse: `add` takes 2 arguments, not 3"
+        assert called(p, "nothing", []) == "misuse: there's no `nothing` in this script"
+        assert called(p, "add", [.Int(2), .Str("a")]) == "misuse: in `argument 2 of add`: this has to be an Int"
+        assert called(p, "tagged", [.Record([("name", .Str("n"))])]) == "misuse: in `argument 1 of tagged`: this `Tag` has no `tags`"
+        assert called(p, "tagged", [.Record([("name", .Str("n")), ("tags", .List([])), ("more", .Unit)])]) == "misuse: in `argument 1 of tagged`: this `Tag` has 3 fields, not 2"
+        // Twice the same one doesn't make up for one that isn't there.
+        assert called(p, "tagged", [.Record([("name", .Str("n")), ("name", .Str("m"))])]) == "misuse: in `argument 1 of tagged`: this `Tag` has no `tags`"
+        assert called(p, "tagged", [.Record([("name", .Str("n")), ("tags", .List([.Int(1)]))])]) == "misuse: in `argument 1 of tagged`: in `tags`: this has to be a Str"
+        assert called(p, "same_shape", [.Case { name: "Square", held: [] }]) == "misuse: in `argument 1 of same_shape`: `Shape` has no case `Square`"
+        assert called(p, "same_shape", [.Case { name: "Dot", held: [.Unit] }]) == "misuse: in `argument 1 of same_shape`: `Dot` holds nothing, not 1"
+        assert called(p, "same_shape", [.Case { name: "Round", held: [] }]) == "misuse: in `argument 1 of same_shape`: `Round` holds one value, not 0"
+        // Only values that say what they are can cross over.
+        assert called(p, "functions", []) == "misuse: this is a function, which can't leave the script"
+        assert called(p, "id", [.Int(1)]) == "misuse: in `argument 1 of id`: this can't come from outside, as its type isn't fixed"
+        assert called(p, "get_adder", [.Int(1), .Int(2)]) == "3"
+    }
+}
+
+test "crossing over counts" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        let p = compiled(host, "type T = L | N of T * T\nlet rec wide n t = if n = 0 then t else wide (n - 1) (N (t, t))\nlet bomb = wide 60 L\nlet rec long n t = if n = 0 then t else long (n - 1) (N (t, L))\nlet deep = long 100000 L\nlet size (l: List<Str>) = List.len l\nlet text = Str.repeat 3000000 \"a\"")?
+        // Small inside, as it's the same thing over and over, but endless outside.
+        let bomb = called(p, "bomb", [])
+        assert bomb.starts_with("memory") || bomb.starts_with("steps")
+        assert called(p, "deep", []) == "misuse: this is nested too deeply to leave the script"
+        let list: Vec<Value> = []
+        for _i in 0..10000 { list.push(.Str("0123456789")) }
+        let v: Value = .List(move list)
+        assert (p.answer("size", [v.clone()], Limits {}) catch { _ => { assert false; return } }).bytes > 250000
+        for limits in [Limits { max_bytes: 100000 }, Limits { max_steps: 1000 }] {
+            let kind: FaultKind = .Failed
+            let _ = p.call("size", [v.clone()], limits) catch { e => { kind = e.fault.kind; .Unit } }
+            assert kind == (if limits.max_steps == 1000 { FaultKind.Steps } else { FaultKind.Memory })
+        }
+        let kind: FaultKind = .Failed
+        // It fits once, but not with its copy.
+        let _ = p.call("text", [], Limits { max_bytes: 5000000 }) catch { e => { kind = e.fault.kind; .Unit } }
+        assert kind == .Memory
+    }
+}
+
+test "a type that never ends is still only a type" {
+    provide { heme.Natives.None } {
+        let p = compiled(Host.new(), "type T<'a> = E | N of 'a * T<List<'a>>\nlet x : T<Int> = N (1, N ([2], E))\nlet y = 1")?
+        assert called(p, "y", []) == "1"
+        let x = called(p, "x", [])
+        assert x == "N (1, N ([2], E))"
+    }
+}
+
+priv fn columns(a: [Value]) -> Result<Value, str> {
+    let .Str(s) = a[0] else { return .Err("no text") }
+    let .Int(tab) = a[1] else { return .Err("no number") }
+    if tab < 1 { return .Err("a tab can't be $tab columns") }
+    let n: i64 = 0
+    for b in std.bytes.of_str(s) { n += if b == '\t' { tab } else { 1 } }
+    .Ok(.Record([("text", .Str(s.clone())), ("size", .Int(n))]))
+}
+
+/// The functions of the hosts in these tests.
+layer Texts: heme.Natives {
+    fn call(name: str, args: [Value]) -> Result<Value, str> {
+        match name {
+            "Text.sized" => columns(args)
+            // Not what it says it gives.
+            "Text.liar" => .Ok(.List([args[0].clone()]))
+            "Size.text" | "Size.map" => measured(args)
+            _ => .Err("there's no `$name`")
+        }
+    }
+}
+
+test "native functions get and give values" {
+    provide { Texts } {
+        let host = Host.new()
+        assert host.module("Text", "type Sized = { size: Int, text: Str }").len() == 0
+        host.native("Text.sized", "Str -> Int -> Sized") catch { d => { assert d.message == ""; return } }
+        host.native("Text.liar", "Int -> Int") catch { d => { assert d.message == ""; return } }
+        let p = compiled(host, "let x = Text.sized \"a\\tb\" 4\nlet y = List.map (Text.sized \"\\t\") [1, 2] |> List.map (fun s -> s.size)\nlet z = Text.sized \"\" 0\nlet w = Text.liar 1")?
+        assert called(p, "x", []) == "{size: 6, text: 'a\tb'}"
+        assert called(p, "y", []) == "[1, 2]"
+        assert called(p, "z", []) == "failed: a tab can't be 0 columns"
+        assert called(p, "w", []) == "misuse: this has to be an Int"
+        let said: Vec<str> = []
+        for (name, signature) in [("Text.a", "(Int -> Int) -> Int"), ("Text.b", "'a -> Int"), ("Text.c", "List<Option<'a>> -> Int"), ("Text.d", "Int"), ("Text.e", "Nothing -> Int")] {
+            host.native(name, signature) catch { d => said.push(d.message.clone()) }
+        }
+        assert said == ["`Text.a` has a function or a type variable in its type", "`Text.b` has a function or a type variable in its type", "`Text.c` has a function or a type variable in its type", "`Text.d` isn't a function", said[4].clone()]
+        assert called(compiled(host, "let x = (Text.sized \"a\" 1).size")?, "x", []) == "1"
+    }
+}
+
+priv fn refusal(host: Host, src: str) -> str {
+    match host.compile(src) {
+        .Ok(_) => "fine"
+        .Err(problems) => "${problems[0].span.line}:${problems[0].span.col} ${problems[0].message}"
+    }
+}
+
+test "a script has to define what's expected" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        assert host.module("Api", "type Command = { name: Str, run: Int -> Int }").len() == 0
+        host.expect("commands", "List<Command>") catch { d => { assert d.message == ""; return } }
+        host.expect("start", "Int") catch { d => { assert d.message == ""; return } }
+        host.expect("twist", "Int -> Int") catch { d => { assert d.message == ""; return } }
+        let said = ""
+        host.expect("any", "List<'a>") catch { d => said = d.message.clone() }
+        assert said == "`any` has a type variable in its type"
+        assert host.driver("let bad = Script.commands + 1").len() > 0
+        assert host.driver("let bad = Script.other").len() == 1
+        assert host.driver("type T = A\nlet a = A").len() == 1
+        assert host.driver("let names = Script.commands |> List.map (fun c -> c.name)\nlet run name =\n    match List.find (fun c -> c.name = name) Script.commands with\n    | Some c -> Script.twist (c.run Script.start)\n    | None -> -1").len() == 0
+        let good = "let start = 10\nlet fail_here n =\n    n / 0\nlet twist n = n * 2\nlet commands = [{ name = \"inc\", run = fun n -> n + 1 }, { name = \"dec\", run = fun n -> n - 1 }, { name = \"bad\", run = fail_here }]"
+        assert refusal(host, good) == "fine"
+        let p = compiled(host, good)?
+        assert called(p, "names", []) == "['inc', 'dec', 'bad']"
+        assert called(p, "run", [.Str("inc")]) == "22"
+        assert called(p, "run", [.Str("dec")]) == "18"
+        assert called(p, "run", [.Str("none")]) == "-1"
+        let place = ""
+        let _ = p.call("run", [.Str("bad")], Limits {}) catch { e => {
+            if e.span is .Some(at) { place = "${at.line}:${at.col}" }
+            .Unit
+        } }
+        assert place == "3:5"
+        // Another script with the same host, that's also more general than it has to be, and tries to be the driver.
+        let other = compiled(host, "let twist a = a\nlet run a = a + 1000\nlet names = 5\nlet commands = []\nlet start = 1\nlet commands = [{ name = \"inc\", run = twist }]\nlet start = 2")?
+        assert called(other, "names", []) == "['inc']"
+        assert called(other, "run", [.Str("inc")]) == "2"
+        assert called(p, "run", [.Str("inc")]) == "22"
+        assert refusal(host, "let start = 1\nlet twist a = a") == "1:1 this has to define `commands`, a `List<Command>`"
+        assert refusal(host, "let start = \"\"\nlet twist a = a\nlet commands = []") == "1:5 `start` is `Str`, but it has to be `Int`"
+        assert refusal(host, "let start = 1\nlet twist a = a + 1.5\nlet commands = []") == "2:5 `twist` is `Float -> Float`, but it has to be `Int -> Int`"
+        // The driver's side isn't there for scripts.
+        assert refusal(host, "$good\nlet x = Script.start").starts_with("6:9 ")
+    }
+}
+
+test "one host, many programs" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        let all: Vec<Program> = []
+        for i in 0..50 { all.push(compiled(host, "type T = { v: Int }\nlet get (t: T) = t.v + $i\nlet x = \"${"a".repeat(i)}\"")?) }
+        for i in 0..50 {
+            assert called(all[i], "get", [.Record([("v", .Int(1000))])]) == "${1000 + i}"
+            assert called(all[i], "x", []) == "'${"a".repeat(i)}'"
+        }
+    }
+}
+
+priv fn measured(a: [Value]) -> Result<Value, str> {
+    match a[0] {
+        .Str(s) => .Ok(.Int(s.len().to_i64()))
+        .Map(list) => .Ok(.Int(list.len().to_i64()))
+        _ => .Err("no size")
+    }
+}
+
+test "what a native function was given is given back" {
+    provide { Texts } {
+        let host = Host.new()
+        host.native("Size.text", "Str -> Int") catch { d => { assert d.message == ""; return } }
+        host.native("Size.map", "Map<Str, Int> -> Int") catch { d => { assert d.message == ""; return } }
+        let p = compiled(host, "let rec times n f sum = if n = 0 then sum else times (n - 1) f (sum + f ())\nlet long = Str.repeat 10000 \"a\"\nlet texts n = times n (fun () -> Size.text long) 0\nlet table = List.range 0 100 |> List.map (fun i -> ($\"{i}\", i)) |> Map.of_list\nlet maps n = times n (fun () -> Size.map table) 0")?
+        for (name, one) in [("texts", 10000i64), ("maps", 100)] {
+            let few = p.answer(name, [.Int(1)], Limits { max_bytes: 200000 }) catch { e => fail e.fault.clone() }
+            let many = p.answer(name, [.Int(2000)], Limits { max_bytes: 200000 }) catch { e => fail e.fault.clone() }
+            assert many.value.int() == .Some(one * 2000)
+            assert many.bytes == few.bytes
+        }
+        // But it has to fit while it's there.
+        let kind: FaultKind = .Failed
+        let _ = p.call("texts", [.Int(1)], Limits { max_bytes: 20000 }) catch { e => { kind = e.fault.kind; .Unit } }
+        assert kind == .Memory
+    }
+}
+
+/// The least work that the types of `src` can be checked with.
+priv fn least_work(mut host: Host, src: str) -> u64 {
+    let (low, high): (u64, u64) = (0, 100000)
+    while low < high {
+        host.env.work = (low + high) / 2
+        if refusal(host, src).contains("too much") { low = host.env.work + 1 } else { high = host.env.work }
+    }
+    low
+}
+
+test "a script that only just gets checked is still what its types say" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        assert host.module("Api", "type Command = { name: Str, run: Int -> Int }").len() == 0
+        let src = "type Pair<'a> = { left: 'a, right: Option<'a> }\nlet left (p: Pair<Int>) = p.left"
+        let least = least_work(mut host, src)
+        host.expect("commands", "List<Command>") catch { d => { assert d.message == ""; return } }
+        for more in 0..20u64 {
+            host.env.work = least + more
+            assert refusal(host, src).contains("has to define `commands`")
+            // This isn't what it has to be, however little is left.
+            let wrong = "let commands = [(1, 2)]"
+            assert refusal(host, wrong) != "fine"
+        }
+        let wrong = "let commands = [(1, 2)]"
+        let other = Host.new()
+        let enough = least_work(mut other, wrong)
+        for more in 0..20u64 {
+            host.env.work = enough + more
+            assert refusal(host, wrong).contains("it has to be")
+            other.env.work = least + more
+            let p = compiled(other, src)?
+            assert called(p, "left", [.Record([("left", .Int(3)), ("right", .Case { name: "None", held: [] })])]) == "3"
+        }
+    }
+}
+
+test "what's expected of a script is called with the type that's expected" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        host.expect("price", "List<Int> -> Int") catch { d => { assert d.message == ""; return } }
+        host.expect("join", "Int -> Int -> List<Int>") catch { d => { assert d.message == ""; return } }
+        // These are more general than that, and one gives a function for its first argument.
+        let p = compiled(host, "let price _ = 5\nlet join _ = if 1 < 2 then (fun _ -> []) else failwith \"no\"")?
+        assert called(p, "price", [.List([.Int(1)])]) == "5"
+        assert called(p, "join", [.Int(1), .Int(2)]) == "[]"
+        let q = compiled(host, "let price = failwith \"closed\"\nlet join a b = [a, b]")?
+        assert called(q, "price", [.List([])]).contains("closed")
+        assert called(q, "join", [.Int(1), .Int(2)]) == "[1, 2]"
+    }
+}

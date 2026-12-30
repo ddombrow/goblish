@@ -1,0 +1,8 @@
+/// Heme: a small, pure, statically typed scripting language to embed in Blood programs.
+Package {
+    name: "heme"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    test_caps: [.Fs, .Scheduler, .Stdio]
+}

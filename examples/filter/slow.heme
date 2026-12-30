@@ -1,0 +1,18 @@
+// The slowest paths of a server, from its log as a table.
+//
+// `report` gets all the rows, and gives the rows to write, each with the names of its columns.
+
+let summary (path, rows) =
+    let times = rows |> List.map (Table.int "ms") |> List.sort
+    let failed = rows |> List.filter (fun r -> Table.int "status" r >= 500)
+    let median = List.get (List.len times / 2) times |> Option.default 0
+    (median, [("path", path), ("requests", $"{List.len rows}"), ("failed", $"{List.len failed}"), ("median", $"{median}")])
+
+let report rows =
+    rows
+    |> List.filter (fun r -> Table.text "path" r <> "/health")
+    |> Table.group_by (Table.text "path")
+    |> List.map summary
+    |> List.sort_by (fun (median, _) -> -median)
+    |> List.take 10
+    |> List.map snd

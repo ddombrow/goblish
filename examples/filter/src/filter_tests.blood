@@ -1,0 +1,33 @@
+namespace filter
+
+test "the slowest paths of a log" {
+    provide { std.sys.Host, heme.Natives.None } {
+        let .Ok(r) = filtered(std.sys.Fs.read_text(TABLE)?, File { path: "slow.heme", text: std.sys.Fs.read_text("examples/filter/slow.heme")? }, std.sys.Fs.read_text("examples/filter/log.csv")?) else { assert false; return }
+        assert r.csv == "path,requests,failed,median\n\"/search?q=a,b\",2,0,340\n/orders,3,1,120\n/users,3,1,29\n"
+        assert r.rows == 10
+    }
+}
+
+test "what goes wrong is said" {
+    provide { std.sys.Host, heme.Natives.None } {
+        let table = std.sys.Fs.read_text(TABLE)?
+        for (script, why) in [
+            ("let report rows = List.map (Table.int \"ms\") rows", "s.heme:1:5: `report` is "),
+            ("let report rows =\n    failwith \"no such column\"", "s.heme: no such column, in line 2"),
+            ("let report rows = rows |> List.map (fun r -> [(\"a\", $\"{1 / Table.int \"ms\" r}\")])", "s.heme: this divides by zero, in line 1")
+        ] {
+            let .Err(said) = filtered(table, File { path: "s.heme", text: script.clone() }, "ms\n0\n") else { assert script == ""; return }
+            assert said.starts_with(why) || said == why
+        }
+        assert filtered(table, File { path: "s.heme", text: "let report _ = []" }, "") is .Err("there's no table")
+    }
+}
+
+test "CSV is read and written" {
+    assert read_csv("a,b\r\n\"x, \"\"y\"\"\n\",\n,1") == [["a", "b"], ["x, \"y\"\n", ""], ["", "1"]]
+    assert read_csv("a,") == [["a", ""]]
+    assert read_csv("\"open") == [["open"]]
+    let out = ""
+    write_field(mut out, "say \"a, b\"")
+    assert out == "\"say \"\"a, b\"\"\""
+}

@@ -1,0 +1,7 @@
+/// Runs what waits in Heme with Blood's tasks.
+Package {
+    name: "heme_tasks"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: ".." } }]
+    test_caps: [.Scheduler, .Stdio, .Clock]
+}

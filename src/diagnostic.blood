@@ -1,0 +1,25 @@
+namespace heme.syntax
+
+/// A diagnostic as people read it: what's wrong, the line it's on with the place marked, and what to do about it.
+pub fn Diagnostic.render(d: Diagnostic, path: str, src: str) -> str {
+    let from: u64 = std.num.min(d.span.from.to_u64(), src.len())
+    let start = from
+    while start > 0 && src.byte(start - 1) != '\n' { start -= 1 }
+    let end = from
+    while end < src.len() && src.byte(end) != '\n' && src.byte(end) != '\r' { end += 1 }
+    let line = src[start..end].clone()
+    let number = "${d.span.line}"
+    let gap = " ".repeat(number.len())
+    // Tabs stay tabs, so that the marks end up below what they're for.
+    let before = ""
+    for i in start..from {
+        let b = src.byte(i)
+        if b & 0xC0 != 0x80 { before.push(if b == '\t' { "\t" } else { " " }) }
+    }
+    let marks = ""
+    for i in from..std.num.min(end, d.span.to.to_u64()) { if src.byte(i) & 0xC0 != 0x80 { marks.push("^") } }
+    if marks == "" { marks = "^" }
+    let out = "$path:${d.span.line}:${d.span.col}: ${d.message}\n$gap |\n$number | $line\n$gap | $before$marks\n"
+    if d.hint != "" { out.push("$gap = ${d.hint}\n") }
+    out
+}

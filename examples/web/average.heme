@@ -1,0 +1,4 @@
+// http://localhost:8080/average?of=1,2,6 works. Without numbers it divides by zero: that request fails, and nothing else.
+let handle request =
+    let numbers = Map.get "of" request.query |> Option.default "" |> Str.split "," |> List.filter_map Int.parse
+    Http.text $"{List.sum numbers / List.len numbers}\n"

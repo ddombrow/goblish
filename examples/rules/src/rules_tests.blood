@@ -1,0 +1,33 @@
+namespace rules
+
+priv fn off(name: str, items: [Item]) -> Result<i64, str> needs { heme.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let host = match shop(std.sys.Fs.read_text("examples/rules/shop.heme")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
+    match compiled(host, name, std.sys.Fs.read_text("examples/rules/$name.heme")?) {
+        .Ok(rule) => discount(rule, "Ada", items)
+        .Err(why) => .Err(why.clone())
+    }
+}
+
+test "rules take something off" {
+    provide { std.sys.Host, Shop } {
+        let shoes = [Item { code: "shoe-red", price: 8900, count: 2 }, Item { code: "shoe-kids", price: 3900, count: 1 }]
+        let hats = [Item { code: "hat", price: 1500, count: 100 }]
+        assert off("volume", shoes)? == .Ok(1085)
+        assert off("volume", hats)? == .Ok(22500)
+        assert off("shoes", shoes)? == .Ok(3900)
+        assert off("shoes", hats)? == .Ok(0)
+        assert off("shoes", [])? == .Ok(0)
+    }
+}
+
+test "a bad rule harms nobody" {
+    provide { std.sys.Host, Shop } {
+        let hats = [Item { code: "hat", price: 1500, count: 1 }]
+        assert off("endless", hats)? == .Err("this took too long")
+        assert off("greedy", hats)? == .Err("this needed too much memory")
+        assert off("generous", hats)? == .Err("3000 is no discount")
+        let .Err(why) = off("broken", hats)? else { assert false; return }
+        assert why.starts_with("broken:2:28: ")
+        assert off("volume", hats)? == .Ok(0)
+    }
+}

@@ -1,0 +1,7 @@
+/// Scripts that wait for several things at once.
+Package {
+    name: "tasks"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: "../.." } }, Dep { name: "heme_tasks", source: .Path { path: "../../tasks" } }]
+    entry: "tasks.main"
+}

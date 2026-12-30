@@ -1,0 +1,149 @@
+namespace heme
+
+/// Each line is an expression, and what it should give. What doesn't is returned.
+priv fn wrong(lines: str) -> str needs { heme.Natives } {
+    let host = Host.new()
+    let out = ""
+    for line in lines.lines() {
+        if line == "" { continue }
+        let at = line.find(" ==> ") ?? 0
+        let got = run_in(host, "let x = ${line[0..at]}", Limits {})
+        if got != line[at + 5..line.len()] { out.push("$line\n    but it's $got\n") }
+    }
+    out
+}
+
+test "Int and Float" {
+    provide { heme.Natives.None } {
+        assert wrong("""
+(not true, min 2 1, max "a" "b", min 1.5 0.5, abs -3, abs -1.5, abs 2) ==> (false, 1, "b", 0.5, 3, 1.5, 2)
+(fst (1, "a"), snd (1, "a"), ignore 3) ==> (1, "a", ())
+(Int.max, Int.min) ==> (9223372036854775807, -9223372036854775808)
+(Int.to_str -5, Int.to_float 3) ==> ("-5", 3.0)
+[Int.parse "12", Int.parse "-7", Int.parse "", Int.parse "-", Int.parse "1a", Int.parse " 1", Int.parse "+1", Int.parse "1_0", Int.parse "007"] ==> [Some(12), Some(-7), None, None, None, None, None, None, Some(7)]
+[Int.parse "9223372036854775807", Int.parse "-9223372036854775808", Int.parse "9223372036854775808"] ==> [Some(9223372036854775807), Some(-9223372036854775808), None]
+(Int.bit_and 12 10, Int.bit_or 12 10, Int.bit_xor 12 10) ==> (8, 14, 6)
+(Int.shift_left 4 1, 1 |> Int.shift_left 63, Int.shift_left 64 1, Int.shift_right 1 -8, Int.shift_right 100 -8, Int.shift_right 2 9) ==> (16, -9223372036854775808, 0, -4, -1, 2)
+Int.shift_left -1 1 ==> 1:9 this shifts by -1, which is less than nothing
+abs Int.min ==> 1:9 this number is too large for an Int
+(Float.to_str 1.0, Float.to_int 2.9, Float.to_int -2.9, Float.to_int 1e300, Float.to_int (0.0 / 0.0)) ==> ("1.0", 2, -2, 9223372036854775807, 0)
+[Float.parse "1.5", Float.parse "-2", Float.parse "1e3", Float.parse "", Float.parse "x", Float.parse "nan", Float.parse "1.2.3"] ==> [Some(1.5), Some(-2.0), Some(1000.0), None, None, None, None]
+(Float.floor -1.5, Float.ceil -1.5, Float.round 2.5, Float.round -0.4, Float.sqrt 9.0) ==> (-2.0, -1.0, 3.0, -0.0, 3.0)
+failwith "no" ==> 1:9 no
+""") == ""
+    }
+}
+
+test "Str" {
+    provide { heme.Natives.None } {
+        assert wrong("""
+(Str.len "é", Str.is_empty "", Str.is_empty "a") ==> (2, true, false)
+(Str.trim " \\t a b \\n", Str.trim_start "  a ", Str.trim_end "  a ", Str.trim "  ", Str.trim "") ==> ("a b", "a ", "  a", "", "")
+(Str.starts_with "ab" "abc", Str.starts_with "abc" "ab", Str.starts_with "" "", Str.ends_with "bc" "abc", Str.ends_with "ab" "abc") ==> (true, false, true, true, false)
+(Str.contains "bc" "abcd", Str.contains "x" "abcd", Str.contains "" "", Str.contains "abc" "ab") ==> (true, false, true, false)
+[Str.find "c" "abcc", Str.find "x" "abc", Str.find "" "abc", Str.find "a" ""] ==> [Some(2), None, Some(0), None]
+Str.find "0123456789abcdefghiX" "0123456789abcdefghi0123456789abcdefghiX" ==> Some(19)
+(Str.drop_prefix "a" "ab", Str.drop_prefix "b" "ab", Str.drop_suffix "b" "ab", Str.drop_suffix "a" "ab") ==> ("b", "ab", "a", "ab")
+(Str.take 2 "abc", Str.take 9 "abc", Str.take -1 "abc", Str.drop 2 "abc", Str.drop 9 "abc", Str.drop -1 "abc") ==> ("ab", "abc", "", "c", "", "abc")
+(Str.slice 1 2 "abc", Str.slice 2 1 "abc", Str.slice -5 50 "abc", Str.slice 0 2 "éa") ==> ("b", "", "abc", "é")
+Str.take 1 "é" ==> 1:9 this cuts a character in two, at byte 1 of the text
+Str.drop 1 "é" ==> 1:9 this cuts a character in two, at byte 1 of the text
+(Str.split "," "a,b,,c", Str.split "," "", Str.split ", " "a, b", Str.split "" "aéb", Str.split "" "") ==> (["a", "b", "", "c"], [""], ["a", "b"], ["a", "é", "b"], [])
+(Str.lines "a\\nb\\r\\n\\nc", Str.lines "a\\n", Str.lines "", Str.lines "\\n") ==> (["a", "b", "", "c"], ["a"], [], [""])
+(Str.join ", " ["a", "b", "c"], Str.join "," [], Str.join "," ["a"], Str.concat ["a", "", "b"], Str.concat []) ==> ("a, b, c", "", "a", "ab", "")
+(Str.replace "a" "bb" "banana", Str.replace "x" "y" "abc", Str.replace "" "y" "abc", Str.replace "abc" "" "abc") ==> ("bbbnbbnbb", "abc", "abc", "")
+(Str.repeat 3 "ab", Str.repeat 0 "ab", Str.repeat -1 "ab", Str.repeat 1000000000000 "") ==> ("ababab", "", "", "")
+(Str.to_upper "abéZ", Str.to_lower "ABÉz") ==> ("ABéZ", "abÉz")
+""") == ""
+    }
+}
+
+test "Bytes" {
+    provide { heme.Natives.None } {
+        let b = "Str.bytes \"abc\""
+        assert wrong("""
+(Bytes.len ($b), Bytes.is_empty ($b), Bytes.get 1 ($b), Bytes.get 3 ($b), Bytes.get -1 ($b)) ==> (3, false, Some(98), None, None)
+List.map Bytes.to_str [Bytes.take 2 ($b), Bytes.drop 2 ($b), Bytes.slice 1 2 ($b), Bytes.take 9 ($b), Bytes.drop -1 ($b)] ==> ["ab", "c", "b", "abc", "abc"]
+Bytes.to_str (Bytes.concat [$b, Bytes.of_list [33], $b]) ==> "abc!abc"
+Bytes.len (Bytes.concat []) ==> 0
+(Bytes.all (fun x -> x > 96) ($b), Bytes.all (fun x -> x > 97) ($b), Bytes.any (fun x -> x = 99) ($b), Bytes.any (fun x -> x = 1) ($b)) ==> (true, false, true, false)
+(Bytes.count_while (fun x -> x < 99) ($b), Bytes.count_while (fun _ -> true) ($b)) ==> (2, 3)
+Bytes.fold (fun n x -> n * 10 + x - 96) 0 ($b) ==> 123
+(Bytes.to_list ($b), Bytes.of_list [195, 169] |> Bytes.to_str) ==> ([97, 98, 99], "é")
+Bytes.of_list [256] ==> 1:9 256 isn't a byte: those are from 0 to 255
+Bytes.of_list [97, 255, 98] |> Bytes.to_str ==> "a\u{fffd}b"
+Bytes.to_str (Bytes.take 1 (Str.bytes "é")) ==> "\u{fffd}"
+""") == ""
+    }
+}
+
+test "List" {
+    provide { heme.Natives.None } {
+        assert wrong("""
+(List.len [1, 2], List.is_empty [], List.is_empty [1]) ==> (2, true, false)
+[List.get 1 [1, 2], List.get 2 [1, 2], List.get -1 [1, 2], List.first [3, 4], List.last [3, 4], List.first [], List.last []] ==> [Some(2), None, None, Some(3), Some(4), None, None]
+(List.map (fun a -> a + 1) [1, 2], List.mapi (fun i a -> i * a) [5, 5, 5], List.flat_map (fun a -> [a, a * 10]) [1, 2]) ==> ([2, 3], [0, 5, 10], [1, 10, 2, 20])
+(List.filter (fun a -> a > 1) [1, 2, 3], List.filter_map Int.parse ["1", "a", "2"], List.partition (fun a -> a > 1) [1, 2, 3]) ==> ([2, 3], [1, 2], ([2, 3], [1]))
+(List.fold (fun s a -> $"{s}{a}") "" [1, 2, 3], List.fold_back (fun a s -> $"{s}{a}") [1, 2, 3] "") ==> ("123", "321")
+(List.all (fun a -> a > 0) [1, 2], List.all (fun a -> a > 1) [1, 2], List.any (fun a -> a > 1) [1, 2], List.any (fun a -> a > 2) [1, 2]) ==> (true, false, true, false)
+(List.find (fun a -> a > 1) [1, 2, 3], List.find_index (fun a -> a > 1) [1, 2, 3], List.find_index (fun a -> a > 9) [1, 2, 3]) ==> (Some(2), Some(1), None)
+(List.contains "b" ["a", "b"], List.contains [1] [[2]]) ==> (true, false)
+(List.push 3 [1, 2], List.append [1] [2, 3], List.append [] [1], List.append [1] [], List.concat [[1], [], [2, 3]], List.concat []) ==> ([1, 2, 3], [1, 2, 3], [1], [1], [1, 2, 3], [])
+(List.take 2 [1, 2, 3], List.drop 2 [1, 2, 3], List.slice 1 2 [1, 2, 3], List.take 9 [1], List.drop -9 [1]) ==> ([1, 2], [3], [2], [1], [1])
+(List.rev [1, 2, 3], List.zip [1, 2, 3] ["a", "b"], List.range 2 5, List.range 5 2, List.repeat 2 "a", List.repeat -1 0) ==> ([3, 2, 1], [(1, "a"), (2, "b")], [2, 3, 4], [], ["a", "a"], [])
+(List.sum [1, 2, 3], List.sum [1.5, 2.0], List.sum [] + 1, List.sum [] + 1.5) ==> (6, 3.5, 1, 1.5)
+(List.min [2, 1, 3], List.max ["a", "c", "b"], List.min [1.5]) ==> (Some(1), Some("c"), Some(1.5))
+(List.sort [3, 1, 2], List.sort ["b", "", "a"], List.sort []) ==> ([1, 2, 3], ["", "a", "b"], [])
+List.sort_by snd [(1, "b"), (2, "a"), (3, "b"), (4, "a")] ==> [(2, "a"), (4, "a"), (1, "b"), (3, "b")]
+List.sort_with (fun a b -> fst b - fst a) [(1, "a"), (3, "b"), (1, "c"), (3, "d"), (2, "e")] ==> [(3, "b"), (3, "d"), (2, "e"), (1, "a"), (1, "c")]
+""") == ""
+    }
+}
+
+test "Map, Option and Result" {
+    provide { heme.Natives.None } {
+        assert wrong("""
+(Map.len Map.empty, Map.of_list [("b", 1), ("a", 2), ("b", 3)] |> Map.to_list) ==> (0, [("a", 2), ("b", 3)])
+Map.empty |> Map.set "b" 1 |> Map.set "a" 2 |> (fun m -> (Map.keys m, Map.values m, Map.get "a" m, Map.get "c" m, Map.contains "b" m, Map.contains "c" m)) ==> (["a", "b"], [2, 1], Some(2), None, true, false)
+Map.of_list [("a", 1), ("b", 2)] |> (fun m -> (Map.remove "a" m |> Map.keys, Map.remove "c" m |> Map.len, Map.len m)) ==> (["b"], 2, 2)
+Map.of_list [("a", 1), ("b", 2)] |> Map.map (fun k v -> $"{k}{v}") |> Map.to_list ==> [("a", "a1"), ("b", "b2")]
+Map.of_list [("a", 1), ("b", 2)] |> Map.fold (fun s k v -> $"{s}{k}{v}") "" ==> "a1b2"
+(Option.map not (Some true), Option.map not None, Option.bind Int.parse (Some "1"), Option.default 1 None, Option.default 1 (Some 2)) ==> (Some(false), None, Some(1), 1, 2)
+(Option.is_some (Some 1), Option.is_none (Some 1), Option.is_some None, Option.is_none None) ==> (true, false, false, true)
+[Result.map (fun a -> a + 1) (Ok 1), Result.map (fun a -> a + 1) (Error "e"), Result.map_error Int.to_str (Error 5), Result.bind (fun a -> Error $"{a}") (Ok 1)] ==> [Ok(2), Error("e"), Error("5"), Error("1")]
+(Result.default 1 (Ok 2), Result.default 1 (Error 2), Result.is_ok (Ok 1), Result.is_ok (Error 1), Result.to_option (Ok 1), Result.to_option (Error 1)) ==> (2, 1, true, false, Some(1), None)
+""") == ""
+    }
+}
+
+test "a map with many keys stays in order and balanced" {
+    provide { heme.Natives.None } {
+        let src = """
+let key n = Str.drop (Str.len $"{n}") "00000" + $"{n}"
+let nums = List.range 0 5000 |> List.map (fun n -> n * 7919 % 5000)
+let full = nums |> List.fold (fun m n -> Map.set (key n) n m) Map.empty
+let half = nums |> List.filter (fun n -> n % 2 = 0) |> List.fold (fun m n -> Map.remove (key n) m) full
+let x = (Map.len full, Map.values full = List.range 0 5000, Map.len half, Map.values half = List.filter (fun n -> n % 2 = 1) (List.range 0 5000), Map.get "00005" half, Map.get "00006" half, Map.len full)
+"""
+        assert run(src) == "(5000, true, 2500, true, Some(5), None, 5000)"
+        // The depth is what limits how deep the functions for it go.
+        let h = Heap.new(Limits {})
+        let m = empty_map()
+        for i in 0..4096i64 {
+            let k = h.add_str("${100000 + i}") ?? .Unit
+            m = h.map_set(m, k, .Int(i)) ?? .Unit
+        }
+        assert m is .Map { count: 4096, height, .. } && height <= 17
+    }
+}
+
+test "a list that two others grow from" {
+    provide { heme.Natives.None } {
+        // Only the first can use the room after it. Then the same for the room before it.
+        assert run("let a = List.push 1 []\nlet b = List.push 2 a\nlet c = List.push 3 a\nlet d = List.push 4 b\nlet x = (a, b, c, d)") == "([1], [1, 2], [1, 3], [1, 2, 4])"
+        assert run("let a = 1 :: []\nlet b = 2 :: a\nlet c = 3 :: a\nlet d = 4 :: b\nlet x = (a, b, c, d)") == "([1], [2, 1], [3, 1], [4, 2, 1])"
+        assert run("let a = [1, 2, 3] |> List.push 4\nlet b = List.take 2 a |> List.push 9\nlet c = 8 :: List.drop 2 a\nlet x = (a, b, c)") == "([1, 2, 3, 4], [1, 2, 9], [8, 3, 4])"
+        assert run("let a = [1]\nlet x = (List.append a a, List.push 5 a, 5 :: a, a)") == "([1, 1], [1, 5], [5, 1], [1])"
+        assert run("let a = List.push 1 []\nlet x = List.append a a |> (fun b -> List.append b b)") == "[1, 1, 1, 1]"
+    }
+}

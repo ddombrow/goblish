@@ -1,0 +1,9 @@
+// Goes to the food that's nearest.
+let start = Map.empty
+
+let tick sees =
+    let nearest = sees.food |> List.sort_by (World.distance sees.at) |> List.first
+    let move = match nearest with
+        | Some food -> World.toward sees.at food
+        | None -> Stay
+    { move = move, memory = sees.memory }

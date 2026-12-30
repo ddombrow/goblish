@@ -1,0 +1,88 @@
+/// A web server whose pages are scripts: each gets a request and gives a response. They're compiled when the server
+/// starts, and called for every request, always from the same start: what one request does can't reach the next.
+///
+///     cd examples/web && ./blood run web.main
+///     curl 'http://localhost:8080/hello?name=Ada'
+///
+/// `./blood` here also gets Blood's `http` package, which this example needs.
+namespace web
+
+/// For one request. There can be many at the same time, and somebody waits for each.
+priv const LIMITS: heme.Limits = heme.Limits { max_steps: 2000000, max_bytes: 16777216 }
+
+pub struct Page { name: str, program: heme.Program }
+
+/// A host for pages. `http` is what `http.heme` has.
+pub fn new_host(http: str) -> Result<heme.Host, str> {
+    let host = heme.Host.new()
+    for d in host.module("Http", http) { return .Err(d.render("http.heme", http)) }
+    host.expect("handle", "Request -> Response") catch { d => return .Err(d.message.clone()) }
+    .Ok(move host)
+}
+
+pub fn compiled(host: heme.Host, name: str, src: str) -> Result<Page, str> {
+    match host.compile(src) {
+        .Ok(p) => .Ok(Page { name: name.clone(), program: p.clone() })
+        .Err(problems) => .Err(problems[0].render("$name.heme", src))
+    }
+}
+
+/// Answers `/name` and what's below it with the page `name`.
+pub layer Pages(pages: Vec<Page>): http.App needs { heme.Natives, std.sys.Stdio } {
+    // Every path comes to `handle`, as there are none here.
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.bytes.to_str(req.path()) ?? ""
+        for p in pages { if path == "/${p.name}" || path.starts_with("/${p.name}/") { return answer(p, path, req) } }
+        http.Response.text(404, "there's nothing here\n")
+    }
+}
+
+priv fn answer(page: Page, path: str, req: http.Request) -> http.Response needs { heme.Natives, std.sys.Stdio } {
+    let body = std.bytes.to_str(req.body_bytes()) catch { std.Malformed { .. } => return http.Response.text(400, "this isn't text\n") }
+    let query: Vec<(str, heme.Value)> = []
+    for (name, value) in http.Form.parse(std.bytes.to_str(req.query()) ?? "") { query.push((name.clone(), .Str(value.clone()))) }
+    let request: heme.Value = .Record([
+        ("method", .Str(http.method_name(req.method()))), ("path", .Str(path.clone())), ("query", .Map(move query)), ("body", .Str(move body))
+    ])
+    let given = page.program.call("handle", [move request], LIMITS) catch { e => {
+        // Why is for who runs the server, and not for who asks.
+        std.sys.Stdio.eprintln("${page.name}.heme${if e.span is .Some(s) { ":${s.line}" } else { "" }}: ${e.fault.message}")
+        return http.Response.text(500, "this page is broken\n")
+    } }
+    let status = if given.field("status") is .Some(s) { s.int() ?? 500 } else { 500 }
+    let kind = if given.field("kind") is .Some(k) { k.text() ?? "" } else { "" }
+    let text = if given.field("body") is .Some(b) { b.text() ?? "" } else { "" }
+    if status < 200 || status > 599 {
+        std.sys.Stdio.eprintln("${page.name}.heme: $status is no status")
+        return http.Response.text(500, "this page is broken\n")
+    }
+    http.Response.text(status.to_u16(), move text).with_content_type(kind)
+}
+
+pub fn load(names: [str]) -> Result<Vec<Page>, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let host = match new_host(std.sys.Fs.read_text("http.heme")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
+    let pages: Vec<Page> = []
+    for name in names {
+        match compiled(host, name, std.sys.Fs.read_text("$name.heme")?) {
+            .Ok(p) => pages.push(p.clone())
+            .Err(why) => return .Err(why.clone())
+        }
+    }
+    .Ok(move pages)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let port = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 8080 } else { 8080 }
+        let pages = match load(["hello", "count", "average"])? {
+            .Ok(p) => p.clone()
+            .Err(why) => { std.sys.Stdio.eprintln(why); return 1 }
+        }
+        std.sys.Stdio.eprintln("http://localhost:$port/hello")
+        provide { heme.Natives.None, Pages(pages) } { http.serve(std.num.min(port, 65535).to_u16())? }
+    }
+    0
+}

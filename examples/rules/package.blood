@@ -1,0 +1,7 @@
+/// Rules from people who don't know each other, run next to each other.
+Package {
+    name: "rules"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: "../.." } }]
+    entry: "rules.main"
+}

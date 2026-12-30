@@ -1,0 +1,20 @@
+// The host has `Http.get : Str => Result<Str, Str>`, which takes a while, and the module `Task`.
+
+let title url =
+    match Http.get url with
+    | Ok page -> $"{url}: {page |> Str.lines |> List.first |> Option.default "(empty)"}"
+    | Error why -> $"{url}: {why}"
+
+// Each waits for the one before it.
+let one_by_one urls = List.map title urls
+
+// All at once, but no more than 4. What comes back is in the order of `urls` all the same.
+let together urls = Task.map 4 title urls
+
+// Not everybody has that much time.
+let in_time urls =
+    let hurried url = Task.timeout 150 (fun () -> title url) |> Option.default $"{url}: too slow"
+    Task.map 4 hurried urls
+
+// The same page from two places: the first one counts, and the other request is given up.
+let fastest urls = [Task.race (List.map (fun url -> fun () -> title url) urls)]

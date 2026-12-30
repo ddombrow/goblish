@@ -1,0 +1,6 @@
+// The more, the cheaper.
+let discount order =
+    let total = Shop.total order
+    if total >= 100000 then Shop.percent 15 total
+    else if total >= 20000 then Shop.percent 5 total
+    else 0

@@ -1,0 +1,7 @@
+// What goblin calls. A plugin defines `commands`, whose functions can't leave a call, so they're found and run in here.
+let info = Script.commands |> List.map (fun c -> (c.name, c.doc, c.gets))
+
+let run name ctx =
+    match Script.commands |> List.find (fun c -> c.name = name) with
+    | Some c -> c.run ctx
+    | None -> []

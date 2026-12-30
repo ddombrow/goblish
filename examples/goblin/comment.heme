@@ -1,0 +1,53 @@
+// `:comment` turns line comments on or off for every line you have selected, or just the cursor's. One line without a
+// comment means they all get one, and blank lines are left alone. `:comment --` uses `--` whatever the file is.
+
+// What goes before a line to make it a comment, any of which make it one, and after it if there have to be both.
+type Style = { marks: List<Str>, open: Str, close: Str }
+
+let style_for (ctx: Context) =
+    let known = ctx.comment
+    if ctx.arg <> "" then { marks = [ctx.arg], open = ctx.arg, close = "" }
+    else if known.line = [] && known.open <> "" then { marks = [known.open], open = known.open, close = known.close }
+    else
+        let marks = if known.line = [] then ["#"] else known.line
+        { marks = marks, open = marks |> List.first |> Option.default "#", close = "" }
+
+let is_blank line = Str.is_empty (Str.trim line)
+
+let is_commented style line =
+    let text = Str.trim line
+    let mark = Comments.marker style.marks text
+    mark <> "" && Str.ends_with style.close (Str.drop_prefix mark text)
+
+// Comments start in the same column, that of the line furthest to the left.
+let add style lines =
+    let used = lines |> List.filter (fun l -> not (is_blank l))
+    let column = used |> List.map Comments.indent_of |> List.fold min Int.max
+    let ending = if style.close = "" then "" else $" {style.close}"
+    lines |> List.map (fun line ->
+        if is_blank line then line
+        else $"{Str.take column line}{style.open} {Str.drop column line}{ending}")
+
+// Takes one space too, unless some line has none.
+let remove style lines =
+    let inside line =
+        let text = Str.trim_start line
+        let rest = Str.drop_prefix (Comments.marker style.marks text) text
+        if style.close = "" then rest else rest |> Str.trim_end |> Str.drop_suffix style.close
+    let spaced = lines |> List.all (fun l -> is_blank l || is_blank (inside l) || Str.starts_with " " (inside l))
+    lines |> List.map (fun line ->
+        let text = if spaced then Str.drop_prefix " " (inside line) else inside line
+        let closed = if spaced && style.close <> "" then Str.drop_suffix " " text else text
+        if is_blank line then line else Str.drop_suffix (Str.trim_start line) line + closed)
+
+let run (ctx: Context) =
+    let style = style_for ctx
+    let lines = ctx.texts |> List.map (fun t -> t.text)
+    match lines |> List.filter (fun l -> not (is_blank l)) with
+    | [] -> [Status "nothing to comment"]
+    | used when List.all (is_commented style) used -> [Replace (remove style lines)]
+    | used when style.close <> "" && List.any (Str.contains style.close) used ->
+        [Status $"can't: there is already a {style.close} in there"]
+    | _ -> [Replace (add style lines)]
+
+let commands = [{ name = "comment", doc = "Turn line comments on or off", gets = Lines, run = run }]

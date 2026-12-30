@@ -1,0 +1,65 @@
+/// Scripts in Blood's tasks: one program can run in many at once, and an instance can go on in another one.
+namespace heme
+
+/// Works for as long as `n` says, and also calls the host.
+priv const BUSY: str = "let table = List.range 0 50 |> List.map (fun i -> ($\"{i}\", i * 3)) |> Map.of_list\nlet start = [0]\nlet tick n list =\n    let mut sum = 0\n    for i in List.range 0 (n * 100) do sum <- (sum * 31 + (Text.sized $\"{i}\" 1).size) % 1000003\n    List.push (sum + (Map.get $\"{n}\" table |> Option.default 0)) list\nlet total (list: List<Int>) = List.sum list"
+
+/// Some steps of one instance.
+priv fn total(p: Program, n: i64) -> str needs { heme.Natives } {
+    let one = p.start(Limits {}) catch { e => return e.fault.message.clone() }
+    let wrong = kept(mut one, "s", "start", [])
+    for i in 0..5i64 { wrong.push(kept(mut one, "s", "tick", [.Int(n + i), .Kept("s")])) }
+    "$wrong${said(mut one, "total", [.Kept("s")])}"
+}
+
+priv fn busy() -> Program fails { Fault, heme.syntax.Diagnostic } {
+    let host = Host.new()
+    let _ = host.module("Text", "type Sized = { size: Int, text: Str }")
+    host.native("Text.sized", "Str -> Int -> Sized")?
+    host.expect("tick", "Int -> List<Int> -> List<Int>")?
+    compiled(host, BUSY)?
+}
+
+test "one program runs in many tasks" {
+    provide { std.tasks.PoolTasks, Texts } {
+        let p = busy()?
+        let items: Vec<i64> = []
+        for i in 0..64i64 { items.push(i % 20) }
+        let alone: Vec<str> = []
+        for n in items { alone.push(total(p, n)) }
+        assert alone[3].len() > 1 && alone[3] != alone[4]
+        for _i in 0..5 { assert std.tasks.par_map(items, { n => total(p, n) }) == alone }
+    }
+}
+
+/// Takes one step of the instance that comes, and sends it back.
+priv fn pass_on(sent: std.sync.Channel<Instance>, back: std.sync.Channel<Instance>) -> str needs { heme.Natives } {
+    let one = sent.recv() catch { std.sync.ChannelClosed { .. } => return "nothing came" }
+    let wrong = kept(mut one, "s", "tick", [.Int(3), .Kept("s")])
+    one.tidy()
+    if back.try_send(move one) is .Err(_) { wrong.push("it can't go back") }
+    move wrong
+}
+
+test "an instance goes on in another task" {
+    provide { std.tasks.PoolTasks, Texts } {
+        let p = busy()?
+        let here = p.start(Limits {}) catch { e => fail e.fault.clone() }
+        let there = p.start(Limits {}) catch { e => fail e.fault.clone() }
+        assert kept(mut here, "s", "start", []) == "" && kept(mut there, "s", "start", []) == ""
+        // A channel is how something that belongs to one task gets to another, and back.
+        let sent = std.sync.Channel.new<Instance>(1)
+        let back = std.sync.Channel.new<Instance>(1)
+        assert sent.try_send(move there) is .Ok(_)
+        let wrong = scope {
+            std.tasks.Task.join_ok(fork { pass_on(sent, back) })
+        }
+        let came = back.try_recv()
+        std.sync.Channel.release(move sent)
+        std.sync.Channel.release(move back)
+        assert wrong == ""
+        let .Ok(again) = move came else { assert false; return }
+        assert kept(mut here, "s", "tick", [.Int(3), .Kept("s")]) == ""
+        assert said(mut again, "total", [.Kept("s")]) == said(mut here, "total", [.Kept("s")])
+    }
+}

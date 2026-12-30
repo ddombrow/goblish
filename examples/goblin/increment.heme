@@ -1,0 +1,363 @@
+// Adds the count, or the number after the command, to each selected number or date. As in Helix, except that a cursor on a
+// digit is enough to change the whole number. After `"#` each selection gets one more than the one before it.
+
+// Part of some bytes.
+type Range = { from: Int, to: Int }
+
+let is_digit b = b >= '0' && b <= '9'
+let is_letter b = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+let is_word b = is_digit b || b = '_' || is_letter b || b >= 128
+
+// The byte at `i`, or 0 if there's none.
+let byte_at i bytes = Bytes.get i bytes |> Option.default 0
+
+// Rounded down.
+let floor a b = if a < 0 then -((b - 1 - a) / b) else a / b
+
+// Numbers
+
+let base_of text =
+    if Str.len text < 3 then 10
+    else if Str.starts_with "0x" text then 16
+    else if Str.starts_with "0o" text then 8
+    else if Str.starts_with "0b" text then 2
+    else 10
+
+// What a digit is worth, or 99.
+let worth b =
+    if is_digit b then b - '0'
+    else if b >= 'a' && b <= 'f' then b - 'a' + 10
+    else if b >= 'A' && b <= 'F' then b - 'A' + 10
+    else 99
+
+// `amount` added to a number of any length, given by its digits. If that's below 0, there's no number but how far below.
+let add_to digits base amount =
+    let (carry, sum) = List.fold_back (fun digit (carry, out) ->
+        let n = digit + carry
+        let over = floor n base
+        (over, n - over * base :: out)) digits (amount, [])
+    // Then it's no longer than `amount`, so it fits.
+    if carry < 0 then Error -(List.fold (fun n digit -> n * base + digit) 0 digits + amount)
+    else
+        let rec more n out = if n = 0 then out else more (n / base) (n % base :: out)
+        Ok (more carry sum)
+
+let digits_of n base =
+    let rec more n out = if n = 0 then out else more (n / base) (n % base :: out)
+    more n []
+
+// With at least `least` digits, and no more zeros before them than that takes.
+let rec fitted least digits =
+    match digits with
+    | 0 :: rest when List.len digits > least -> fitted least rest
+    | _ -> if List.len digits < least then List.repeat (least - List.len digits) 0 |> (fun zeros -> List.append zeros digits) else digits
+
+let written capitals digits =
+    digits |> List.map (fun d -> if d < 10 then '0' + d else if capitals then 'A' + d - 10 else 'a' + d - 10)
+
+// How many digits there are after each `_`.
+let breaks digits =
+    let mut after = digits |> List.filter (fun b -> b <> '_') |> List.len
+    let mut out = []
+    for b in digits do
+        if b = '_' then out <- List.push after out else after <- after - 1
+    out
+
+// Puts the `_`s back. A number that has become longer gets more of them, as far apart as the first two were.
+let with_breaks digits after was =
+    let first = List.first after |> Option.default 0
+    let apart = match after with a :: b :: _ -> a - b | _ -> first
+    let size = List.len digits
+    digits |> List.mapi (fun i b ->
+        let left = size - i
+        let is_new = size > was && apart > 0 && left > first && (left - first) % apart = 0
+        let count = if i = 0 then 0 else if is_new then 1 else after |> List.filter (fun n -> n = left) |> List.len
+        List.push b (List.repeat count '_')) |> List.concat
+
+// For numbers that are more than some decimal digits, or many of those.
+let add_digits text amount =
+    let base = base_of text
+    let is_negative = base = 10 && Str.starts_with "-" text
+    let start = if base <> 10 then 2 else if is_negative then 1 else 0
+    let bytes = Str.bytes text |> Bytes.drop start
+    let last = Bytes.len bytes - 1
+    if last < 0 || byte_at 0 bytes = '_' || byte_at last bytes = '_' || Bytes.count_while (fun b -> b = '_' || worth b < base) bytes <= last then None
+    else
+        let digits = Bytes.to_list bytes
+        let used = digits |> List.filter (fun b -> b <> '_')
+        let size = List.len used
+        let least = if base <> 10 || List.first used = Some '0' then size else 1
+        let capitals = List.len (List.filter (fun b -> b >= 'A' && b <= 'F') used) > List.len (List.filter (fun b -> b >= 'a') used)
+        let sign n = if n then "-" else ""
+        let (before, sum) = match add_to (List.map worth used) base (if is_negative then -amount else amount) with
+            | Ok sum -> (sign (is_negative && List.any (fun d -> d > 0) sum), sum)
+            | Error _ when base <> 10 -> ("", [])
+            | Error below -> (sign (not is_negative), digits_of below base)
+        let out = with_breaks (written capitals (fitted least sum)) (breaks digits) size
+        Some ((if base <> 10 then Str.take 2 text else before) + Bytes.to_str (Bytes.of_list out))
+
+// `text` with `amount` added, if it's a number. It keeps its leading zeros, and its `_`s. Only decimal ones can go below 0.
+let add text amount =
+    match Int.parse text with
+    | Some n when n > -1000000000000000000 && n < 1000000000000000000 && $"{n}" = text -> Some $"{n + amount}"
+    | _ -> add_digits text amount
+
+// Dates and times
+
+type Half = NoHalf | Morning | Evening
+
+// A date gets days added, and a time minutes. `weekday` is -1 if it isn't there.
+type Moment = { year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, half: Half, weekday: Int }
+
+// Helix's, where a letter is a part of the date: `Y` the year, `m` and `d` the month and day, `H` `M` `S` the time, `I` the
+// hour up to 12, with `p` or `P` for the half of the day, and `a` and `b` the names of the weekday and month. Each comes with
+// its letters, and how long a text of it can be: `I` is one digit or two.
+let formats = [
+    "Y-m-d H:M:S", "Y/m/d H:M:S", "Y-m-d H:M", "Y/m/d H:M", "Y-m-d", "Y/m/d", "a b d Y", "d-b-Y", "Y b d", "b d, Y",
+    "I:M:S P", "I:M P", "I:M:S p", "I:M p", "H:M:S", "H:M"
+] |> List.map (fun f ->
+    let letters = Str.bytes f |> Bytes.to_list
+    let size = letters |> List.fold (fun sum letter ->
+        sum + (match letter with 'Y' -> 4 | 'a' | 'b' -> 3 | _ -> if is_letter letter then 2 else 1)) 0
+    (f, letters, (if Str.contains "I" f then size - 1 else size), size))
+
+let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+// How many days a date is after the first of March of the year 0.
+let days year month day =
+    let y = if month <= 2 then year - 1 else year
+    let era = floor y 400
+    let in_era = y - era * 400
+    let in_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1
+    era * 146097 + in_era * 365 + in_era / 4 - in_era / 100 + in_year
+
+// The year, month and day.
+let date_of n =
+    let era = floor n 146097
+    let d = n - era * 146097
+    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365
+    let in_year = d - (365 * y + y / 4 - y / 100)
+    let m = (5 * in_year + 2) / 153
+    let month = if m < 10 then m + 3 else m - 9
+    (y + era * 400 + (if month <= 2 then 1 else 0), month, in_year - (153 * m + 2) / 5 + 1)
+
+// From Sunday, which is 0.
+let weekday n = n + 3 - floor (n + 3) 7 * 7
+
+// The first `size` bytes as a number, or -1 if it isn't one from `least` up to `most`.
+let read_number size least most text =
+    let mut n = 0
+    let mut i = 0
+    while i < size && is_digit (byte_at i text) do
+        n <- n * 10 + byte_at i text - '0'
+        i <- i + 1
+    if i = size && n >= least && n <= most then n else -1
+
+// Which of `names` the text starts with, or -1.
+let read_name names text =
+    let start = Bytes.take 3 text
+    names |> List.find_index (fun name -> Str.bytes name = start) |> Option.default -1
+
+// `text` as a moment, if it's of this format.
+let read format text =
+    let mut left = text
+    let mut is_fine = true
+    let mut year = 1970
+    let mut month = 1
+    let mut day = 1
+    let mut hour = 0
+    let mut minute = 0
+    let mut second = 0
+    let mut half = NoHalf
+    let mut weekday = -1
+    for letter in format do
+        if is_fine then
+            // What was read, or -1, and how long it is.
+            let mut got = 0
+            let mut size = 2
+            if not (is_letter letter) then
+                size <- 1
+                got <- if byte_at 0 left = letter then 0 else -1
+            else
+                match letter with
+                | 'Y' ->
+                    size <- 4
+                    got <- read_number 4 0 9999 left
+                    year <- got
+                | 'm' ->
+                    got <- read_number 2 1 12 left
+                    month <- got
+                | 'd' ->
+                    got <- read_number 2 1 31 left
+                    day <- got
+                | 'H' ->
+                    got <- read_number 2 0 23 left
+                    hour <- got
+                | 'M' ->
+                    got <- read_number 2 0 59 left
+                    minute <- got
+                | 'S' ->
+                    got <- read_number 2 0 59 left
+                    second <- got
+                | 'I' ->
+                    size <- if byte_at 1 left = ':' then 1 else 2
+                    got <- read_number size 1 12 left
+                    hour <- got
+                | 'a' ->
+                    size <- 3
+                    got <- read_name weekdays left
+                    weekday <- got
+                | 'b' ->
+                    size <- 3
+                    got <- read_name months left
+                    month <- got + 1
+                | _ ->
+                    let word = Bytes.take 2 left
+                    let is_small = letter = 'P'
+                    if word = Str.bytes (if is_small then "am" else "AM") then half <- Morning
+                    else if word = Str.bytes (if is_small then "pm" else "PM") then half <- Evening
+                    else got <- -1
+            is_fine <- got >= 0
+            left <- Bytes.drop size left
+    if is_fine && Bytes.is_empty left then
+        Some { year = year, month = month, day = day, hour = hour, minute = minute, second = second, half = half, weekday = weekday }
+    else None
+
+let padded size n =
+    let text = $"{n}"
+    Str.repeat (size - Str.len text) "0" + text
+
+let write format m =
+    // What's between the letters comes before all of them.
+    let part letter = if letter < "A" then letter else match letter with
+        | "Y" -> padded 4 m.year
+        | "m" -> padded 2 m.month
+        | "d" -> padded 2 m.day
+        | "H" -> padded 2 m.hour
+        | "M" -> padded 2 m.minute
+        | "S" -> padded 2 m.second
+        | "I" -> if m.hour % 12 = 0 then "12" else $"{m.hour % 12}"
+        | "a" -> List.get m.weekday weekdays |> Option.default ""
+        | "b" -> List.get (m.month - 1) months |> Option.default ""
+        | "p" -> if m.hour < 12 then "AM" else "PM"
+        | "P" -> if m.hour < 12 then "am" else "pm"
+        | other -> other
+    Str.split "" format |> List.map part |> Str.concat
+
+let later m amount format =
+    let has_time = Str.contains "M" format
+    let day = days m.year m.month m.day
+    let hour = match m.half with
+        | NoHalf -> m.hour
+        | Morning -> m.hour % 12
+        | Evening -> m.hour % 12 + 12
+    let minutes = hour * 60 + m.minute + (if has_time then amount else 0)
+    let past = floor minutes 1440
+    let new = day + (if has_time then past else amount)
+    let (year, month, date) = date_of new
+    let left = minutes - past * 1440
+    // Every month has 28 days.
+    let is_real = (m.day <= 28 || date_of day = (m.year, m.month, m.day)) && (m.weekday < 0 || m.weekday = weekday day)
+    if not is_real || Str.contains "Y" format && (year < 0 || year > 9999) then None
+    else Some (write format { year = year, month = month, day = date, hour = left / 60, minute = left % 60, second = m.second, half = NoHalf, weekday = weekday new })
+
+let add_to_date text amount =
+    let bytes = Str.bytes text
+    let size = Bytes.len bytes
+    let rec first list =
+        match list with
+        | [] -> None
+        | (_, _, least, most) :: rest when size < least || size > most -> first rest
+        | (format, letters, _, _) :: rest ->
+            match read letters bytes with
+            | None -> first rest
+            | Some m ->
+                match later m amount format with
+                | None -> first rest
+                | found -> found
+    first formats
+
+// Selections
+
+let grow is_in at bytes =
+    let mut from = at
+    let mut to_ = at
+    while from > 0 && is_in (byte_at (from - 1) bytes) do from <- from - 1
+    while to_ < Bytes.len bytes && is_in (byte_at to_ bytes) do to_ <- to_ + 1
+    { from = from, to = to_ }
+
+// Where the number around a byte is, if there's one.
+let around line at =
+    let bytes = Str.bytes line
+    let nothing = { from = at, to = at }
+    let part = if is_digit (byte_at at bytes) then grow (fun b -> is_digit b || b = '_') at bytes else nothing
+    // Most are just digits. If there are letters next to them, they may be more than that.
+    let is_plain = part.to > at && not (is_letter (byte_at (part.from - 1) bytes)) && not (is_letter (byte_at part.to bytes))
+    let word = if is_plain then part else grow (fun b -> is_digit b || b = '_' || is_letter b) at bytes
+    if word.to = at then nothing // It's on what comes after a word.
+    else if base_of (Str.slice word.from word.to line) <> 10 then word
+    else if part.to = at then nothing
+    else
+        let from = part.from + Bytes.count_while (fun b -> b = '_') (Bytes.drop part.from bytes)
+        let rec last i = if i > 0 && byte_at (i - 1) bytes = '_' then last (i - 1) else i
+        // In `a-1` it's no sign.
+        let is_sign = from = part.from && byte_at (from - 1) bytes = '-' &&
+            (match byte_at (from - 2) bytes with ')' | ']' -> false | b -> not (is_word b))
+        { from = if is_sign then from - 1 else from, to = last part.to }
+
+// The change to the number that's selected, or that the cursor is on. One that starts before `least` belongs in part to the
+// selection before.
+let next (line: Text) (s: Selection) amount least =
+    let at = s.from - line.from
+    let found = if s.to = s.from + 1 then around line.text at else { from = at, to = s.to - line.from }
+    if found.to > Str.len line.text || found.from >= found.to || line.from + found.from < least then None
+    else
+        let text = Str.bytes line.text |> Bytes.slice found.from found.to |> Bytes.to_str
+        let new = match add text amount with
+            | Some number -> Some number
+            | None -> add_to_date text amount
+        new |> Option.map (fun t -> { from = line.from + found.from, to = line.from + found.to, text = t })
+
+// The lines from the one that `from` is in.
+let rec skip from (lines: List<Text>) =
+    match lines with
+    | t :: rest when t.from + Str.len t.text < from -> skip from rest
+    | _ -> lines
+
+let change (ctx: Context) first more =
+    let mut edits = []
+    let mut selections = []
+    // How much longer the text got so far, and where the last selection or number ended.
+    let mut longer = 0
+    let mut done_ = 0
+    let mut amount = first
+    // Both lists are in order.
+    let mut lines = ctx.texts
+    for s in ctx.selections do
+        lines <- skip s.from lines
+        if s.from >= done_ then
+            match (match lines with line :: _ -> next line s amount done_ | [] -> None) with
+            | Some edit ->
+                let from = edit.from + longer
+                let size = Str.len edit.text
+                edits <- List.push edit edits
+                selections <- List.push { from = from, to = from + size, back = false } selections
+                longer <- longer + size - (edit.to - edit.from)
+                done_ <- edit.to
+            | None ->
+                selections <- List.push { s with from = s.from + longer, to = s.to + longer } selections
+                done_ <- s.to
+        amount <- amount + more
+    if edits = [] then [Status "there's no number there"] else [Change edits, Select selections]
+
+let run sign (ctx: Context) =
+    let given = if ctx.arg = "" then $"{ctx.count}" else ctx.arg
+    let step = if ctx.arg = "" then ctx.count else Int.parse ctx.arg |> Option.default 0
+    if step = 0 || step < -1000000000000 || step > 1000000000000 then [Status $"by how much? {given} isn't a number for that"]
+    else change ctx (sign * step) (if ctx.register = "#" then sign else 0)
+
+let commands = [
+    { name = "increment", doc = "Add to the number under the cursor", gets = Lines, run = run 1 },
+    { name = "decrement", doc = "Subtract from the number under the cursor", gets = Lines, run = run -1 }
+]

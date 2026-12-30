@@ -1,0 +1,8 @@
+// Walks from side to side, and remembers which way it was going.
+let start = Map.of_list [("way", 1)]
+
+let tick sees =
+    let way = Map.get "way" sees.memory |> Option.default 1
+    let is_at_end = if way > 0 then sees.at.x = sees.size.x - 1 else sees.at.x = 0
+    let next = if is_at_end then -way else way
+    { move = if next > 0 then East else West, memory = Map.set "way" next sees.memory }

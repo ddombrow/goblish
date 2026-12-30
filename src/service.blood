@@ -1,0 +1,28 @@
+/// What a host written in Blood adds to scripts.
+namespace heme
+
+/// The functions that a host has said there are, with `Host.native`. A program with such functions provides a layer of its
+/// own, and others nothing:
+///
+///     layer Shop: heme.Natives {
+///         fn call(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+///             match name {
+///                 "Shop.matches" => .Ok(.Bool(args[0].text() == args[1].text()))
+///                 _ => .Err("there's no `$name`")
+///             }
+///         }
+///     }
+///
+/// It gets as many values as the function's type has arguments, and gives one, or says why it can't. The types of the values
+/// are those the host said. It's here and not in a `Program` so that one program can run in many tasks.
+///
+/// A script counts on getting the same for the same values, and what this does isn't counted. So it should be quick for
+/// anything it can get.
+pub shareable service heme.Natives default heme.Natives.None {
+    fn call(name: str, args: [Value]) -> Result<Value, str>
+}
+
+/// For programs that add no functions.
+pub layer heme.Natives.None: heme.Natives {
+    fn call(name: str, _args: [Value]) -> Result<Value, str> { .Err("the host has no `$name`: nothing provides `heme.Natives`") }
+}

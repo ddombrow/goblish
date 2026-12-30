@@ -1,0 +1,72 @@
+/// Loads pages in four ways, and says how long each took. The server is a pretend one that takes its time.
+///
+///     ./blood run tasks.main
+///
+/// The script never sees a task or a thread: it says what it wants at the same time, and `heme_tasks` sees to that.
+namespace tasks
+
+/// A page, and after how many milliseconds it's there.
+priv const PAGES: [(str, i64, str); 4] = [
+    ("/home", 100, "Welcome\nCome in")
+    ("/news", 120, "News\nNothing new")
+    ("/shop", 90, "Shop\nShoes and hats")
+    ("/archive", 400, "Archive\nAll the old things")
+]
+
+/// What `Http.get` does. It's called for many at once, and one that nobody waits for any more is stopped while it sleeps.
+pub layer Server: heme_tasks.Effects needs { std.tasks.Tasks } {
+    fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+        if name != "Http.get" { return .Err("there's no `$name`") }
+        let url = args[0].text() ?? ""
+        for (path, ms, text) in PAGES {
+            if path != url { continue }
+            std.tasks.sleep(std.time.millis(ms)) catch { std.tasks.Cancelled {} => return .Err("this was stopped") }
+            return .Ok(.Case { name: "Ok", held: [.Str(text.clone())] })
+        }
+        .Ok(.Case { name: "Error", held: [.Str("not found")] })
+    }
+}
+
+/// The script, ready to run, or what's wrong with it.
+pub fn started(src: str) -> Result<heme.Instance, str> {
+    let host = heme.Host.new()
+    host.effect("Http.get", "Str => Result<Str, Str>") catch { d => return .Err(d.message.clone()) }
+    host.tasks()
+    match host.compile(src) {
+        .Ok(p) => .Ok(p.start(heme.Limits {}) catch { e => return .Err(e.fault.message.clone()) })
+        .Err(problems) => .Err(problems[0].render("pages.heme", src))
+    }
+}
+
+/// What the function `name` of the script says about these pages.
+pub fn titles(mut one: heme.Instance, name: str, urls: [str]) -> Vec<str> needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks } {
+    let list: Vec<heme.Value> = []
+    for url in urls { list.push(.Str(url.clone())) }
+    let answer = heme_tasks.run(mut one, name, [.List(move list)], 16) catch {
+        heme.RunError { fault, .. } => return [fault.message.clone()]
+        std.tasks.Cancelled {} => return ["cancelled"]
+    }
+    let out: Vec<str> = []
+    if answer.value is .List(lines) { for line in lines { out.push(line.text() ?? "") } }
+    out
+}
+
+pub fn show(src: str) needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let one = match started(src) {
+        .Ok(one) => one.clone()
+        .Err(why) => {
+            std.sys.Stdio.eprintln(why)
+            return
+        }
+    }
+    for name in ["one_by_one", "together", "in_time", "fastest"] {
+        let from = std.sys.Clock.now()
+        let lines = titles(mut one, name, ["/home", "/news", "/shop", "/archive", "/nowhere"][0..if name == "fastest" { 4 } else { 5 }])
+        std.sys.Stdio.write_out("$name, ${(std.sys.Clock.now() - from) / 1000000} ms\n")?
+        for line in lines { std.sys.Stdio.write_out("    $line\n")? }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Server } { show(std.sys.Fs.read_text("examples/tasks/pages.heme")?)? }
+}

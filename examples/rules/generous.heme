@@ -1,0 +1,2 @@
+// Gives away more than was asked for.
+let discount order = Shop.total order * 2

@@ -1,0 +1,199 @@
+# Heme
+
+A small scripting language to embed in [Blood](https://github.com/anomalyco/blood) programs. It looks like F# scripts:
+
+```fsharp
+type Shape =
+    | Circle of Float
+    | Box of Float * Float
+
+let area shape =
+    match shape with
+    | Circle r -> 3.14159 * r * r
+    | Box (w, h) -> w * h
+
+let total shapes = shapes |> List.map area |> List.sum
+```
+
+- **Checked before it runs.** Types are found out, not written down, and `match` has to think of every case. A mistake gets an error with its line and column.
+- **Harmless.** A script can only work something out. It has no files, network, clock or randomness, and can't change anything outside of it.
+- **Bounded.** Every call has a limit for steps and for memory. A script that never ends is a failure like any other.
+- **Small.** All of it is Blood, with no C and no dependencies other than Blood's `std`.
+
+## In a program
+
+```blood
+pub fn main() needs { heme.Natives, std.sys.Stdio } fails { std.sys.IoError } {
+    let host = heme.Host.new()
+    let src = "let greet name = \"Hello, \" + name + \"!\""
+    let program = match host.compile(src) {
+        .Ok(p) => p.clone()
+        .Err(problems) => { std.sys.Stdio.eprintln(problems[0].render("greet.heme", src)); return }
+    }
+    let answer = program.call("greet", [.Str("Ada")], heme.Limits {}) catch { e => { std.sys.Stdio.eprintln(e.fault.message); return } }
+    std.sys.Stdio.write_out("${answer.text() ?? ""}\n")?
+}
+```
+
+What a host can do besides:
+
+| | |
+|---|---|
+| `host.module("Shop", src)` | Types and functions for all scripts, written in Heme |
+| `host.native("Shop.matches", "Str -> Str -> Bool")` | A function for all scripts, written in Blood: see below |
+| `host.effect("Http.get", "Str => Str")` | A function that scripts wait for: see "Effects" |
+| `host.expect("discount", "Order -> Int")` | What every script has to define. One that doesn't isn't compiled |
+| `host.driver(src)` | What's called instead of the script itself, in Heme. It can use what can't leave a script, such as a list of functions |
+| `program.answer(...)` | Like `call`, and says what it took |
+| `program.start(limits)` | An `Instance`, which keeps things from one call to the next |
+
+What `host.native` promises is done by a layer of `heme.Natives`, which `main` provides:
+
+```blood
+layer Shop: heme.Natives {
+    fn call(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+        match name {
+            "Shop.matches" => .Ok(.Bool(args[0].text() == args[1].text()))
+            _ => .Err("there's no `$name`")
+        }
+    }
+}
+```
+
+So functions between `main` and a call of a script say `needs { heme.Natives }`. A program without such functions provides
+nothing, and a test `heme.Natives.None`. A program that has some and forgets its layer still builds: its scripts then fail
+with "nothing provides `heme.Natives`" when they call one.
+
+### Effects
+
+Some things take time, such as a request. A host says which there are, with `=>` for their last arrow:
+
+```blood
+host.effect("Http.get", "Str => Result<Str, Str>")?
+```
+
+Scripts call them like any function, and wait there:
+
+```fsharp
+let title url = match Http.get url with Ok page -> Str.take 20 page | Error _ -> "?"
+let titles urls = List.map title urls
+```
+
+Nothing has to be marked. Heme finds out that `titles` has effects, and that `List.map` only has them if its function does.
+Values at the top of a script and conditions after `when` can't have any. In a type that's written down, `->` is for pure
+functions and `=>` for those that may have effects: `type Command = { name: Str, run: Str => Unit }`. The same goes for
+`host.expect`, so a host can demand a pure function. Only for a parameter, as in `(f: Int -> Str)`, does `->` allow both.
+
+An `Instance` runs such a function until it has to wait, and the host decides how to do what's asked:
+
+```blood
+let step = one.begin("titles", [urls])?
+while step is .Asks { new, .. } { step = one.resume(new[0].id, fetch(new[0].args))? }
+// Now it's .Done(answer)
+```
+
+- `begin_keep` keeps what it gives, like `keep`. `cancel` gives up. `call` and `keep` refuse a function that has to wait.
+- While a call waits, what's kept can be read, but nothing else can be called.
+- `max_steps` is for the whole call. How long the host takes isn't counted.
+- If a call fails or is cancelled, what's kept is as it was. What the host has already done stays done.
+- `.Err` for `resume` ends the call. What a script should handle itself is a `Result` in the type.
+
+### Several things at once
+
+With `host.tasks()`, scripts have the module `Task`:
+
+```fsharp
+let load id = Task.both (fun () -> Http.get $"/users/{id}") (fun () -> Http.get $"/posts/{id}")
+let all ids = Task.map 8 load ids                              // at most 8 at a time, in the order of `ids`
+let quick url = Task.timeout 500 (fun () -> Http.get url)      // `None` after 500 milliseconds
+```
+
+| | |
+|---|---|
+| `Task.both : (Unit => 'a) -> (Unit => 'b) => 'a * 'b` | Both |
+| `Task.all : List<Unit => 'a> => List<'a>` | All, in order |
+| `Task.try_all : List<Unit => Result<'a, 'e>> => Result<List<'a>, 'e>` | The same, but the first `Error` stops the others |
+| `Task.map : Int -> ('a => 'b) -> List<'a> => List<'b>` | At most that many at a time |
+| `Task.race : List<Unit => 'a> => 'a` | The first one that's done stops the others |
+| `Task.timeout : Int -> (Unit => 'a) => Option<'a>` | Stops it after so many milliseconds |
+| `Task.sleep : Int => Unit` | Waits so many milliseconds |
+
+Nothing goes on by itself: what these begin is over when they are. Only waiting is done at the same time. The script itself runs
+on one thread, each function until it waits, so the same answers in the same order always give the same. All of it shares the
+limits of the call, and a failure anywhere ends it.
+
+The package `heme_tasks`, in [`tasks`](tasks), does what's asked with Blood's tasks. The host says how in a layer:
+
+```blood
+pub layer Web: heme_tasks.Effects needs { std.tasks.Tasks } {
+    fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> { ... }
+}
+
+provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Web } {
+    let answer = heme_tasks.run(mut one, "all", [ids], 16)?    // at most 16 requests at once, whatever the script says
+}
+```
+
+- `perform` is called from many tasks at once. What nobody waits for any more is cancelled, which ends `std.tasks.sleep` and
+  what waits for a socket. If it doesn't notice, `run` waits for it at its end.
+- If the scope around `run` is cancelled, so is the call. `run_keep` keeps what it gives.
+- With `std.tasks.Tasks.Deterministic` and `std.tasks.SimClock`, a test of a host doesn't have to wait for real.
+- Without the package, `.Asks` has what's `new`, and the ids of what's `gone`: asked before, but not needed any more. After a
+  `resume` there can be nothing new. `Task.sleep` is asked for like any other effect.
+
+### In many tasks
+
+A `Program` doesn't change and can be used by many of Blood's tasks at once, such as with `std.tasks.par_map`. An `Instance`
+belongs to one task at a time, and gets to another through a `std.sync.Channel`.
+
+### Keeping state
+
+Every `program.call` starts from nothing. An instance works out its top-level values once, and can keep what a call gives:
+
+```blood
+let one = program.start(heme.Limits {})?
+one.keep("state", "start", [])?                             // what `start` is, kept as `state`
+one.keep("state", "tick", [.Int(5), .Kept("state")])?       // what `tick` gives for that, in its place
+let shown = one.call("show", [.Kept("state")])?             // only this is converted
+```
+
+What's kept can be of any size, and have functions in it. Its type has to be fixed, so say what it is with `host.expect`:
+a script's own `let tick n list = List.push n list` works for lists of anything, and nothing says which. It never changes: `keep` replaces it, and if the call fails, it
+stays as it was. `max_bytes` is for all of an instance, and `max_steps` for each call. Instances share nothing.
+
+## Without one
+
+```sh
+tools/get-blood.sh                                 # the Blood compiler for this project, once
+./blood build heme_cli.main --release -o heme
+./heme run examples/tour.heme                      # `main` gets the arguments, and stdin if it wants it
+./heme check examples/tour.heme
+```
+
+## Examples
+
+[`examples/tour.heme`](examples/tour.heme) is the language on one page. The others are programs with scripts:
+
+| | What scripts do there | Run it |
+|---|---|---|
+| [`hello`](examples/hello) | The least it takes | `./blood run hello.main` |
+| [`config`](examples/config) | Settings with conditions and lists, checked before the program starts | `./blood run config.main` |
+| [`rules`](examples/rules) | Rules from people who don't know each other. One never ends and one wants all the memory, and the others don't notice | `./blood run rules.main` |
+| [`game`](examples/game) | Decide for creatures at every step, and remember things from one to the next | `./blood run game.main` |
+| [`filter`](examples/filter) | Turn one table into another, also a large one | `./blood run filter.main -- examples/filter/slow.heme < examples/filter/log.csv` |
+| [`web`](examples/web) | Answer the requests to a web server | `cd examples/web && ./blood run web.main` |
+| [`tasks`](examples/tasks) | Load pages one by one, at the same time, and with a timeout | `./blood run tasks.main` |
+| [`goblin`](examples/goblin) | Commands for a text editor. Only the scripts: the program is goblin | `./blood test -k goblin` |
+
+`web` needs Blood's `http` package, so it has a script of its own for `blood`, which downloads that the first time.
+
+## Good to know
+
+- With `program.call`, values at the top level are worked out again in every call that uses them. In an instance that happens once, and the first call that uses one pays for it.
+- Numbers don't become others by themselves, and an `Int` that gets too large is a failure.
+- `a + b` of unknown types is for `Int`s. Say `(a: Float)` or `(a: Str)` for others.
+- Not in the language: classes, exceptions to catch, operators of your own, type classes, macros, imports, and input or output.
+
+## Working on it
+
+`./blood check`, `./blood test`, and `./blood lint`, and the same in `examples/web`.

@@ -1,0 +1,43 @@
+namespace web
+
+/// The status and the text for a request.
+priv fn asked(method: http.Method, target: str, body: str) -> (u16, str) needs { http.App } {
+    let r = http.call(method, target, "", body)
+    (r.status, if r.body is .Text(t) { t.clone() } else { "" })
+}
+
+test "pages answer" {
+    provide { std.sys.Host, heme.Natives.None } {
+        let .Ok(pages) = load(["hello", "count", "average"])? else { assert false; return }
+        provide { Pages(pages) } {
+            let (status, text) = asked(.Get, "/hello?name=%3Cb%3EAda", "")
+            assert status == 200 && text.contains("Hello, &lt;b&gt;Ada!")
+            assert asked(.Post, "/count", "to be or\nnot to be") == (200, "2 be\n2 to\n1 not\n1 or\n")
+            assert asked(.Get, "/count", "") == (405, "send a text to count its words\n")
+            assert asked(.Get, "/average?of=1,2,6", "") == (200, "3\n")
+            assert asked(.Get, "/helloo", "") == (404, "there's nothing here\n")
+        }
+    }
+}
+
+test "a page that fails is a 500, and the next request is fine" {
+    let broken = (500u16, "this page is broken\n")
+    provide { std.sys.Host, heme.Natives.None } {
+        let .Ok(pages) = load(["average"])? else { assert false; return }
+        let .Ok(host) = new_host(std.sys.Fs.read_text("http.heme")?) else { assert false; return }
+        for (name, src) in [("endless", "let rec go n = go (n + 1)\nlet handle _ = go 0"), ("odd", "let handle _ = Http.error 99 \"\"")] {
+            let .Ok(page) = compiled(host, name, src) else { assert src == ""; return }
+            pages.push(page.clone())
+        }
+        assert compiled(host, "bad", "let handle r = r.body") is .Err(_)
+        provide { std.sys.Stdio.Capture } {
+            provide { Pages(pages) } {
+                assert asked(.Get, "/average", "") == broken
+                assert asked(.Get, "/average?of=4", "") == (200, "4\n")
+                assert asked(.Get, "/endless", "") == broken
+                assert asked(.Get, "/odd", "") == broken
+            }
+            assert std.sys.Stdio.Capture.stderr_text()? == "average.heme:4: this divides by zero\nendless.heme:1: this took too long\nodd.heme: 99 is no status\n"
+        }
+    }
+}

@@ -1,0 +1,122 @@
+// Heme on one page. Run it with `heme run examples/tour.heme`, and change things to see what happens.
+//
+// Everything is a definition, and later ones can use earlier ones. Nothing can change anything outside of the script: a
+// script works something out, and the program it's in decides what to do with that.
+
+// Values ----------------------------------------------------------------------------------------------------------------
+
+let answer = 42                     // Int, of 64 bits. Too large a result is a failure and never a wrong number.
+let half = 0.5                      // Float. The two don't mix by themselves: `Int.to_float answer * half`
+let name = "Heme"                   // Str
+let shout = $"{name} is {answer}!"  // With values in it
+let letter = 'a'                    // One ASCII character is a number: 97
+let pair = (1, "one")               // A tuple
+let primes = [2, 3, 5, 7]           // A list, with items of one type
+let more = 1 :: primes              // One before it. `primes` stays what it was.
+
+// Functions -------------------------------------------------------------------------------------------------------------
+
+// Types are found out, and checked before anything runs. This one is `Int -> Int -> Int`.
+let add a b = a + b
+
+// With fewer arguments, it's a function that waits for the rest.
+let add_ten = add 10
+
+// `|>` passes what's before it on as the last argument, so things read in the order they happen.
+let sum_of_even_squares list =
+    list
+    |> List.filter (fun n -> n % 2 = 0)
+    |> List.map (fun n -> n * n)
+    |> List.sum
+
+// The last line of a block is its value. What's in a block is indented further.
+let average (list: List<Float>) =
+    let count = List.len list
+    if count = 0 then 0.0 else List.sum list / Int.to_float count
+
+// A function that uses itself needs `rec`. One that ends with calling itself can go on for as long as it wants.
+let rec gcd a b = if b = 0 then a else gcd b (a % b)
+
+// Names that change -----------------------------------------------------------------------------------------------------
+
+// Inside a function, `let mut` and loops are fine. Nobody outside can tell.
+let count_down from =
+    let mut out = []
+    let mut n = from
+    while n > 0 do
+        out <- List.push n out
+        n <- n - 1
+    for n in [0, -1] do
+        out <- List.push n out
+    out
+
+// Types of your own -----------------------------------------------------------------------------------------------------
+
+type Point = { x: Int, y: Int }
+
+let origin = { x = 0, y = 0 }
+let right = { origin with x = 5 }   // A copy with something else in it
+
+// One of several cases, each with something in it or not.
+type Shape =
+    | Dot
+    | Circle of Int
+    | Box of Point * Point
+
+// `match` has to think of every case. Leave one out, and it says which.
+let area shape =
+    match shape with
+    | Dot -> 0
+    | Circle radius -> 3 * radius * radius
+    | Box (a, b) -> abs (b.x - a.x) * abs (b.y - a.y)
+
+// It also looks into lists, numbers and texts, and `when` asks for more.
+let describe list =
+    match list with
+    | [] -> "nothing"
+    | [one] -> $"just {one}"
+    | first :: _ when first < 0 -> "something that starts below 0"
+    | first :: rest -> $"{first} and {List.len rest} more"
+
+// There's no null. Something that may not be there is an `Option`, and something that can go wrong a `Result`.
+let parse_age text =
+    match Int.parse text with
+    | None -> Error $"{text} isn't a number"
+    | Some n when n < 0 || n > 150 -> Error $"nobody is {n}"
+    | Some n -> Ok n
+
+let age_or_zero text = parse_age text |> Result.default 0
+
+// Maps ------------------------------------------------------------------------------------------------------------------
+
+// From texts to anything. How often each word is there:
+let count_words text =
+    Str.split " " text |> List.fold (fun counts word ->
+        let before = Map.get word counts |> Option.default 0
+        Map.set word (before + 1) counts) Map.empty
+
+// ------------------------------------------------------------------------------------------------------------------------
+
+let show list = list |> List.map (fun n -> $"{n}") |> Str.join " "
+
+let lines = [
+    shout,
+    $"'a' is {letter}, and the first prime is {List.first primes |> Option.default 0}",
+    $"one more: {show more}",
+    $"add_ten 5 = {add_ten 5}",
+    $"sum_of_even_squares = {sum_of_even_squares [1, 2, 3, 4]}",
+    $"average = {average [1.0, 2.0, 4.5]}",
+    $"gcd 48 36 = {gcd 48 36}",
+    $"count_down 3 = {show (count_down 3)}",
+    $"right = {right.x}, {right.y}",
+    $"areas = {[Dot, Circle 2, Box (origin, { x = 3, y = 4 })] |> List.map area |> show}",
+    $"describe = {[[], [1], [-1, 2], [1, 2, 3]] |> List.map describe |> Str.join ", "}",
+    $"parse_age = {match parse_age "200" with Ok n -> $"{n}" | Error why -> why}",
+    $"age_or_zero = {age_or_zero "44"} and {age_or_zero "old"}",
+    $"count_words = {count_words "to be or not to be" |> Map.to_list |> List.map (fun (word, n) -> $"{word}:{n}") |> Str.join " "}"
+]
+
+// `heme run` gives this the arguments, and writes what it returns.
+let main args =
+    let greeting = match args with [] -> "" | _ -> $"Hello, {Str.join " and " args}!\n"
+    greeting + Str.join "\n" lines + "\n"

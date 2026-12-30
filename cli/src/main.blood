@@ -1,0 +1,124 @@
+/// `heme run` and `heme check`.
+///
+///     ./blood build heme_cli.main --release -o heme
+///     ./heme run examples/tour.heme
+///
+/// A script to run defines `main`, which gets the arguments and gives what's written to stdout. If it has a second
+/// parameter, that's everything on stdin, which isn't read otherwise:
+///
+///     let main args = ...
+///     let main args input = ...
+namespace heme_cli
+
+@derive(cli.Command)
+@cli.Command(name: "heme", about: "Runs and checks Heme scripts")
+pub enum Command {
+    @cli.Command(help: "Run a script's `main`, and write what it gives to stdout")
+    Run {
+        @cli.Command(last_wins: true, default: "1000", value_name: "N", help: "How many million steps it can take")
+        steps: u64
+        @cli.Command(last_wins: true, default: "256", value_name: "MB", help: "How much memory it can use")
+        memory: u64
+        @cli.Command(help: "Say on stderr what it took")
+        stats: bool
+        @cli.Command(positional: true, value_name: "FILE", help: "The script")
+        file: str
+        @cli.Command(positional: true, value_name: "ARG", help: "What it's given; after `--` also what starts with a dash")
+        args: Vec<str>
+    }
+    @cli.Command(help: "Say what's wrong with scripts, without running them. Only for those that use nothing but Heme's own library")
+    Check {
+        @cli.Command(positional: true, value_name: "FILE", help: "The scripts")
+        files: Vec<str>
+    }
+}
+
+/// What's called: `Script.main` has the type that's expected, while a script's own `main` can be more general.
+priv const DRIVER: str = "let start args = Script.main args"
+priv const DRIVER_WITH_INPUT: str = "let start args input = Script.main args input"
+
+/// The script, or `None` after saying why it can't be read.
+priv fn source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("heme: can't read $path: $kind")
+            .None
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("heme: $path isn't text")
+            .None
+        }
+    }
+}
+
+priv fn show_problems(problems: Vec<heme.syntax.Diagnostic>, path: str, src: str) needs { std.sys.Stdio } {
+    for p in problems { std.sys.Stdio.eprintln(p.render(path, src)) }
+}
+
+/// Whether nothing is wrong with any of them.
+pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let host = heme.Host.new()
+    let is_fine = true
+    for path in paths {
+        let .Some(src) = source(path) else {
+            is_fine = false
+            continue
+        }
+        if host.compile(src) is .Err(problems) {
+            is_fine = false
+            show_problems(problems, path, src)
+        }
+    }
+    is_fine
+}
+
+/// Whether it went well.
+pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool needs { heme.Natives, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(src) = source(path) else { return false }
+    let host = heme.Host.new()
+    // What it takes says which `main` it is. If there's something wrong with it, that's said below.
+    let wants_input = if host.compile(src) is .Ok(p) && p.entries.get_view("main") is .Some(main) { main.types.len() == 3 } else { false }
+    host.expect("main", if wants_input { "List<Str> -> Str -> Str" } else { "List<Str> -> Str" }) catch { d => { show_problems([d.clone()], "main", ""); return false } }
+    let driver = if wants_input { DRIVER_WITH_INPUT } else { DRIVER }
+    let wrong = host.driver(driver)
+    if wrong.len() > 0 { show_problems(wrong, "driver", driver); return false }
+    let program = match host.compile(src) {
+        .Ok(p) => p.clone()
+        .Err(problems) => { show_problems(problems, path, src); return false }
+    }
+
+    let list: Vec<heme.Value> = []
+    list.reserve(args.len())
+    for a in args { list.push(.Str(a.clone())) }
+    let given: Vec<heme.Value> = [.List(move list)]
+    if wants_input {
+        let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        let input = bytes.to_str() catch { std.Malformed { .. } => { std.sys.Stdio.eprintln("heme: stdin isn't text"); return false } }
+        given.push(.Str(move input))
+    }
+    let answer = program.answer("start", given, limits) catch { e => {
+        // Where it failed is shown as for what's wrong with a script.
+        if e.span is .Some(span) { show_problems([heme.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }], path, src) }
+        else { std.sys.Stdio.eprintln("$path: ${e.fault.message}") }
+        return false
+    } }
+    std.sys.Stdio.write_out(answer.value.text() ?? "")?
+    if stats { std.sys.Stdio.eprintln("${answer.steps} steps, ${answer.bytes / 1024} KB") }
+    true
+}
+
+pub fn main() -> u8 needs { heme.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let is_fine = match cli.parse<Command>(std.os.args())? {
+            .Run { steps, memory, stats, file, args } => {
+                let limits = heme.Limits { max_steps: std.num.min(steps, 1000000000) * 1000000, max_bytes: std.num.min(memory, 4095) * 1048576 }
+                run(file, args, limits, stats)?
+            }
+            .Check { files } => check(files)
+        }
+        if is_fine { 0 } else { 1 }
+    } catch {
+        std.sys.IoError { .. } => 1
+        u => cli.report(u)
+    }
+}

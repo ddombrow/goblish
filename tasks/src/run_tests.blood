@@ -1,0 +1,151 @@
+namespace heme_tasks
+
+/// How many are going on, the most there have been, and how many were done and stopped.
+@derive(Copy, Eq, Show)
+priv struct Counts { now: u64 = 0, most: u64 = 0, done: u64 = 0, stopped: u64 = 0 }
+
+/// `Net.wait n` takes `n` milliseconds and gives `n`. It can't be done for less than none.
+priv layer Slow(counts: std.sync.Shared<std.sync.Mutex<Counts>>): Effects needs { std.tasks.Tasks } {
+    fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+        let ms = if args[0] is .Int(n) { n } else { return .Err("`$name` needs a number") }
+        if ms < 0 { return .Err("no net") }
+        std.sync.Shared.with_mutex(counts, { mut c =>
+            c.now += 1
+            c.most = std.num.max(c.most, c.now)
+        })
+        let is_done = try { std.tasks.sleep(std.time.millis(ms))?; true } catch { std.tasks.Cancelled {} => false }
+        std.sync.Shared.with_mutex(counts, { mut c =>
+            c.now -= 1
+            if is_done { c.done += 1 } else { c.stopped += 1 }
+        })
+        .Ok(.Int(ms))
+    }
+}
+
+priv fn started(src: str) -> heme.Instance fails { heme.syntax.Diagnostic, heme.RunError } {
+    let host = heme.Host.new()
+    host.effect("Net.wait", "Int => Int")?
+    host.tasks()
+    let p = match host.compile(src) { .Ok(p) => p.clone(), .Err(list) => fail list[0].clone() }
+    p.start(heme.Limits {})?
+}
+
+/// What `x ()` gives, how long that took, and what happened meanwhile.
+priv fn timed(src: str, max_at_once: u64) -> (str, u64, Counts) needs { heme.Natives, std.sys.Clock, std.tasks.Tasks } fails { heme.syntax.Diagnostic, heme.RunError } {
+    let one = started(src)?
+    let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
+    let from = std.sys.Clock.now()
+    let said = provide { Slow(counts) } {
+        try {
+            let v = run(mut one, "x", [.Unit], max_at_once)?.value
+            if v is .Int(n) { "$n" } else if v is .Str(s) { s.clone() } else { "?" }
+        } catch {
+            heme.RunError { fault, .. } => "! ${fault.message}"
+            std.tasks.Cancelled {} => "cancelled"
+        }
+    }
+    let ms = (std.sys.Clock.now() - from) / 1000000
+    let end = std.sync.Shared.with_mutex(counts, { mut c => c })
+    std.sync.Shared.release_mutex(move counts)
+    if one.is_waiting() { said.push(" but it still waits") }
+    (move said, ms, end)
+}
+
+/// Whether `ms` can be `want` on a computer that's busy. What was done at the same time is in `Counts`.
+priv fn is_about(ms: u64, want: u64) -> bool { ms >= want && ms < want + 2000 }
+
+@timeout(ms: 6000)
+test "what waits together takes as long as the longest" {
+    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (sum, ms, c) = timed("let x () = List.sum (Task.map 8 Net.wait (List.repeat 8 100))", 8)?
+        assert sum == "800" && is_about(ms, 100) && c == Counts { most: 8, done: 8 }
+        // At most as many as the script says, or as the host does.
+        let (sum, ms, c) = timed("let x () = List.sum (Task.map 2 Net.wait (List.repeat 6 50))", 8)?
+        assert sum == "300" && is_about(ms, 150) && c == Counts { most: 2, done: 6 }
+        let (sum, ms, c) = timed("let x () = List.sum (Task.map 8 Net.wait (List.repeat 6 50))", 3)?
+        assert sum == "300" && is_about(ms, 100) && c == Counts { most: 3, done: 6 }
+        // One after the other needs nothing.
+        let (sum, _, c) = timed("let x () = Net.wait 1 + Net.wait 2", 0)?
+        assert sum == "3" && c == Counts { most: 1, done: 2 }
+    }
+}
+
+@timeout(ms: 6000)
+test "what nobody waits for is stopped" {
+    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (said, ms, c) = timed("let x () = Task.race [fun () -> Net.wait 9000, fun () -> Net.wait 50, fun () -> Net.wait 8000]", 8)?
+        assert said == "50" && is_about(ms, 50) && c == Counts { most: 3, done: 1, stopped: 2 }
+        let (said, ms, c) = timed("let x () = Task.timeout 50 (fun () -> Net.wait 9000) |> Option.default 7", 8)?
+        assert said == "7" && is_about(ms, 50) && c == Counts { most: 1, stopped: 1 }
+        let (said, _, c) = timed("let x () = Task.timeout 9000 (fun () -> Net.wait 20) |> Option.default 7", 8)?
+        assert said == "20" && c == Counts { most: 1, done: 1 }
+        // It goes on with other things meanwhile, and what never got its turn isn't begun.
+        let (said, ms, c) = timed("let x () =\n    let a = Task.race [fun () -> Net.wait 40, fun () -> Net.wait 9000, fun () -> Net.wait 9001]\n    a + Net.wait 5", 2)?
+        assert said == "45" && ms < 1000 && c == Counts { most: 2, done: 2, stopped: 1 }
+        // Sleeping takes no place: here there's only one, and it's taken.
+        let (said, ms, _) = timed("let x () = Task.both (fun () -> Net.wait 120) (fun () -> List.len (Task.all (List.repeat 100 (fun () -> Task.sleep 60)))) |> snd", 1)?
+        assert said == "100" && is_about(ms, 120)
+        // When it fails, nothing goes on.
+        let (said, ms, c) = timed("let x () = List.sum (Task.all [fun () -> Net.wait 9000, fun () -> 1 / (Net.wait 50 - 50)])", 8)?
+        assert said == "! this divides by zero" && is_about(ms, 50) && c == Counts { most: 2, done: 1, stopped: 1 }
+        let (said, ms, _) = timed("let x () = List.sum (Task.all [fun () -> Net.wait 9000, fun () -> Net.wait -1])", 8)?
+        assert said == "! no net" && ms < 1000
+    }
+}
+
+/// Runs something that takes long, in a scope that somebody else ends.
+priv fn long(mut one: heme.Instance) -> str needs { Effects, heme.Natives, std.sys.Clock, std.tasks.Tasks } {
+    try { run_keep(mut one, "s", "x", [.Unit], 4)?; "done" } catch {
+        heme.RunError { fault, .. } => fault.message.clone()
+        std.tasks.Cancelled {} => "cancelled"
+    }
+}
+
+/// The same with an instance of its own, and what's in it afterwards.
+priv fn long_one() -> str needs { Effects, heme.Natives, std.sys.Clock, std.tasks.Tasks } {
+    let one = started("let x () = Task.all [fun () -> Net.wait 9000, fun () -> Net.wait 9001]\nlet y () = [1]") catch { heme.syntax.Diagnostic { message, .. } => return message.clone(), heme.RunError { fault, .. } => return fault.message.clone() }
+    one.keep("s", "y", [.Unit]) catch { e => return e.fault.message.clone() }
+    let said = long(mut one)
+    "$said ${one.is_waiting()} ${one.has("s")}"
+}
+
+priv fn soon() -> str needs { std.tasks.Tasks } {
+    try { std.tasks.sleep(std.time.millis(300))?; "soon" } catch { std.tasks.Cancelled {} => "never" }
+}
+
+@timeout(ms: 6000)
+test "a call ends with the scope it's in" {
+    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
+        let heard = std.sync.Channel.unbounded<str>()
+        let from = std.sys.Clock.now()
+        provide { Slow(counts) } {
+            let first = race {
+                {
+                    let said = long_one()
+                    let _ = heard.try_send(said.clone())
+                    said
+                }
+                soon()
+            }
+            assert first == "soon"
+        }
+        let ms = (std.sys.Clock.now() - from) / 1000000
+        let said = heard.try_recv()
+        std.sync.Channel.release(move heard)
+        let c = std.sync.Shared.with_mutex(counts, { mut c => c })
+        std.sync.Shared.release_mutex(move counts)
+        assert is_about(ms, 300) && c == Counts { most: 2, stopped: 2 }
+        assert (if said is .Ok(text) { text.clone() } else { "nothing" }) == "cancelled false true"
+    }
+}
+
+@timeout(ms: 6000)
+test "every answer gets where it belongs" (seed: u64) {
+    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        // Short waits that end in any order, with some given up, over and over.
+        let src = "let part n = Task.map 7 (fun i -> Net.wait ((i * 7 + n) % 5) - (i * 7 + n) % 5) (List.range 0 20) |> List.sum\nlet quick n = Task.race [fun () -> Net.wait (n % 3), fun () -> Net.wait 3, fun () -> Net.wait (4 - n % 4)]\nlet x () =\n    let (a, b) = Task.both (fun () -> List.sum (Task.map 3 part (List.range 0 6))) (fun () -> Task.map 2 quick (List.range $seed ($seed + 20)) |> List.filter (fun v -> v > 3) |> List.len)\n    a * 100 + b"
+        let (said, _, c) = timed(src, 6)?
+        assert said == "0" && c.now == 0 && c.most <= 6 && c.done >= 140
+    }
+}

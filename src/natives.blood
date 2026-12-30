@@ -1,0 +1,578 @@
+/// The library functions that aren't written in Heme. What takes longer for more counts more steps, and what takes room is
+/// paid for before it's there.
+namespace heme
+
+@derive(Copy, Eq)
+pub enum Lib {
+    Not, Min, Max, Abs, AbsFloat, Fst, Snd, Ignore, Failwith
+    IntToStr, IntToFloat, IntParse, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight
+    FloatToInt, FloatParse, Floor, Ceil, Round, Sqrt
+    StrLen, StrIsEmpty, Trim, TrimStart, TrimEnd, StartsWith, EndsWith, StrContains, StrFind, DropPrefix, DropSuffix
+    StrTake, StrDrop, StrSlice, Split, Lines, Join, StrConcat, Replace, StrRepeat, ToUpper, ToLower, StrBytes
+    BytesGet, BytesSlice, BytesTake, BytesDrop, BytesToList, BytesOfList, BytesToStr, BytesConcat, Byte
+    ListLen, ListIsEmpty, ListGet, ListFirst, ListLast, ListContains, ListPush, ListAppend, ListConcat, ListTake, ListDrop
+    ListSlice, ListRev, ListZip, ListRange, ListRepeat, ListSum, ListSumFloat, ListMin, ListMax, ListSort, SortKeys
+    MapLen, MapGet, MapSet, MapRemove, MapContains, MapKeys, MapValues, MapToList, MapOfList
+}
+
+/// The function of that name, unless it's written in Heme.
+pub fn library_named(name: str) -> Option<Lib> {
+    .Some(match name {
+        "not" => .Not, "min" => .Min, "max" => .Max, "abs" => .Abs, "fst" => .Fst, "snd" => .Snd, "ignore" => .Ignore, "failwith" => .Failwith
+        "Int.to_str" | "Float.to_str" => .IntToStr, "Int.to_float" => .IntToFloat, "Int.parse" => .IntParse
+        "Int.bit_and" => .BitAnd, "Int.bit_or" => .BitOr, "Int.bit_xor" => .BitXor, "Int.shift_left" => .ShiftLeft, "Int.shift_right" => .ShiftRight
+        "Float.to_int" => .FloatToInt, "Float.parse" => .FloatParse, "Float.floor" => .Floor, "Float.ceil" => .Ceil, "Float.round" => .Round, "Float.sqrt" => .Sqrt
+        "Str.len" | "Bytes.len" => .StrLen, "Str.is_empty" | "Bytes.is_empty" => .StrIsEmpty
+        "Str.trim" => .Trim, "Str.trim_start" => .TrimStart, "Str.trim_end" => .TrimEnd
+        "Str.starts_with" => .StartsWith, "Str.ends_with" => .EndsWith, "Str.contains" => .StrContains, "Str.find" => .StrFind
+        "Str.drop_prefix" => .DropPrefix, "Str.drop_suffix" => .DropSuffix, "Str.take" => .StrTake, "Str.drop" => .StrDrop, "Str.slice" => .StrSlice
+        "Str.split" => .Split, "Str.lines" => .Lines, "Str.join" => .Join, "Str.concat" => .StrConcat, "Bytes.concat" => .BytesConcat, "Str.replace" => .Replace
+        "Str.repeat" => .StrRepeat, "Str.to_upper" => .ToUpper, "Str.to_lower" => .ToLower, "Str.bytes" => .StrBytes
+        "Bytes.get" => .BytesGet, "Bytes.slice" => .BytesSlice, "Bytes.take" => .BytesTake, "Bytes.drop" => .BytesDrop
+        "Bytes.to_list" => .BytesToList, "Bytes.of_list" => .BytesOfList, "Bytes.to_str" => .BytesToStr, "Core.byte" => .Byte
+        "List.len" => .ListLen, "List.is_empty" => .ListIsEmpty, "List.get" => .ListGet, "List.first" => .ListFirst, "List.last" => .ListLast
+        "List.contains" => .ListContains, "List.push" => .ListPush, "List.append" => .ListAppend, "List.concat" => .ListConcat
+        "List.take" => .ListTake, "List.drop" => .ListDrop, "List.slice" => .ListSlice, "List.rev" => .ListRev, "List.zip" => .ListZip
+        "List.range" => .ListRange, "List.repeat" => .ListRepeat, "List.sum" => .ListSum, "List.min" => .ListMin, "List.max" => .ListMax
+        "List.sort" => .ListSort, "Core.sort_keys" => .SortKeys
+        "Map.len" => .MapLen, "Map.get" => .MapGet, "Map.set" => .MapSet, "Map.remove" => .MapRemove, "Map.contains" => .MapContains
+        "Map.keys" => .MapKeys, "Map.values" => .MapValues, "Map.to_list" => .MapToList, "Map.of_list" => .MapOfList
+        _ => return .None
+    })
+}
+
+/// The one for floats, of those that are for any number. It comes right after the other in `Code.natives`.
+pub fn Lib.for_floats(l: Lib) -> Option<Lib> { match l { .Abs => .Some(.AbsFloat), .ListSum => .Some(.ListSumFloat), _ => .None } }
+
+priv fn int(v: Val) -> i64 { if v is .Int(n) { n } else { 0 } }
+priv fn float(v: Val) -> f64 { if v is .Float(x) { x } else { 0.0 } }
+/// Where text or bytes are, and how many.
+priv fn range(v: Val) -> (u32, u32) { match v { .Str { at, len } | .Bytes { at, len } => (at, len), _ => (0, 0) } }
+/// The same for a list.
+priv fn items(v: Val) -> (u32, u32) { if v is .List { from, len, .. } { (from, len) } else { (0, 0) } }
+
+priv fn Heap.of(h: Heap, v: Val) -> [u8] from { h } {
+    let (at, len) = range(v)
+    h.view(at, len)
+}
+
+/// The part of `v` from `from` up to `to`, of the same type.
+priv fn cut(v: Val, from: u32, to: u32) -> Val {
+    match v {
+        .Str { at, .. } => .Str { at: at + from, len: to - from }
+        .Bytes { at, .. } => .Bytes { at: at + from, len: to - from }
+        _ => v
+    }
+}
+
+/// The same for text, which can't be cut inside a character.
+priv fn Heap.cut_text(h: Heap, v: Val, from: i64, to: i64) -> Val fails { Fault } {
+    let (at, len) = range(v)
+    let (a, b) = clamp(from, to, len)
+    for i in [a, b] {
+        if i < len && h.bytes.byte(at.to_u64() + i.to_u64()) & 0xC0 == 0x80 { fail failed("this cuts a character in two, at byte $i of the text") }
+    }
+    cut(v, a, b)
+}
+
+/// Where `what` first is in `v` from `from` on, or `NONE`.
+priv fn Heap.search(mut h: Heap, v: Val, from: u32, what: Val) -> u32 fails { Fault } {
+    let (at, len) = range(v)
+    let (_, size) = range(what)
+    let next = from
+    while true {
+        // A long one can nearly be there at every place, so the rest of it is compared separately and counted.
+        let start = std.num.min(size, 16)
+        let i = std.bytes.find(h.view(at, len), next.to_u64(), len.to_u64(), h.of(cut(what, 0, start))).to_u32()
+        h.work((i - next).to_u64() / 8 + 1)?
+        if size > len - i || (i == len && size > 0) { return heme.check.NONE }
+        if size <= start { return i }
+        h.work(size.to_u64() / 16)?
+        if h.is_equal(cut(v, i + start, i + size), cut(what, start, size))? { return i }
+        next = i + 1
+    }
+    heme.check.NONE
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+priv fn Heap.trim(mut h: Heap, v: Val, start: bool, end: bool) -> Val fails { Fault } {
+    let (_, len) = range(v)
+    let text = h.of(v)
+    let from: u32 = 0
+    let to = len
+    if start { while from < to && is_blank(text[from]) { from += 1 } }
+    if end { while to > from && is_blank(text[to - 1]) { to -= 1 } }
+    h.work((len - (to - from)).to_u64() / 8)?
+    cut(v, from, to)
+}
+
+priv fn Heap.starts(mut h: Heap, v: Val, with: Val) -> bool fails { Fault } {
+    let (_, len) = range(v)
+    let (_, size) = range(with)
+    size <= len && h.is_equal(cut(v, 0, size), with)?
+}
+priv fn Heap.ends(mut h: Heap, v: Val, with: Val) -> bool fails { Fault } {
+    let (_, len) = range(v)
+    let (_, size) = range(with)
+    size <= len && h.is_equal(cut(v, len - size, len), with)?
+}
+
+/// Puts one more value at the end of the heap.
+priv fn Heap.put(mut h: Heap, v: Val) fails { Fault } {
+    h.work(1)?
+    h.room(1)?
+    h.vals.push(v)
+}
+
+priv fn Heap.split(mut h: Heap, v: Val, by: Val) -> Val fails { Fault } {
+    let (at, len) = range(v)
+    let (_, size) = range(by)
+    let start = h.vals.len()
+    let from: u32 = 0
+    if size == 0 {
+        // Into characters.
+        for i in 1..len + 1 {
+            if i < len && h.bytes.byte(at.to_u64() + i.to_u64()) & 0xC0 == 0x80 { continue }
+            h.put(cut(v, from, i))?
+            from = i
+        }
+        return h.list_from(start)
+    }
+    while true {
+        let i = h.search(v, from, by)?
+        if i == heme.check.NONE { break }
+        h.put(cut(v, from, i))?
+        from = i + size
+    }
+    h.put(cut(v, from, len))?
+    h.list_from(start)
+}
+
+priv fn Heap.lines(mut h: Heap, v: Val) -> Val fails { Fault } {
+    let (at, len) = range(v)
+    let start = h.vals.len()
+    let from: u32 = 0
+    while from < len {
+        let i = std.bytes.find_byte(h.view(at, len), from.to_u64(), len.to_u64(), '\n').to_u32()
+        h.work((i - from).to_u64() / 16)?
+        let is_dos = i < len && i > from && h.bytes.byte(at.to_u64() + i.to_u64() - 1) == '\r'
+        h.put(cut(v, from, if is_dos { i - 1 } else { i }))?
+        from = i + 1
+    }
+    h.list_from(start)
+}
+
+/// All of a list's texts, or bytes, with `between` between them. As text, whichever it is.
+priv fn Heap.join_all(mut h: Heap, list: Val, between: Val) -> Val fails { Fault } {
+    let (from, len) = items(list)
+    let (gap, size) = range(between)
+    let start = h.bytes.len()
+    for i in 0..len {
+        h.work(1)?
+        if i > 0 && size > 0 { h.copy_bytes(gap, size)? }
+        let (at, n) = range(h.vals[from + i])
+        h.copy_bytes(at, n)?
+    }
+    h.str_from(start)
+}
+
+priv fn Heap.replace(mut h: Heap, v: Val, old: Val, new: Val) -> Val fails { Fault } {
+    let (at, len) = range(v)
+    let (_, size) = range(old)
+    let (to, more) = range(new)
+    if size == 0 { return v }
+    let i = h.search(v, 0, old)?
+    if i == heme.check.NONE { return v }
+    let start = h.bytes.len()
+    let from: u32 = 0
+    while i != heme.check.NONE {
+        h.copy_bytes(at + from, i - from)?
+        h.copy_bytes(to, more)?
+        from = i + size
+        i = h.search(v, from, old)?
+    }
+    h.copy_bytes(at + from, len - from)?
+    h.str_from(start)
+}
+
+priv fn Heap.to_case(mut h: Heap, v: Val, is_upper: bool) -> Val fails { Fault } {
+    let (at, len) = range(v)
+    h.work(len.to_u64() / 4)?
+    let start = h.bytes.len()
+    h.copy_bytes(at, len)?
+    for i in start..start + len.to_u64() {
+        let b = h.bytes.byte(i)
+        if is_upper && b >= 'a' && b <= 'z' { h.bytes.set(i, b - 32) }
+        if !is_upper && b >= 'A' && b <= 'Z' { h.bytes.set(i, b + 32) }
+    }
+    h.str_from(start)
+}
+
+/// A number as it's written in decimal. `-` is the only sign.
+priv fn Heap.parse(mut h: Heap, v: Val, is_float: bool) -> Val fails { Fault } {
+    let (_, len) = range(v)
+    if len == 0 || len > 400 { return none() }
+    // One with more digits than a Float can hold takes much longer to round.
+    h.work(if is_float && len > 17 { 300 } else { 5 })?
+    let found: Option<Val> = .None
+    {
+        let text = h.of(v)
+        for i in 0..len {
+            let b = text[i]
+            let is_fine = (b >= '0' && b <= '9') || (b == '-' && i == 0 && len > 1) || (is_float && (b == '.' || b == 'e' || b == 'E' || b == '-' || b == '+') && i > 0)
+            if !is_fine { return none() }
+        }
+        if is_float {
+            let x = std.num.parse_f64_bytes(text) ?? return none()
+            found = .Some(.Float(x))
+        } else {
+            let n = std.num.parse_i64_bytes(text) ?? return none()
+            found = .Some(.Int(n))
+        }
+    }
+    h.some(found ?? .Unit)?
+}
+
+/// A list of bytes as numbers.
+priv fn Heap.numbers(mut h: Heap, v: Val) -> Val fails { Fault } {
+    let (at, len) = range(v)
+    let start = h.vals.len()
+    h.work(len.to_u64() / 4)?
+    h.room(len.to_u64())?
+    for i in at.to_u64()..at.to_u64() + len.to_u64() { h.vals.push(.Int(h.bytes.byte(i).to_i64())) }
+    h.list_from(start)
+}
+
+priv fn Heap.of_numbers(mut h: Heap, list: Val) -> Val fails { Fault } {
+    let (from, len) = items(list)
+    h.work(len.to_u64() / 4)?
+    h.byte_room(len.to_u64())?
+    let at = h.bytes.len().to_u32()
+    for i in 0..len {
+        let n = int(h.vals[from + i])
+        if n < 0 || n > 255 { fail failed("$n isn't a byte: those are from 0 to 255") }
+        h.bytes.push_byte(n.to_u8())
+    }
+    .Bytes { at, len }
+}
+
+/// `list` in the order of `keys`, of which it has as many. Those with the same key stay in the order they're in.
+priv fn Heap.sort(mut h: Heap, keys: Val, list: Val) -> Val fails { Fault } {
+    let (from, len) = items(keys)
+    let (first, count) = items(list)
+    let n = std.num.min(len, count).to_u64()
+    if n < 2 { return list }
+    // How often each is compared, about, and how much there is to compare.
+    let rounds: u64 = 1
+    while (1u64 << rounds.to_u32()) < n { rounds += 1 }
+    let size: u64 = n
+    for i in 0..n {
+        let (_, bytes) = range(h.vals[from.to_u64() + i])
+        size += bytes.to_u64() / 16
+    }
+    h.work(size * rounds)?
+    // The sort needs as much again.
+    let room = h.pay(0, n, 32)?
+    let order: Vec<u32> = []
+    for i in 0..n.to_u32() { order.push(i) }
+    order.sort_by { a, b =>
+        let o = h.order(h.vals[from + a], h.vals[from + b])
+        if o < 0 { .Less } else if o > 0 { .Greater } else { .Equal }
+    }
+    let at = h.vals.len()
+    h.room(n)?
+    for i in order { h.vals.push(h.vals[first + i]) }
+    h.left += room * 32
+    h.list_from(at)
+}
+
+/// The least of a list, or the greatest.
+priv fn Heap.outermost(mut h: Heap, list: Val, sign: i32) -> Val fails { Fault } {
+    let (from, len) = items(list)
+    if len == 0 { return none() }
+    let best = h.vals[from]
+    for i in 1..len {
+        let (_, size) = range(best)
+        h.work(1 + size.to_u64() / 16)?
+        if h.order(h.vals[from + i], best) * sign < 0 { best = h.vals[from + i] }
+    }
+    h.some(best)?
+}
+
+priv fn Heap.sum(mut h: Heap, list: Val, is_float: bool) -> Val fails { Fault } {
+    let (from, len) = items(list)
+    h.work(len.to_u64() / 4)?
+    let n: i64 = 0
+    let x: f64 = 0.0
+    for i in 0..len {
+        match h.vals[from + i] {
+            .Int(m) => n = n.checked_add(m) ?? fail failed("this number is too large for an Int")
+            .Float(y) => x += y
+            _ => {}
+        }
+    }
+    if is_float { .Float(x) } else { .Int(n) }
+}
+
+priv fn shifted(x: i64, by: i64, is_left: bool) -> i64 fails { Fault } {
+    if by < 0 { fail failed("this shifts by $by, which is less than nothing") }
+    if is_left { return if by > 63 { 0 } else { (x.to_u64() << by.to_u32()).to_i64() } }
+    x >> std.num.min(by, 63)
+}
+
+pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
+    let v = a[a.len() - 1]
+    match which {
+        .Not => if v is .Bool(b) { .Bool(!b) } else { v }
+        .Min | .Max => {
+            let (_, size) = range(v)
+            h.work(size.to_u64() / 16)?
+            let order = h.order(v, a[0])
+            if (which == .Min && order < 0) || (which == .Max && order > 0) { v } else { a[0] }
+        }
+        .Abs => .Int(if int(v) < 0 { int(v).checked_neg() ?? fail failed("this number is too large for an Int") } else { int(v) })
+        .AbsFloat => .Float(if float(v) < 0.0 { -float(v) } else { float(v) })
+        .Fst => h.part(v, 0)
+        .Snd => h.part(v, 1)
+        .Ignore => .Unit
+        .Failwith => {
+            // As much of it as someone would read.
+            let (_, len) = range(v)
+            let end = std.num.min(len, 1000)
+            while end < len && end > 0 && h.of(v)[end] & 0xC0 == 0x80 { end -= 1 }
+            fail failed(std.text.from_utf8_lossy(h.of(cut(v, 0, end))))
+        }
+        .IntToStr => {
+            let at = h.bytes.len()
+            h.write(v)?
+            h.str_from(at)
+        }
+        .IntToFloat => .Float(int(v).to_f64())
+        .IntParse => h.parse(v, false)?
+        .BitAnd => .Int(int(a[0]) & int(v))
+        .BitOr => .Int(int(a[0]) | int(v))
+        .BitXor => .Int(int(a[0]) ^ int(v))
+        .ShiftLeft => .Int(shifted(int(v), int(a[0]), true)?)
+        .ShiftRight => .Int(shifted(int(v), int(a[0]), false)?)
+        .FloatToInt => .Int(float(v).to_i64())
+        .FloatParse => h.parse(v, true)?
+        .Floor => .Float(std.f64.floor(float(v)))
+        .Ceil => .Float(std.f64.ceil(float(v)))
+        .Round => .Float(std.f64.round(float(v)))
+        .Sqrt => .Float(std.f64.sqrt(float(v)))
+        .StrLen => {
+            let (_, len) = range(v)
+            .Int(len.to_i64())
+        }
+        .StrIsEmpty => {
+            let (_, len) = range(v)
+            .Bool(len == 0)
+        }
+        .Trim => h.trim(v, true, true)?
+        .TrimStart => h.trim(v, true, false)?
+        .TrimEnd => h.trim(v, false, true)?
+        .StartsWith => .Bool(h.starts(v, a[0])?)
+        .EndsWith => .Bool(h.ends(v, a[0])?)
+        .StrContains => .Bool(h.search(v, 0, a[0])? != heme.check.NONE)
+        .StrFind => {
+            let i = h.search(v, 0, a[0])?
+            if i == heme.check.NONE { none() } else { h.some(.Int(i.to_i64()))? }
+        }
+        .DropPrefix => {
+            let (_, size) = range(a[0])
+            let (_, len) = range(v)
+            if h.starts(v, a[0])? { cut(v, size, len) } else { v }
+        }
+        .DropSuffix => {
+            let (_, size) = range(a[0])
+            let (_, len) = range(v)
+            if h.ends(v, a[0])? { cut(v, 0, len - size) } else { v }
+        }
+        .StrTake => h.cut_text(v, 0, int(a[0]))?
+        .StrDrop => h.cut_text(v, int(a[0]), std.i64.MAX)?
+        .StrSlice => h.cut_text(v, int(a[0]), int(a[1]))?
+        .Split => h.split(v, a[0])?
+        .Lines => h.lines(v)?
+        .Join => h.join_all(v, a[0])?
+        .StrConcat => h.join_all(v, .Unit)?
+        .BytesConcat => {
+            let (at, len) = range(h.join_all(v, .Unit)?)
+            .Bytes { at, len }
+        }
+        .Replace => h.replace(v, a[0], a[1])?
+        .StrRepeat => {
+            let (at, len) = range(v)
+            let start = h.bytes.len()
+            let count = std.num.max(int(a[0]), 0).to_u64()
+            if count == 0 || len == 0 { return h.str_from(start) }
+            if count > 4294967295 / len.to_u64() { fail out_of_memory() }
+            let total = count * len.to_u64()
+            h.byte_room(total)?
+            h.copy_bytes(at, len)?
+            // Then what's there already, for twice as much each time.
+            while h.bytes.len() < start + total {
+                let done = h.bytes.len() - start
+                h.copy_bytes(start.to_u32(), std.num.min(done, total - done).to_u32())?
+            }
+            h.str_from(start)
+        }
+        .ToUpper => h.to_case(v, true)?
+        .ToLower => h.to_case(v, false)?
+        .StrBytes => {
+            let (at, len) = range(v)
+            .Bytes { at, len }
+        }
+        .BytesGet => {
+            let (at, len) = range(v)
+            let i = int(a[0])
+            if i < 0 || i >= len.to_i64() { none() } else { h.some(.Int(h.bytes.byte(at.to_u64() + i.to_u64()).to_i64()))? }
+        }
+        .Byte => {
+            let (at, len) = range(v)
+            let i = int(a[0])
+            if i < 0 || i >= len.to_i64() { .Int(0) } else { .Int(h.bytes.byte(at.to_u64() + i.to_u64()).to_i64()) }
+        }
+        .BytesSlice | .BytesTake | .BytesDrop => {
+            let (_, len) = range(v)
+            let (from, to) = clamp(if which == .BytesTake { 0 } else { int(a[0]) }, if which == .BytesTake { int(a[0]) } else if which == .BytesDrop { std.i64.MAX } else { int(a[1]) }, len)
+            cut(v, from, to)
+        }
+        .BytesToList => h.numbers(v)?
+        .BytesOfList => h.of_numbers(v)?
+        .BytesToStr => {
+            let (at, len) = range(v)
+            h.work(len.to_u64() / 16)?
+            if std.bytes.is_valid_utf8(h.of(v)) { return .Str { at, len } }
+            // Each byte that's wrong can become three, and the text is in the way until it's copied.
+            let room = h.pay(0, len.to_u64() * 3, 1)?
+            let text = std.text.from_utf8_lossy(h.of(v))
+            let out = h.add_str(text)?
+            h.left += room
+            out
+        }
+        .ListLen => {
+            let (_, len) = items(v)
+            .Int(len.to_i64())
+        }
+        .ListIsEmpty => {
+            let (_, len) = items(v)
+            .Bool(len == 0)
+        }
+        .ListGet | .ListFirst | .ListLast => {
+            let (from, len) = items(v)
+            let i = match which { .ListGet => int(a[0]), .ListFirst => 0, _ => len.to_i64() - 1 }
+            if i < 0 || i >= len.to_i64() { none() } else { h.some(h.vals[from.to_u64() + i.to_u64()])? }
+        }
+        .ListContains => {
+            let (from, len) = items(v)
+            for i in 0..len {
+                h.work(1)?
+                if h.is_equal(h.vals[from + i], a[0])? { return .Bool(true) }
+            }
+            .Bool(false)
+        }
+        .ListPush => h.push(v, a[0])?
+        .ListAppend => {
+            let (_, len) = items(a[0])
+            let (from, more) = items(v)
+            if len == 0 { return v }
+            h.work(more.to_u64() / 4)?
+            let out = a[0]
+            for i in 0..more { out = h.push(out, h.vals[from + i])? }
+            out
+        }
+        .ListConcat => {
+            let (from, len) = items(v)
+            let at = h.vals.len()
+            for i in 0..len {
+                h.work(1)?
+                let (start, n) = items(h.vals[from + i])
+                h.copy_vals(start, n)?
+            }
+            h.list_from(at)
+        }
+        .ListTake => part_of_list(v, 0, int(a[0]))
+        .ListDrop => part_of_list(v, int(a[0]), std.i64.MAX)
+        .ListSlice => part_of_list(v, int(a[0]), int(a[1]))
+        .ListRev => {
+            let (from, len) = items(v)
+            let at = h.vals.len()
+            h.work(len.to_u64() / 4)?
+            h.room(len.to_u64())?
+            for i in 0..len { h.vals.push(h.vals[from + (len - 1 - i)]) }
+            h.list_from(at)
+        }
+        .ListZip => {
+            let (from, len) = items(a[0])
+            let (other, size) = items(v)
+            let n = std.num.min(len, size)
+            let at = h.vals.len().to_u32()
+            h.work(n.to_u64())?
+            h.room(n.to_u64() * 3)?
+            for i in 0..n {
+                h.vals.push(h.vals[from + i])
+                h.vals.push(h.vals[other + i])
+            }
+            h.pairs(at, n)
+        }
+        .ListRange => {
+            let from = int(a[0])
+            let n: u64 = if int(v) <= from { 0 } else { int(v).to_u64().wrapping_sub(from.to_u64()) }
+            if n > 4294967295 { fail out_of_memory() }
+            h.room(n)?
+            h.work(n / 4)?
+            let at = h.vals.len()
+            for i in 0..n.to_i64() { h.vals.push(.Int(from + i)) }
+            h.list_from(at)
+        }
+        .ListRepeat => {
+            let n = std.num.max(int(a[0]), 0).to_u64()
+            if n > 4294967295 { fail out_of_memory() }
+            h.room(n)?
+            h.work(n / 4)?
+            let at = h.vals.len()
+            for _i in 0..n { h.vals.push(v) }
+            h.list_from(at)
+        }
+        .ListSum => h.sum(v, false)?
+        .ListSumFloat => h.sum(v, true)?
+        .ListMin => h.outermost(v, 1)?
+        .ListMax => h.outermost(v, -1)?
+        .ListSort => h.sort(v, v)?
+        .SortKeys => h.sort(a[0], v)?
+        .MapLen => if v is .Map { count, .. } { .Int(count.to_i64()) } else { v }
+        .MapGet => if h.map_get(v, a[0])? is .Some(found) { h.some(found)? } else { none() }
+        .MapSet => h.map_set(v, a[0], a[1])?
+        .MapRemove => h.map_remove(v, a[0])?
+        .MapContains => .Bool(h.map_get(v, a[0])? is .Some(_))
+        .MapKeys | .MapValues => {
+            let at = h.vals.len()
+            h.map_walk(v, if which == .MapKeys { .Keys } else { .Values })?
+            h.list_from(at)
+        }
+        .MapToList => {
+            let at = h.vals.len().to_u32()
+            h.map_walk(v, .Both)?
+            let n = if v is .Map { count, .. } { count } else { 0 }
+            h.room(n.to_u64())?
+            h.pairs(at, n)
+        }
+        .MapOfList => {
+            let (from, len) = items(v)
+            let out = empty_map()
+            for i in 0..len {
+                let pair = h.vals[from + i]
+                out = h.map_set(out, h.part(pair, 0), h.part(pair, 1))?
+            }
+            out
+        }
+    }
+}
+
+/// A list of `n` pairs, whose parts are in the heap from `at` on, one pair after another. There has to be room for it.
+priv fn Heap.pairs(mut h: Heap, at: u32, n: u32) -> Val {
+    let start = h.vals.len()
+    for i in 0..n { h.vals.push(.Data { at: at + i * 2, case: 0, count: 2 }) }
+    h.list_from(start)
+}

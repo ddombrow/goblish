@@ -1,0 +1,3 @@
+// Wants all the memory there is.
+let rec grow (text: Str) = grow (text + text)
+let discount _ = grow "more"

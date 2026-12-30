@@ -1,0 +1,7 @@
+/// The least it takes to run Heme in a Blood program.
+Package {
+    name: "hello"
+    src: "src"
+    deps: [Dep { name: "heme", source: .Path { path: "../.." } }]
+    entry: "hello.main"
+}

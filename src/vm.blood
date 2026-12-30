@@ -1,0 +1,485 @@
+/// Runs compiled scripts.
+namespace heme
+
+/// What to go on with after a call. If what was called is a global, `global` is which, and `more` is how many arguments are
+/// left for what it returns.
+@derive(Copy)
+priv struct Frame {
+    pc: u32
+    base: u32
+    held: u32
+    global: u32
+    more: u32
+    /// Where the script last left what was called with a call that took its place, or 0. Only for saying where a failure was.
+    left: u32 = 0
+}
+
+priv const NO_GLOBAL: u32 = 4294967295
+/// Where the first function returns to. It's no place in the code, so that nothing in it is blamed.
+priv const STOP: u64 = 4294967295
+
+pub struct Vm {
+    pub heap: Heap
+    pub regs: Vec<Val> = []
+    priv reg_room: u64 = 0
+    priv frames: Vec<Frame> = []
+    priv frame_room: u64 = 0
+    /// Arguments that wait for a function to return the function they're for.
+    priv waiting: Vec<Val> = []
+    priv waiting_room: u64 = 0
+    priv globals: Vec<Option<Val>>
+    priv pc: u64 = 0
+    priv base: u64 = 0
+    priv held: u64 = 0
+    /// Which one of which group of `crowd` this is, or `NOTHING` for the call itself.
+    priv group: u32 = NOTHING
+    priv index: u64 = 0
+    /// Why it has stopped, if it isn't done and nothing went wrong.
+    priv stop: Stop = .None
+    priv crowd: Crowd
+}
+
+/// Why a call failed, and where in the script that was, unless it wasn't in it.
+@derive(Eq, Show)
+pub struct RunError { pub fault: Fault, pub span: Option<heme.syntax.Span> }
+
+pub fn Vm.new(code: Code, limits: Limits) -> Vm fails { Fault } {
+    let vm = Vm { heap: Heap.new(limits), globals: Vec.filled(code.globals.len(), Option<Val>.None), crowd: Crowd { asked: Map.new() } }
+    let _ = vm.heap.add_bytes(code.bytes)?
+    if vm.heap.left < code.globals.len() * 24 { fail out_of_memory() }
+    vm.heap.left -= code.globals.len() * 24
+    vm
+}
+
+/// The value of what's at `home`, or if there are `args`, what it gives for them. That can be done as often as needed, also
+/// after a failure, but it all counts for the same limits. If it has to wait that's `None`, and `go_on` goes on, or a failure
+/// unless it `may_wait`.
+pub fn Vm.run(mut vm: Vm, code: Code, home: Home, args: [Val], may_wait: bool) -> Option<Val> needs { heme.Natives } fails { RunError } {
+    vm.stop_all()
+    vm.pc = STOP
+    vm.base = 0
+    vm.held = 0
+    vm.frames.truncate(0)
+    vm.waiting.truncate(0)
+    try {
+        vm.registers(args.len() + 1)?
+        match home {
+            .Global(g) => {
+                if vm.globals[g] is .None {
+                    vm.open(code, g, 1)?
+                    vm.go(code)?
+                }
+                vm.regs[0] = vm.globals[g] ?? .Unit
+            }
+            .Fun(p) => vm.regs[0] = .Fun { proto: p, at: 0 }
+            .Native(n) => vm.regs[0] = .Native(n)
+            _ => fail Fault { kind: .Misuse, message: "there's no such definition" }
+        }
+        for i in 0..args.len() { vm.regs[i + 1] = args[i] }
+        vm.play(code, args.len(), may_wait)?
+    } catch { f => fail vm.failed_with(code, f) }
+}
+
+/// Goes on after waiting for `ask`, with what the host has got.
+pub fn Vm.go_on(mut vm: Vm, code: Code, ask: u64, given: Result<Value, str>) -> Option<Val> needs { heme.Natives } fails { RunError } {
+    let at = vm.crowd.asked.remove(ask) ?? fail nowhere(misuse("this isn't waiting for $ask"))
+    let f = vm.unpark(at)
+    vm.heap.left += f.cost
+    try {
+        let types = code.signatures.view_of()[f.types].view_of()
+        vm.regs[f.to] = match given {
+            .Ok(v) => vm.heap.take_in(code.layouts, types[types.len() - 1], v, 0)?
+            .Err(why) => fail failed(why)
+        }
+        vm.play(code, 0, true)?
+    } catch { f => fail vm.failed_with(code, f) }
+}
+
+/// The failure, with where it is. Nothing of the call goes on.
+priv fn Vm.failed_with(mut vm: Vm, code: Code, f: Fault) -> RunError {
+    let span = vm.place(code)
+    vm.stop_all()
+    RunError { fault: f.clone(), span }
+}
+
+/// Where in the script it is. If that's in a function from elsewhere, where the script called it.
+pub fn Vm.place(vm: Vm, code: Code) -> Option<heme.syntax.Span> {
+    if place_in(code, vm.pc, vm.frames) is .Some(s) { return .Some(s) }
+    let group = vm.group
+    while group != NOTHING {
+        let f: view Fiber = vm.crowd.fibers[vm.crowd.groups[group].parent]
+        if place_in(code, f.pc, f.frames) is .Some(s) { return .Some(s) }
+        group = f.group
+    }
+    .None
+}
+
+priv fn place_in(code: Code, pc: u64, frames: Vec<Frame>) -> Option<heme.syntax.Span> {
+    let at = pc
+    let i = frames.len()
+    while true {
+        // `pc` is already past the instruction.
+        if at > code.own && at <= code.ins.len() { return .Some(code.spans[at - 1]) }
+        if i == 0 { return .None }
+        i -= 1
+        if frames[i].left > 0 { return .Some(code.spans[frames[i].left - 1]) }
+        at = frames[i].pc.to_u64()
+    }
+    .None
+}
+
+/// Remembers where a call is that takes the place of what's running, if that's in the script.
+@inline
+priv fn Vm.leave(mut vm: Vm, code: Code) { if vm.pc > code.own { vm.frames[vm.frames.len() - 1].left = vm.pc.to_u32() } }
+
+/// Makes sure there are at least `n` registers.
+@inline
+pub fn Vm.registers(mut vm: Vm, n: u64) fails { Fault } { if n > vm.regs.len() { vm.more_registers(n)? } }
+
+priv fn Vm.more_registers(mut vm: Vm, n: u64) fails { Fault } {
+    if n > vm.reg_room {
+        vm.reg_room = vm.heap.pay_from(vm.least_room(), vm.reg_room, n, 16)?
+    }
+    vm.regs.reserve(vm.reg_room - vm.regs.len())
+    while vm.regs.len() < vm.reg_room { vm.regs.push(.Unit) }
+}
+
+priv fn Vm.save(mut vm: Vm, global: u32, more: u32) fails { Fault } {
+    if vm.frames.len() == vm.frame_room {
+        vm.frame_room = vm.heap.pay_from(vm.least_room(), vm.frame_room, vm.frame_room + 1, 24)?
+        vm.frames.reserve(vm.frame_room - vm.frames.len())
+    }
+    vm.frames.push(Frame { pc: vm.pc.to_u32(), base: vm.base.to_u32(), held: vm.held.to_u32(), global, more })
+}
+
+/// Starts working out a global, with its registers from `at` on.
+priv fn Vm.open(mut vm: Vm, code: Code, g: u32, at: u64) fails { Fault } {
+    let p = code.protos[code.globals[g]]
+    vm.registers(at + p.registers.to_u64())?
+    vm.save(g, 0)?
+    vm.pc = p.start.to_u64()
+    vm.base = at
+    vm.held = 0
+}
+
+/// Calls whatever is in register `at`, counted from the first of all, with the `n` arguments after it. What isn't written in
+/// Heme is done after this, and for the rest it has only begun.
+pub fn Vm.enter(mut vm: Vm, code: Code, at: u64, n: u64, is_last: bool) needs { heme.Natives } fails { Fault } {
+    let count = n
+    while true {
+        vm.heap.work(1)?
+        match vm.regs[at] {
+            .Fun { proto, at: held } => {
+                let p = code.protos[proto]
+                let arity = p.arity.to_u64()
+                if count < arity { return vm.keep(at, count)? }
+                if is_last && count == arity {
+                    // For `tidy`.
+                    vm.regs[vm.base - 1] = vm.regs[at]
+                    for i in 0..arity { vm.regs[vm.base + i] = vm.regs[at + 1 + i] }
+                    vm.registers(vm.base + p.registers.to_u64())?
+                } else {
+                    let more = count - arity
+                    if more > 0 {
+                        let need = vm.waiting.len() + more
+                        if need > vm.waiting_room {
+                            vm.waiting_room = vm.heap.pay_from(vm.least_room(), vm.waiting_room, need, 16)?
+                            vm.waiting.reserve(vm.waiting_room - vm.waiting.len())
+                        }
+                        for i in 0..more { vm.waiting.push(vm.regs[at + count - i]) }
+                    }
+                    vm.registers(at + 1 + p.registers.to_u64())?
+                    vm.save(NO_GLOBAL, more.to_u32())?
+                    vm.base = at + 1
+                }
+                vm.pc = p.start.to_u64()
+                vm.held = held.to_u64()
+                return
+            }
+            .Native(id) => {
+                let arity = code.natives[id].arity.to_u64()
+                if count < arity { return vm.keep(at, count)? }
+                vm.native(code, id, at, at + 1, arity)?
+                count -= arity
+                if count == 0 { return }
+                for i in 0..count { vm.regs[at + 1 + i] = vm.regs[at + 1 + arity + i] }
+            }
+            .Maker(case) => {
+                vm.regs[at] = vm.heap.data(case, [vm.regs[at + 1]])?
+                return
+            }
+            .Partial { at: from, count: had } => {
+                let more = had.to_u64()
+                vm.registers(at + 1 + count + more)?
+                let i = count
+                while i > 0 {
+                    vm.regs[at + i + more] = vm.regs[at + i]
+                    i -= 1
+                }
+                for k in 0..more { vm.regs[at + 1 + k] = vm.heap.vals[from.to_u64() + 1 + k] }
+                vm.regs[at] = vm.heap.vals[from]
+                count += more
+            }
+            _ => fail failed("this isn't a function")
+        }
+    }
+}
+
+/// Makes a function that still lacks arguments from one and the arguments it has.
+priv fn Vm.keep(mut vm: Vm, at: u64, count: u64) fails { Fault } {
+    vm.heap.room(count + 1)?
+    let from = vm.heap.vals.len().to_u32()
+    for i in 0..count + 1 { vm.heap.vals.push(vm.regs[at + i]) }
+    vm.regs[at] = .Partial { at: from, count: count.to_u32() }
+}
+
+/// Puts what a native function gives for the `n` registers from `first` on in `to`.
+priv fn Vm.native(mut vm: Vm, code: Code, id: u32, to: u64, first: u64, n: u64) needs { heme.Natives } fails { Fault } {
+    let v = match code.natives[id].body {
+        .Library(which) => library(which, mut vm.heap, vm.regs.view_of()[first..first + n])?
+        .Host(types) => {
+            let before = vm.heap.given
+            let v = try {
+                let args: Vec<Value> = []
+                for i in 0..n { args.push(vm.heap.give_out(code.layouts, code.signatures[types][i], vm.regs[first + i], 0)?) }
+                match heme.Natives.call(code.names[types], args.view_of()) {
+                    .Ok(v) => vm.heap.take_in(code.layouts, code.signatures[types][n], v, 0)?
+                    .Err(why) => fail failed(why)
+                }
+            } catch {
+                f => {
+                    vm.heap.take_back(before)
+                    fail f.clone()
+                }
+            }
+            vm.heap.take_back(before)
+            v
+        }
+        .Effect(types) => {
+            let before = vm.heap.given
+            let args: Vec<Value> = []
+            // They're paid for as long as the host may have them.
+            try {
+                vm.heap.charge(ASK_SIZE)?
+                for i in 0..n { args.push(vm.heap.give_out(code.layouts, code.signatures[types][i], vm.regs[first + i], 0)?) }
+            } catch { f => {
+                vm.heap.take_back(before)
+                fail f.clone()
+            } }
+            let cost = vm.heap.given - before
+            vm.heap.given = before
+            vm.stop = .Host { types, to, args: move args, cost }
+            fail Fault { kind: .Misuse, message: "" }
+        }
+        .Together(how) => {
+            let tasks = vm.regs[first + n - 1]
+            let most = if how == .All && vm.regs[first] is .Int(k) && k > 0 { k.to_u64() } else { 4294967295u64 }
+            if tasks is .List { len: 0, .. } {
+                if how == .Race { fail failed("there's nothing to wait for in an empty list") }
+                if how == .TryAll { vm.heap.data(0, [tasks])? } else { tasks }
+            } else {
+                vm.stop = .Group { how, most, tasks, to }
+                fail Fault { kind: .Misuse, message: "" }
+            }
+        }
+    }
+    vm.regs[to] = v
+}
+
+priv fn overflow() -> Fault { failed("this number is too large for an Int") }
+
+/// Where a register is. This doesn't check for overflow, as looking there does, and so nothing is worked out for the ones that
+/// an instruction doesn't use.
+@inline(always)
+@overflow(wrap)
+priv fn reg_at(base: u64, n: u16) -> u64 { base + n.to_u64() }
+
+/// Runs until the first function returns.
+pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
+    while true {
+        if vm.heap.steps == 0 { fail out_of_steps() }
+        vm.heap.steps -= 1
+        let i = code.ins[vm.pc]
+        vm.pc += 1
+        let base = vm.base
+        let a = reg_at(base, i.a)
+        let b = reg_at(base, i.b)
+        let c = reg_at(base, i.c)
+        match i.op {
+            .Move => vm.regs[a] = vm.regs[b]
+            .MoveTwo => {
+                vm.regs[a] = vm.regs[b]
+                vm.regs[a + 1] = vm.regs[c]
+            }
+            .Unit => vm.regs[a] = .Unit
+            .Bool => vm.regs[a] = .Bool(i.b == 1)
+            .Int => vm.regs[a] = .Int(i.k().to_i32().to_i64())
+            .Const => vm.regs[a] = code.consts[i.k()]
+            .Case => vm.regs[a] = .Data { at: 0, case: i.b, count: 0 }
+            .Fun => vm.regs[a] = .Fun { proto: i.k(), at: 0 }
+            .Native => vm.regs[a] = .Native(i.k())
+            .Maker => vm.regs[a] = .Maker(i.b)
+            .Closure => {
+                let n = code.protos[i.k()].held.to_u64()
+                vm.heap.room(n)?
+                let at = vm.heap.vals.len().to_u32()
+                for _k in 0..n { vm.heap.vals.push(.Unit) }
+                vm.regs[a] = .Fun { proto: i.k(), at }
+            }
+            .SetHeld => if vm.regs[a] is .Fun { at, .. } { vm.heap.vals[at.to_u64() + i.b.to_u64()] = vm.regs[c] }
+            .Held => vm.regs[a] = vm.heap.vals[vm.held + i.b.to_u64()]
+            .Global => {
+                if vm.globals[i.k()] is .Some(v) { vm.regs[a] = v } else {
+                    // Works it out in the registers after `a`, which are free, and then comes back to this.
+                    vm.pc -= 1
+                    vm.open(code, i.k(), a + 1)?
+                }
+            }
+            .AddInt => if vm.regs[b] is .Int(x) && vm.regs[c] is .Int(y) { vm.regs[a] = .Int(x.checked_add(y) ?? fail overflow()) }
+            .SubInt => if vm.regs[b] is .Int(x) && vm.regs[c] is .Int(y) { vm.regs[a] = .Int(x.checked_sub(y) ?? fail overflow()) }
+            .MulInt => if vm.regs[b] is .Int(x) && vm.regs[c] is .Int(y) { vm.regs[a] = .Int(x.checked_mul(y) ?? fail overflow()) }
+            .DivInt => if vm.regs[b] is .Int(x) && vm.regs[c] is .Int(y) {
+                if y == 0 { fail failed("this divides by zero") }
+                vm.regs[a] = .Int(x.checked_div(y) ?? fail overflow())
+            }
+            .RemInt => if vm.regs[b] is .Int(x) && vm.regs[c] is .Int(y) {
+                if y == 0 { fail failed("this divides by zero") }
+                vm.regs[a] = .Int(if y == -1 { 0 } else { x % y })
+            }
+            .NegInt => if vm.regs[b] is .Int(x) { vm.regs[a] = .Int(x.checked_neg() ?? fail overflow()) }
+            .AddSmall => if vm.regs[b] is .Int(x) { vm.regs[a] = .Int(x.checked_add(i.c.to_i16().to_i64()) ?? fail overflow()) }
+            .MulSmall => if vm.regs[b] is .Int(x) { vm.regs[a] = .Int(x.checked_mul(i.c.to_i16().to_i64()) ?? fail overflow()) }
+            .DivSmall => if vm.regs[b] is .Int(x) { vm.regs[a] = .Int(x / i.c.to_i16().to_i64()) }
+            .RemSmall => if vm.regs[b] is .Int(x) { vm.regs[a] = .Int(x % i.c.to_i16().to_i64()) }
+            .AddFloat => if vm.regs[b] is .Float(x) && vm.regs[c] is .Float(y) { vm.regs[a] = .Float(x + y) }
+            .SubFloat => if vm.regs[b] is .Float(x) && vm.regs[c] is .Float(y) { vm.regs[a] = .Float(x - y) }
+            .MulFloat => if vm.regs[b] is .Float(x) && vm.regs[c] is .Float(y) { vm.regs[a] = .Float(x * y) }
+            .DivFloat => if vm.regs[b] is .Float(x) && vm.regs[c] is .Float(y) { vm.regs[a] = .Float(x / y) }
+            .NegFloat => if vm.regs[b] is .Float(x) { vm.regs[a] = .Float(-x) }
+            .AddStr => vm.regs[a] = vm.heap.join(vm.regs[b], vm.regs[c])?
+            .Not => if vm.regs[b] is .Bool(x) { vm.regs[a] = .Bool(!x) }
+            .LtInt => if vm.regs[a] is .Int(x) && vm.regs[b] is .Int(y) { vm.test(code, (x < y) == (i.c == 1)) }
+            .LeInt => if vm.regs[a] is .Int(x) && vm.regs[b] is .Int(y) { vm.test(code, (x <= y) == (i.c == 1)) }
+            .EqInt => if vm.regs[a] is .Int(x) && vm.regs[b] is .Int(y) { vm.test(code, (x == y) == (i.c == 1)) }
+            .LtSmall => if vm.regs[a] is .Int(x) { vm.test(code, (x < i.b.to_i16().to_i64()) == (i.c == 1)) }
+            .EqSmall => if vm.regs[a] is .Int(x) { vm.test(code, (x == i.b.to_i16().to_i64()) == (i.c == 1)) }
+            .Lt => {
+                let is_so = vm.heap.is_less(vm.regs[a], vm.regs[b], false)?
+                vm.test(code, is_so == (i.c == 1))
+            }
+            .Le => {
+                let is_so = vm.heap.is_less(vm.regs[a], vm.regs[b], true)?
+                vm.test(code, is_so == (i.c == 1))
+            }
+            .Eq => {
+                let is_so = vm.heap.is_equal(vm.regs[a], vm.regs[b])?
+                vm.test(code, is_so == (i.c == 1))
+            }
+            .IsConst => {
+                let is_so = vm.heap.is_equal(vm.regs[a], code.consts[i.k()])?
+                vm.test(code, is_so)
+            }
+            .IsCase => if vm.regs[a] is .Data { case, .. } { vm.test(code, case == i.b) }
+            .IsLen => if vm.regs[a] is .List { len, .. } { vm.test(code, len == i.k()) }
+            .HasItems => if vm.regs[a] is .List { len, .. } { vm.test(code, len > 0) }
+            .Jump => vm.jump(i)
+            .JumpIf => if vm.regs[a] is .Bool(x) && x { vm.jump(i) }
+            .JumpUnless => if vm.regs[a] is .Bool(x) && !x { vm.jump(i) }
+            .Data => vm.regs[a] = vm.heap.data(0, vm.regs.view_of()[b..b + i.c.to_u64()])?
+            .List => vm.regs[a] = vm.heap.list(vm.regs.view_of()[b..b + i.c.to_u64()])?
+            .More => for k in 0..i.c.to_u64() { vm.regs[a] = vm.heap.push(vm.regs[a], vm.regs[b + k])? }
+            .Text => {
+                let at = vm.heap.bytes.len()
+                for k in 0..i.c.to_u64() { vm.heap.write(vm.regs[b + k])? }
+                vm.heap.work(i.c.to_u64())?
+                vm.regs[a] = vm.heap.str_from(at)
+            }
+            .Hold => vm.regs[a] = vm.heap.data(i.b, [vm.regs[c]])?
+            .Part => vm.regs[a] = vm.heap.part(vm.regs[b], i.c.to_u64())
+            .Copy => if vm.regs[b] is .Data { at, case, count } {
+                let new = vm.heap.vals.len().to_u32()
+                vm.heap.copy_vals(at, count.to_u32())?
+                vm.regs[a] = .Data { at: new, case, count }
+            }
+            .SetPart => if vm.regs[a] is .Data { at, .. } { vm.heap.vals[at.to_u64() + i.b.to_u64()] = vm.regs[c] }
+            .Head => if vm.regs[b] is .List { from, .. } { vm.regs[a] = vm.heap.vals[from] }
+            .Tail => if vm.regs[b] is .List { block, from, len } { vm.regs[a] = .List { block, from: from + 1, len: len - 1 } }
+            .Item => if vm.regs[b] is .List { from, .. } { vm.regs[a] = vm.heap.vals[from.to_u64() + i.c.to_u64()] }
+            .Cons => vm.regs[a] = vm.heap.cons(vm.regs[b], vm.regs[c])?
+            .Push => vm.regs[a] = vm.heap.push(vm.regs[b], vm.regs[c])?
+            .Len => match vm.regs[b] {
+                .Str { len, .. } | .Bytes { len, .. } | .List { len, .. } => vm.regs[a] = .Int(len.to_i64())
+                _ => {}
+            }
+            .Byte => if vm.regs[b] is .Int(n) && vm.regs[c] is .Bytes { at, len } {
+                if n >= 0 && n < len.to_i64() { vm.regs[a] = .Int(vm.heap.bytes.byte(at.to_u64() + n.to_u64()).to_i64()) }
+            }
+            .ByteOrZero => if vm.regs[b] is .Int(n) && vm.regs[c] is .Bytes { at, len } {
+                vm.regs[a] = .Int(if n >= 0 && n < len.to_i64() { vm.heap.bytes.byte(at.to_u64() + n.to_u64()).to_i64() } else { 0 })
+            }
+            .Get => if vm.regs[b] is .Int(n) && vm.regs[c] is .List { from, len, .. } {
+                if n >= 0 && n < len.to_i64() { vm.regs[a] = vm.heap.vals[from.to_u64() + n.to_u64()] }
+            }
+            .Next => if vm.regs[a] is .List { from, len, .. } && vm.regs[a + 1] is .Int(n) && n < len.to_i64() {
+                vm.regs[a + 2] = vm.heap.vals[from.to_u64() + n.to_u64()]
+                vm.regs[a + 1] = .Int(n + 1)
+                vm.test(code, i.c == 0)
+            } else { vm.test(code, i.c == 1) }
+            .Call => vm.enter(code, a, i.b.to_u64(), false)?
+            .CallFun => {
+                let p = code.protos[i.k()]
+                vm.registers(a + 1 + p.registers.to_u64())?
+                vm.save(NO_GLOBAL, 0)?
+                vm.pc = p.start.to_u64()
+                vm.base = a + 1
+            }
+            .CallNative => vm.native(code, i.b.to_u32(), a, a + 1, i.c.to_u64())?
+            .TailCall => {
+                vm.leave(code)
+                vm.enter(code, a, i.b.to_u64(), true)?
+            }
+            .TailFun => {
+                vm.leave(code)
+                let p = code.protos[i.k()]
+                for k in 0..p.arity.to_u64() { vm.regs[base + k] = vm.regs[a + 1 + k] }
+                vm.registers(base + p.registers.to_u64())?
+                vm.pc = p.start.to_u64()
+            }
+            .Return => {
+                let v = vm.regs[a]
+                let last = vm.frames.len() - 1
+                let f = vm.frames[last]
+                vm.frames.truncate(last)
+                vm.pc = f.pc.to_u64()
+                vm.base = f.base.to_u64()
+                vm.held = f.held.to_u64()
+                if f.global != NO_GLOBAL { vm.globals[f.global] = .Some(v) } else {
+                    vm.regs[base - 1] = v
+                    if f.more > 0 {
+                        let n = f.more.to_u64()
+                        vm.registers(base + n)?
+                        for k in 0..n { vm.regs[base + k] = vm.waiting[vm.waiting.len() - 1 - k] }
+                        vm.waiting.truncate(vm.waiting.len() - n)
+                        vm.enter(code, base - 1, n, false)?
+                    }
+                }
+                if vm.pc == STOP { return }
+            }
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn Vm.jump(mut vm: Vm, i: Ins) { vm.pc = (vm.pc.to_i64() + i.k().to_i32().to_i64()).to_u64() }
+
+/// Skips the `Jump` that's next if a test went well, or else does what that says.
+@inline(always)
+@overflow(wrap)
+priv fn Vm.test(mut vm: Vm, code: Code, is_so: bool) {
+    if is_so { vm.pc += 1 } else {
+        let i = code.ins[vm.pc]
+        vm.pc += 1
+        vm.jump(i)
+    }
+}
