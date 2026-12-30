@@ -1,0 +1,12 @@
+// http://localhost:8080/cached?path=/slow loads a page of `self` and keeps it for ten seconds.
+let handle request =
+    let path = Map.get "path" request.query |> Option.default "/slow"
+    let key = "page " + path
+    match Cache.get key with
+    | Some body -> Web.text body |> Web.header "x-cache" "hit"
+    | None ->
+        match Http.get "self" path with
+        | Error why -> Web.error 502 why
+        | Ok page ->
+            if page.status = 200 then Cache.set 10000 key page.body
+            Web.text page.body |> Web.header "x-cache" "miss"

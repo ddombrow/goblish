@@ -1,0 +1,11 @@
+/// A web server whose routes are scripts that can wait: many thousands at once, on a few threads.
+Package {
+    name: "server"
+    src: "src"
+    deps: [
+        Dep { name: "heme", source: .Path { path: "heme" } }
+        Dep { name: "heme_loop", source: .Path { path: "loop" } }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    entry: "server.main"
+}

@@ -1,0 +1,77 @@
+/// Where requests wait. `http` reads and writes on one thread, scripts run on a few, and what blocks has threads of its own.
+///
+///     http  --Asked, Left-->  loops  --Fetch-->  loaders
+///           <----done-------         <---Came---
+namespace server
+
+pub struct Settings {
+    pub upstreams: Vec<Upstream> = []
+    /// How many requests can be there at once. More get a 503.
+    pub requests: u64 = 20000
+    /// The threads for scripts, and those for loading pages, each of which loads one at a time.
+    pub loops: u64 = 4
+    pub loaders: u64 = 64
+    /// For one request. A script holds up others on its thread, so this is some milliseconds.
+    pub limits: heme.Limits = heme.Limits { max_steps: 500000, max_bytes: 8388608 }
+    /// For all that wait together, and for the cache.
+    pub bytes: u64 = 1073741824
+    pub cache_bytes: u64 = 67108864
+    /// How long it takes to give up on an upstream.
+    pub load_ms: u64 = 10000
+    pub max_page: u64 = 4194304
+}
+
+/// What a loop gets.
+priv enum Mail {
+    /// `key` is the number of the request, as connections are used again.
+    Asked { key: u64, conn: http.ConnId, req: http.Request }
+    /// Whoever asked has gone.
+    Left { key: u64 }
+    /// A page was loaded.
+    Came { call: u64, id: u64, value: heme.Value }
+}
+
+priv struct Fetch { loop_at: u64, call: u64, id: u64, method: http.Method, url: str, body: str }
+
+pub struct Hall {
+    settings: Settings
+    boxes: Vec<std.sync.Channel<Mail>>
+    fetches: std.sync.Channel<Fetch>
+    done: std.sync.Channel<http.OffloadResult<http.Outcome>>
+    wake: std.sync.Mutex<Option<http.OffloadWake>>
+    waiting: std.sync.Atomic<u64>
+    routes: std.sync.Mutex<Routes>
+    /// That of `routes`, to see it without waiting for them.
+    version: std.sync.Atomic<u64>
+    cache: std.sync.Mutex<Cache>
+    is_closed: std.sync.Atomic<bool>
+}
+
+pub fn Hall.new(settings: Settings, move routes: Routes) -> Hall {
+    let boxes = Vec.new_linear<std.sync.Channel<Mail>>()
+    for _i in 0..std.num.max(settings.loops, 1) { boxes.push_linear(std.sync.Channel.new<Mail>(0)) }
+    let version = routes.version
+    Hall {
+        settings: settings.clone(), boxes: move boxes, fetches: std.sync.Channel.new<Fetch>(0)
+        done: std.sync.Channel.new<http.OffloadResult<http.Outcome>>(0), wake: std.sync.Mutex.new(Option<http.OffloadWake>.None)
+        waiting: std.sync.Atomic.new(0u64), routes: std.sync.Mutex.new(move routes), version: std.sync.Atomic.new(version)
+        cache: std.sync.Mutex.new(Cache.new(settings.cache_bytes)), is_closed: std.sync.Atomic.new(false)
+    }
+}
+
+/// Ends all the threads, once they're done with what they do at the moment.
+pub fn Hall.close(hall: Hall) {
+    hall.is_closed.store(true, .Release)
+    for i in 0..hall.boxes.len_linear() { hall.boxes[i].close() }
+    hall.fetches.close()
+}
+
+pub fn Hall.release(move hall: Hall) {
+    let Hall { boxes, fetches, done, wake, settings: _, waiting: _, routes, version: _, cache, is_closed: _ } = move hall
+    for box in move boxes { std.sync.Channel.release(move box) }
+    std.sync.Channel.release(move fetches)
+    std.sync.Channel.release(move done)
+    if move std.sync.Mutex.into_inner(move wake) is .Some(w) { w.release() }
+    let _ = std.sync.Mutex.into_inner(move routes)
+    let _ = std.sync.Mutex.into_inner(move cache)
+}

@@ -1,0 +1,90 @@
+/// The scripts in a folder, which can change while the server runs.
+namespace server
+
+/// Something a route can load pages from. Only the server's settings say what there is.
+pub struct Upstream { pub name: str, pub url: str }
+
+/// A route: `users.heme` answers `/users` and what's below that, and `index.heme` only `/`.
+pub struct Route { name: str, src: str, program: heme.Program }
+
+pub struct Routes { priv host: heme.Host, list: Vec<Route> = [], version: u64 = 1, priv bad: Map<str, str>, priv is_there: bool = true }
+
+/// A host for routes. `web` is what `web.heme` has.
+pub fn new_host(web: str) -> Result<heme.Host, str> {
+    let host = heme.Host.new()
+    for d in host.module("Web", web) { return .Err(d.render("web.heme", web)) }
+    host.tasks()
+    for (name, signature) in [
+        ("Http.get", "Str -> Str => Result<Response, Str>")
+        ("Http.post", "Str -> Str -> Str => Result<Response, Str>")
+        ("Cache.get", "Str => Option<Str>")
+        ("Cache.set", "Int -> Str -> Str => Unit")
+        ("Cache.add", "Int -> Str -> Str => Bool")
+        ("Log.info", "Str => Unit")
+    ] { host.effect(name, signature) catch { d => return .Err("$name: ${d.message}") } }
+    host.expect("handle", "Request => Response") catch { d => return .Err(d.message.clone()) }
+    .Ok(move host)
+}
+
+pub fn Routes.new(web: str) -> Result<Routes, str> {
+    match new_host(web) { .Ok(h) => .Ok(Routes { host: h.clone(), bad: Map.new() }), .Err(why) => .Err(why.clone()) }
+}
+
+/// Looks at the folder again, and gives what there is to say about it. A route that's wrong now stays as it was.
+pub fn Routes.look(mut r: Routes, dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let said: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => {
+        // Once is enough here as well.
+        let is_new = r.is_there
+        r.is_there = false
+        return if is_new { ["$dir can't be read, so nothing has changed"] } else { [] }
+    } }
+    r.is_there = true
+    let names: Vec<str> = []
+    for e in entries {
+        let name = std.text.strip_suffix(e.name, ".heme") ?? continue
+        if name == "" || e.hidden { continue }
+        // It can be gone again, or half written: then it's looked at the next time.
+        let src = std.sys.Fs.read_text("$dir/${e.name}") catch { std.sys.IoError { .. } | std.Malformed { .. } => { names.push(name.clone()); continue } }
+        names.push(name.clone())
+        if r.set(name, src) is .Some(line) { said.push(line.clone()) }
+    }
+    let i = 0u64
+    while i < r.list.len() {
+        if names.contains(r.list[i].name) { i += 1; continue }
+        said.push("/${r.list[i].name} is gone")
+        let _ = r.list.remove(i) ?? break
+        r.version += 1
+    }
+    said
+}
+
+/// Puts `src` in the place of a route, if it's different and there's nothing wrong with it.
+pub fn Routes.set(mut r: Routes, name: str, src: str) -> Option<str> {
+    let at = r.list.len()
+    for i in 0..r.list.len() { if r.list[i].name == name { at = i } }
+    if at < r.list.len() && r.list[at].src == src {
+        let _ = r.bad.remove(name)
+        return .None
+    }
+    // Once is enough: nobody wants to read that twice a second.
+    if (r.bad.get(name) ?? "") == src { return .None }
+    match r.host.compile(src) {
+        .Err(problems) => {
+            let _ = r.bad.put(name.clone(), src.clone())
+            .Some(problems[0].render("$name.heme", src))
+        }
+        .Ok(p) => {
+            let _ = r.bad.remove(name)
+            let route = Route { name: name.clone(), src: src.clone(), program: p.clone() }
+            r.version += 1
+            if at < r.list.len() {
+                r.list[at] = move route
+                .Some("/$name has changed")
+            } else {
+                r.list.push(move route)
+                .Some("/$name")
+            }
+        }
+    }
+}

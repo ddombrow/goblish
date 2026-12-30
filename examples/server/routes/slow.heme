@@ -1,0 +1,5 @@
+// http://localhost:8080/slow?ms=1000 answers after a while, and holds up nobody while it waits.
+let handle request =
+    let ms = Map.get "ms" request.query |> Option.bind Int.parse |> Option.default 1000
+    Task.sleep (if ms < 60000 then ms else 60000)
+    Web.text $"waited {ms} ms\n"

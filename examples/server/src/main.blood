@@ -1,0 +1,78 @@
+/// A small OpenResty: each file in `routes` answers what's below its name, and can wait for other servers, for time and for
+/// several things together, without a thread for it. When a file changes, the next request gets the new one.
+///
+///     cd examples/server && ./blood run server.main
+///     curl 'http://localhost:8080/both?one=/slow&two=/hello'
+namespace server
+
+/// Serves on `listener` until `is_over`, looking at the routes in `dir` once in a while.
+pub fn serve(hall: Hall, listener: std.os.Fd, dir: str, is_over: std.sync.Atomic<bool>)
+    needs { heme.Natives, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    scope {
+        let threads: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        // Whatever ends it, the threads end as well.
+        defer {
+            hall.close()
+            for t in move threads { std.tasks.Task.join_ok(move t) }
+        }
+        for i in 0..hall.boxes.len_linear() { threads.push_linear(fork { work(hall, i) }) }
+        for _i in 0..std.num.max(hall.settings.loaders, 1) { threads.push_linear(fork { load(hall) }) }
+        threads.push_linear(fork { watch(hall, dir) })
+        provide { http.SseHub.None, http.PipeLane.None, Site(hall), Lane(hall), Until(is_over) } {
+            http.serve_exchange_on(listener, http.ServeOptions { max_conns: hall.settings.requests + 1000, tick_ms: .Some(50), drain_ms: 1000 })?
+        }
+    }
+}
+
+priv layer Until(is_over: std.sync.Atomic<bool>): http.Ticker {
+    fn on_tick(_now_ms: u64) -> http.TickAction { if is_over.load(.Acquire) { .Stop } else { .Continue } }
+}
+
+/// Looks for changes twice a second.
+priv fn watch(hall: Hall, dir: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    while !hall.is_closed.load(.Acquire) {
+        std.sys.Clock.sleep(std.time.millis(500))
+        hall.look(dir)
+    }
+}
+
+pub fn Hall.look(hall: Hall, dir: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let said = hall.routes.with { mut r =>
+        let said = r.look(dir)
+        hall.version.store(r.version, .Release)
+        said
+    }
+    for line in said { std.sys.Stdio.eprintln(line) }
+}
+
+/// `server.main [port] [name=http://address]...`
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let port: u64 = 8080
+        let settings = Settings {}
+        for arg in std.os.args() {
+            let at = std.text.find(arg, "=") ?? 0
+            if at > 0 {
+                let (name, url) = (arg[0..at].clone(), arg[at + 1..arg.len()].clone())
+                settings.upstreams.push(Upstream { name: name.clone(), url: std.text.strip_suffix(url, "/") ?? url.clone() }) }
+            else { port = std.num.parse_u64(arg) ?? 8080 }
+        }
+        port = std.num.min(port, 65535)
+        settings.upstreams.push(Upstream { name: "self", url: "http://127.0.0.1:$port" })
+        let routes = match Routes.new(std.sys.Fs.read_text("web.heme")?) {
+            .Ok(r) => r.clone()
+            .Err(why) => { std.sys.Stdio.eprintln(why); return 1 }
+        }
+        let hall = Hall.new(settings, move routes)
+        defer hall.release()
+        hall.look("routes")
+        let listener = http.listen_on(http.LOOPBACK, port.to_u16())?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Stdio.eprintln("http://localhost:$port/hello")
+        let is_over = std.sync.Atomic.new(false)
+        provide { heme.Natives.None, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+            serve(hall, listener, "routes", is_over)?
+        }
+    }
+    0
+}

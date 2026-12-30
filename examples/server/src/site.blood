@@ -1,0 +1,104 @@
+/// What `http` sees: routes that are answered later, and the lane that brings them to the loops.
+namespace server
+
+/// Everything is answered by a script, so every path goes to the lane.
+pub layer Site(hall: Hall): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let id: u32 = 1
+        for method in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Patch, http.Method.Delete] {
+            for path in ["/", "/*rest"] {
+                b.add_with_plan(method, path, id, http.BodyPlan.Worker {})?
+                id += 1
+            }
+        }
+    }
+
+    // Only for what isn't in `routes`, such as other methods.
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(http.Response.text(405, "this can't be done here\n"))
+    }
+
+    /// Whoever asked has their answer, or has gone. `http` calls that `Closed` or not, but a loop knows better if it's done.
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        if reason != http.StreamCloseReason.Closed { hall.post(meta.request_id, .Left { key: meta.request_id }) }
+    }
+}
+
+/// Always the same loop for a request.
+priv fn Hall.post(hall: Hall, key: u64, move mail: Mail) { let _ = hall.boxes[key % hall.boxes.len_linear()].try_send(move mail) }
+
+/// There's one reactor for a `Hall`, so its number doesn't matter.
+pub layer Lane(hall: Hall): http.WorkerLane {
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { hall.is_closed.load(.Acquire) }
+    fn max_response_bytes() -> u64 { hall.settings.max_page * 2 }
+    fn claim_reactor(_reactor_id: u64, move wake: http.OffloadWake) -> bool {
+        hall.put_wake(.Some(move wake))
+        true
+    }
+    fn release_reactor(_reactor_id: u64) { hall.put_wake(.None) }
+    fn try_submit(_reactor_id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move _body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        let most = hall.settings.requests
+        let now = hall.waiting.load(.Acquire)
+        if now >= most || hall.is_closed.load(.Acquire) { return .Err((http.Overloaded { in_flight: now, max_in_flight: most, retry_after_secs: .Some(1) }, move req)) }
+        let _ = hall.waiting.fetch_add(1, .AcqRel)
+        hall.post(meta.request_id, .Asked { key: meta.request_id, conn, req: move req })
+        .Ok(())
+    }
+    fn drain_into(_reactor_id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let n = hall.done.drain(mut out)
+        if n > 0 { let _ = hall.waiting.fetch_sub(n, .AcqRel) }
+        n
+    }
+    fn in_flight() -> u64 { hall.waiting.load(.Acquire) }
+}
+
+priv fn Hall.put_wake(hall: Hall, move wake: Option<http.OffloadWake>) {
+    let old = hall.wake.with { mut w => std.mem.replace<Option<http.OffloadWake>>(mut w, move wake) }
+    if move old is .Some(w) { w.release() }
+}
+
+/// Gives an answer back to `http`.
+pub fn Hall.answer(hall: Hall, conn: http.ConnId, move answer: http.Response) {
+    let _ = hall.done.try_send(http.OffloadResult { conn, value: http.Outcome.Reply(move answer) })
+    hall.wake.with { mut w => if w is .Some(one) { one.signal() } }
+}
+
+/// What a script gets for a request, or `None` if it isn't text.
+pub fn request_value(req: http.Request) -> Option<heme.Value> {
+    let body = std.bytes.to_str(req.body_bytes()) catch { std.Malformed { .. } => return .None }
+    let query: Vec<(str, heme.Value)> = []
+    for (name, value) in http.Form.parse(std.bytes.to_str(req.query()) ?? "") { query.push((name.clone(), .Str(value.clone()))) }
+    let headers: Vec<(str, heme.Value)> = []
+    let from = req.head.headers.off.to_u64()
+    let lines = std.bytes.to_str(req.rx.view_range(from, from + req.head.headers.len.to_u64())) ?? ""
+    for line in std.text.split(lines, "\r\n") {
+        let std.text.Pair { before: name, after: value } = std.text.split_once(line, ":") ?? continue
+        headers.push((std.text.ascii_lower_str(name), .Str(std.text.trim(value))))
+    }
+    .Some(.Record([
+        ("method", .Str(http.method_name(req.method()))), ("path", .Str(std.bytes.to_str(req.path()) ?? "")), ("query", .Map(move query))
+        ("headers", .Map(move headers)), ("body", .Str(move body))
+    ]))
+}
+
+/// What `http` says itself, as only it knows what's right for the connection.
+priv const NOT_FOR_SCRIPTS: [str; 5] = ["connection", "content-length", "date", "keep-alive", "transfer-encoding"]
+
+/// What a script gives as an answer.
+pub fn response(given: heme.Value) -> Result<http.Response, str> {
+    let status = if given.field("status") is .Some(s) { s.int() ?? 0 } else { 0 }
+    if status < 200 || status > 599 { return .Err("$status is no status") }
+    let r = http.Response.text(status.to_u16(), if given.field("body") is .Some(b) { b.text() ?? "" } else { "" })
+    if given.field("headers") is .Some(.Map(headers)) {
+        for (key, value) in headers {
+            let name = key.clone()
+            let small = std.text.ascii_lower_str(name)
+            // `with_header` leaves out what would break out of its line.
+            let is_ours = false
+            for own in NOT_FOR_SCRIPTS { if own == small { is_ours = true } }
+            if !is_ours { r = http.Response.with_header(move r, small, value.text() ?? "") }
+        }
+    }
+    .Ok(move r)
+}

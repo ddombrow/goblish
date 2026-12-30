@@ -1,0 +1,12 @@
+// http://localhost:8080/both?one=/slow&two=/hello loads two pages of `self` at the same time, and gives up after two seconds.
+let show (path, answer) =
+    match answer with
+    | Ok page -> $"{path}: {page.status}, {Str.len page.body} bytes\n"
+    | Error why -> $"{path}: {why}\n"
+
+let handle request =
+    let path name = Map.get name request.query |> Option.default "/hello"
+    let load path = (path, Http.get "self" path)
+    match Task.timeout 2000 (fun () -> Task.both (fun () -> load (path "one")) (fun () -> load (path "two"))) with
+    | Some (one, two) -> Web.text (show one + show two)
+    | None -> Web.error 504 "that took too long"

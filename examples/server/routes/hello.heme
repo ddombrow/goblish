@@ -1,0 +1,4 @@
+// http://localhost:8080/hello?name=Ada
+let handle request =
+    let name = Map.get "name" request.query |> Option.default "you"
+    Web.html $"<!doctype html><title>Hello</title><h1>Hello, {Web.escape name}!</h1>\n"

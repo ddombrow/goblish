@@ -1,0 +1,7 @@
+// http://localhost:8080/limited answers each `x-user` once in a second. Two requests at the same time can't both be the first.
+let handle request =
+    let user = Map.get "x-user" request.headers |> Option.default "nobody"
+    if Cache.add 1000 $"limit {user}" "" then Web.text "here you are\n"
+    else
+        Log.info $"{user} is in a hurry"
+        Web.error 429 "not so fast" |> Web.header "retry-after" "1"

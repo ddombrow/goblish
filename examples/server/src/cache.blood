@@ -1,0 +1,61 @@
+/// Texts for all requests, each until its time is over.
+namespace server
+
+priv struct Kept { key: str, text: str }
+
+pub struct Cache {
+    priv most: u64
+    priv used: u64 = 0
+    priv kept: Vec<Kept> = []
+    priv free: Vec<u64> = []
+    /// Where each key is in `kept`.
+    priv places: Map<str, u64>
+    /// When each of `kept` is over.
+    priv ends: std.sys.TimerHeap
+}
+
+/// What one takes besides its texts, more or less.
+priv const EACH: u64 = 160
+
+pub fn Cache.new(most: u64) -> Cache { Cache { most, places: Map.new(), ends: std.sys.TimerHeap.new() } }
+
+pub fn Cache.get(mut c: Cache, key: str, now: u64) -> Option<str> {
+    c.expire(now)
+    let at = c.places.get(key) ?? return .None
+    .Some(c.kept[at].text.clone())
+}
+
+/// If there's no room, those go first that would be over soonest. What's too big for all of it isn't kept.
+pub fn Cache.set(mut c: Cache, key: str, text: str, ends: u64, now: u64) {
+    c.expire(now)
+    if c.places.contains(key) { c.drop(c.places.get(key) ?? 0) }
+    let size = key.len() * 2 + text.len() + EACH
+    if size > c.most || ends <= now { return }
+    while c.used + size > c.most { c.drop(c.ends.pop_due(18446744073709551615) ?? break) }
+    let at = c.free.pop() ?? {
+        c.kept.push(Kept { key: "", text: "" })
+        c.kept.len() - 1
+    }
+    c.kept[at] = Kept { key: key.clone(), text: text.clone() }
+    let _ = c.places.put(key.clone(), at)
+    c.ends.set(at, .Some(ends))
+    c.used += size
+}
+
+/// Like `set`, but not if there's one already. Says whether there was none.
+pub fn Cache.add(mut c: Cache, key: str, text: str, ends: u64, now: u64) -> bool {
+    c.expire(now)
+    if c.places.contains(key) { return false }
+    c.set(key, text, ends, now)
+    true
+}
+
+priv fn Cache.expire(mut c: Cache, now: u64) { while c.ends.pop_due(now) is .Some(at) { c.drop(at) } }
+
+priv fn Cache.drop(mut c: Cache, at: u64) {
+    c.ends.set(at, .None)
+    let old = std.mem.replace<Kept>(mut c.kept[at], Kept { key: "", text: "" })
+    let _ = c.places.remove(old.key)
+    c.used -= old.key.len() * 2 + old.text.len() + EACH
+    c.free.push(at)
+}

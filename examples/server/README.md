@@ -1,0 +1,50 @@
+# A small OpenResty
+
+Each file in `routes` answers what's below its name: `routes/users.heme` is for `/users` and `/users/1`, and `index.heme` for
+`/`. A script gets a request and gives a response, and in between it can wait. Nothing else is held up by that.
+
+```sh
+./blood run server.main -- 8080 users=http://127.0.0.1:9000
+curl 'http://localhost:8080/both?one=/slow&two=/hello'
+```
+
+```fsharp
+// routes/profile.heme
+let handle request =
+    let id = Map.get "id" request.query |> Option.default "1"
+    match Cache.get $"profile {id}" with
+    | Some page -> Web.text page
+    | None ->
+        match Task.timeout 500 (fun () -> Http.get "users" $"/users/{id}") with
+        | Some (Ok answer) ->
+            Cache.set 5000 $"profile {id}" answer.body
+            Web.text answer.body
+        | Some (Error why) -> Web.error 502 why
+        | None -> Web.error 504 "users takes too long"
+```
+
+- `Http.get upstream path` and `Http.post upstream path body`. Upstreams are named when the server is started, and a script can't
+  reach anything else. `self` is the server itself.
+- `Cache.get key`, `Cache.set ms key text`, and `Cache.add ms key text`, which says whether there was none yet: at most one of
+  the requests that come at the same time gets `true`. The cache is for all requests.
+- `Log.info text`, and `Task` with all it has, such as `Task.both` and `Task.sleep`.
+- What `web.heme` has can be used as `Web.x`.
+
+When a file changes, the next request gets the new script, and those that have begun go on with the old one. If there's
+something wrong with it, the server says what, and the old one stays.
+
+## What to expect
+
+Measured on a computer with 12 threads, with the client on it as well:
+
+- 10,000 requests that each wait for a second are all answered after 1.2 seconds. The server has 71 threads, however many
+  requests there are, and each that waits takes some 6.5 KB.
+- 108,000 requests per second for `hello`. [`web`](../web), whose scripts can't wait, does 136,000.
+
+## What it can't do
+
+- **Load more than 64 pages at once.** Blood's HTTP client needs a thread for each. More wait for their turn, and one that was
+  given up keeps its thread until the upstream answers, for at most ten seconds.
+- Interrupt a script that works: it holds up others on its thread until it has used up its `max_steps`, some milliseconds.
+- TLS, WebSockets, and bodies that come bit by bit. It only listens on `localhost`: it's an example, and belongs behind something
+  that's made for the internet.

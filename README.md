@@ -157,6 +157,28 @@ provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Web } {
 - Without the package, `.Asks` has what's `new`, and the ids of what's `gone`: asked before, but not needed any more. After a
   `resume` there can be nothing new. `Task.sleep` is asked for like any other effect.
 
+### Thousands of calls
+
+`heme_tasks` has a thread for each thing that's waited for. A server or a game has a loop of its own, and can keep many
+thousands of calls on one thread with the package `heme_loop`, in [`loop`](loop). It does no input or output, and no waiting:
+
+```blood
+let calls = heme_loop.Calls.new(heme_loop.Room { calls: 10000 })
+let page = calls.add(program)                                                  // all of its calls share it
+let call = calls.start(tag, page, "handle", [request], limits, now)            // `None` if there's no room
+for e in calls.turn(now) {
+    match e {
+        .Ask { call, id, name, args } => ...         // sooner or later: calls.finish(call, id, .Ok(value), now)
+        .Gone { call, id } => ...                    // nobody waits for that any more
+        .Done { tag, answer, .. } => ...
+    }
+}
+let wait_until = calls.next_deadline()               // for `Task.sleep`, which it counts itself
+```
+
+A small script that waits takes some 5 KB. One that works holds up the others, so give it few `max_steps`.
+[`examples/server`](examples/server) is a web server made like that.
+
 ### In many tasks
 
 A `Program` doesn't change and can be used by many of Blood's tasks at once, such as with `std.tasks.par_map`. An `Instance`
@@ -199,11 +221,12 @@ tools/get-blood.sh                                 # the Blood compiler for this
 | [`game`](examples/game) | Decide for creatures at every step, and remember things from one to the next | `./blood run game.main` |
 | [`filter`](examples/filter) | Turn one table into another, also a large one | `./blood run filter.main -- examples/filter/slow.heme < examples/filter/log.csv` |
 | [`web`](examples/web) | Answer the requests to a web server | `cd examples/web && ./blood run web.main` |
+| [`server`](examples/server) | Answer requests by loading other pages, waiting, and with a cache: a small OpenResty | `cd examples/server && ./blood run server.main` |
 | [`tasks`](examples/tasks) | Load pages one by one, at the same time, and with a timeout | `./blood run tasks.main` |
 | [`exercism`](examples/exercism) | 39 exercises from [Exercism](https://github.com/exercism/fsharp)'s F# track, with their tests | `./blood test -k exercism` |
 | [`goblin`](examples/goblin) | Commands for a text editor. Only the scripts: the program is goblin | `./blood test -k goblin` |
 
-`web` needs Blood's `http` package, so it has a script of its own for `blood`, which downloads that the first time.
+`web` and `server` need Blood's `http` package, so they have a script of their own for `blood`, which downloads that the first time.
 
 ## Good to know
 
