@@ -27,7 +27,8 @@ pub struct Vm {
     /// Arguments that wait for a function to return the function they're for.
     priv waiting: Vec<Val> = []
     priv waiting_room: u64 = 0
-    priv globals: Vec<Option<Val>>
+    /// Empty until one is needed, as many calls need none.
+    priv globals: Vec<Option<Val>> = []
     priv pc: u64 = 0
     priv base: u64 = 0
     priv held: u64 = 0
@@ -44,7 +45,7 @@ pub struct Vm {
 pub struct RunError { pub fault: Fault, pub span: Option<heme.syntax.Span>, pub logs: Vec<str> = [] }
 
 pub fn Vm.new(code: Code, limits: Limits) -> Vm fails { Fault } {
-    let vm = Vm { heap: Heap.new(limits), globals: Vec.filled(code.globals.len(), Option<Val>.None), crowd: Crowd { asked: Map.new() } }
+    let vm = Vm { heap: Heap.new(limits), crowd: Crowd { asked: Map.new() } }
     let _ = vm.heap.add_bytes(code.bytes)?
     if vm.heap.left < code.globals.len() * 24 { fail out_of_memory() }
     vm.heap.left -= code.globals.len() * 24
@@ -65,7 +66,7 @@ pub fn Vm.run(mut vm: Vm, code: Code, home: Home, args: [Val], may_wait: bool) -
         vm.registers(args.len() + 1)?
         match home {
             .Global(g) => {
-                if vm.globals[g] is .None {
+                if vm.global(g) is .None {
                     vm.open(code, g, 1)?
                     vm.go(code)?
                 }
@@ -152,8 +153,12 @@ priv fn Vm.save(mut vm: Vm, global: u32, more: u32) fails { Fault } {
     vm.frames.push(Frame { pc: vm.pc.to_u32(), base: vm.base.to_u32(), held: vm.held.to_u32(), global, more })
 }
 
+@inline
+priv fn Vm.global(vm: Vm, g: u32) -> Option<Val> { if g.to_u64() < vm.globals.len() { vm.globals[g] } else { .None } }
+
 /// Starts working out a global, with its registers from `at` on.
 priv fn Vm.open(mut vm: Vm, code: Code, g: u32, at: u64) fails { Fault } {
+    if vm.globals.len() == 0 { vm.globals = Vec.filled(code.globals.len(), Option<Val>.None) }
     let p = code.protos[code.globals[g]]
     vm.registers(at + p.registers.to_u64())?
     vm.save(g, 0)?
@@ -334,7 +339,7 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
             .SetHeld => if vm.regs[a] is .Fun { at, .. } { vm.heap.vals[at.to_u64() + i.b.to_u64()] = vm.regs[c] }
             .Held => vm.regs[a] = vm.heap.vals[vm.held + i.b.to_u64()]
             .Global => {
-                if vm.globals[i.k()] is .Some(v) { vm.regs[a] = v } else {
+                if vm.global(i.k()) is .Some(v) { vm.regs[a] = v } else {
                     // Works it out in the registers after `a`, which are free, and then comes back to this.
                     vm.pc -= 1
                     vm.open(code, i.k(), a + 1)?

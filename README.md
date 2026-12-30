@@ -228,6 +228,23 @@ tools/get-blood.sh                                 # the Blood compiler for this
 
 `web` and `server` need Blood's `http` package, so they have a script of their own for `blood`, which downloads that the first time.
 
+## JSON
+
+```fsharp
+let name (page: Str) =
+    match Json.parse page with
+    | Error why -> $"no JSON: {why}"                      // "there should be a value, at byte 12"
+    | Ok j ->
+        match Json.get "name" j with
+        | Some (Json.Text s) -> s
+        | _ -> "nobody"
+let answer n = Json.write (Json.Object (Map.of_list [("count", Json.Number (Int.to_float n))]))
+```
+
+The cases are `Json.Null`, `Bool`, `Number`, `Text`, `List` and `Object`, always with `Json.` before them. All numbers are `Float`s,
+so whole ones are only exact up to 2^53: larger ids should be sent as text. Parsing counts for the limits like anything else, and
+stops at a depth of 200.
+
 ## Finding mistakes
 
 `Debug.log "total" x` gives `x`, and the line `total: ...` to whoever runs the script: `heme run` writes it to stderr, and a

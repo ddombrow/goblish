@@ -13,6 +13,7 @@ To change: `function` can't be a name any more.
 - `List.sum_by`, `count_by`, `group_by`, `distinct`, `reduce`, `scan`, `take_while`, `drop_while`, `pairwise` and `chunk`.
 - `Debug.log "x" v` gives `v`, and `Answer.logs` or `RunError.logs` gets the line `x: ...`. `heme run` writes those to stderr.
   `Debug.show` gives any value as text, as it would be in a script.
+- `Json.parse`, `Json.write` and `Json.get`, with the type `Json`.
 - `Float.sin`, `cos`, `atan2`, `pow`, `log`, `pi` and `format`.
 - `let mutable`, `elif` and `^` say what to write instead.
 - `heme_loop`, a new package: thousands of calls that wait, on one thread, for programs with an event loop of their own.

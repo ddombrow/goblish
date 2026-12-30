@@ -52,6 +52,7 @@ pub const LIST: u32 = 6
 pub const MAP: u32 = 7
 pub const OPTION: u32 = 8
 pub const RESULT: u32 = 9
+pub const JSON: u32 = 10
 /// The type `Bad`, in `Env.nodes`.
 pub const BAD: u32 = 6
 pub const PURE: u32 = 7

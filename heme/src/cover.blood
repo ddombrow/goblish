@@ -238,7 +238,9 @@ priv fn Checker.example(c: Checker, s: heme.syntax.Script, head: Head, args: Vec
         .Nil => "[]"
         .Cons => return Example { text: "${args[0].within(1)} :: ${args[1].text}", looseness: 2 }
         .Case(case) => {
-            let name = c.out.env.types[case.con].parts[case.case].name.clone()
+            let info: view TypeInfo = c.out.env.types[case.con]
+            // Those of `Json` only have a name with their module.
+            let name = if case.con == JSON { "${info.module}.${info.parts[case.case].name}" } else { info.parts[case.case].name.clone() }
             if args.len() > 0 { return Example { text: "$name ${args[0].within(0)}", looseness: 1 } }
             name
         }

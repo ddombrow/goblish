@@ -9,6 +9,9 @@ namespace heme.check
 /// - What's worked on comes last: `Int.shift_left 4 x` is `x` shifted by 4.
 /// - `Debug.log "x" v` gives `v`, and whoever runs the script gets the line `x: ` and what `Debug.show` gives for it. That's as it
 ///   would be in a script. In a function for values of any type, names of cases and fields aren't known.
+/// - `Json` has the cases `Json.Null`, `Bool`, `Number`, `Text`, `List` and `Object`, always with `Json.` before them. All numbers are
+///   `Float`s, so whole ones are exact up to 2^53. If a key is there twice, the last one counts. `write` has `null` for infinity
+///   and for what isn't a number.
 /// - `Float.atan2 y x` and `Float.pow x y`, as in F#. `log` is the natural one. `Float.format 2 x` has two digits after the point.
 /// - `distinct`, `count_by` and `group_by` keep the order in which things come first. `scan` starts with what it's given.
 /// - `List.range 0 3` is `[0, 1, 2]`, and `slice` leaves out its end in the same way.
@@ -128,6 +131,9 @@ List.sort_by : ('a -> 'ord) -> List<'a> -> List<'a>
 List.sort_with : ('a -> 'a -> Int) -> List<'a> -> List<'a>
 Debug.show : 'a -> Str
 Debug.log : Str -> 'a -> 'a
+Json.parse : Str -> Result<Json, Str>
+Json.write : Json -> Str
+Json.get : Str -> Json -> Option<Json>
 Map.empty : Map<Str, 'a>
 Map.len : Map<Str, 'a> -> Int
 Map.get : Str -> Map<Str, 'a> -> Option<'a>
@@ -169,6 +175,15 @@ pub fn Env.standard() -> Env {
     let result = v.add_type(TypeInfo { name: "Result", module: "Result", params: 2, shape: .Union, parts: [PartInfo { name: "Ok", ty: a }, PartInfo { name: "Error", ty: b }] })
     v.name_parts(option)
     v.name_parts(result)
+    // Its cases are only known with the module, as scripts may well have a `Text` or `Null` of their own.
+    let json = v.add_type(TypeInfo { name: "Json", module: "Json", params: 0, shape: .Union })
+    let one = v.con(json, [])
+    let parts: Vec<PartInfo> = [PartInfo { name: "Null", ty: NONE }, PartInfo { name: "Bool", ty: BOOL }, PartInfo { name: "Number", ty: FLOAT }, PartInfo { name: "Text", ty: STR }]
+    parts.push(PartInfo { name: "List", ty: v.con(LIST, [one]) })
+    parts.push(PartInfo { name: "Object", ty: v.con(MAP, [STR, one]) })
+    v.types[json].parts = move parts
+    v.name_parts(json)
+    for name in ["Null", "Bool", "Number", "Text", "List", "Object"] { let _ = v.case_ids.remove(name) }
     for line in LIBRARY.lines() {
         let at = line.find(" : ") ?? continue
         v.add_library(line[0..at].clone(), line[at + 3..line.len()].clone()) ?? 0

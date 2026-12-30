@@ -152,6 +152,90 @@ test "a list that two others grow from" {
     }
 }
 
+test "Json" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        // There and back, as short as it can be.
+        for (src, want) in [
+            ("null", "null"), (" [ ] ", "[]"), ("{ }", "{}"), ("[1, 2.50,-3e2, 0]", "[1,2.5,-300,0]"), ("{\"b\": 1, \"a\": [true, false, {\"x\": null}]}", "{\"a\":[true,false,{\"x\":null}],\"b\":1}")
+            ("\"a\\n\\u00e9\\u20AC\\ud83d\\ude00\\\"\\\\\\/\\b\"", "\"a\\né€😀\\\"\\\\/\\u0008\""), ("\"\\ud83d x\"", "\"\u{FFFD} x\""), ("\"é\"", "\"é\"")
+            ("{\"a\":1,\"a\":2}", "{\"a\":2}"), ("1e400", "null"), ("123456789012", "123456789012"), ("1e20", "1e20"), ("-0.0", "0"), ("\"\\u001f\"", "\"\\u001f\"")
+        ] {
+            let p = compiled(host, "let f s = match Json.parse s with Ok j -> Json.write j | Error why -> why")?
+            assert p.call("f", [.Str(src.clone())], Limits {})?.text() == .Some(want.clone())
+        }
+        for (src, want) in [
+            ("", "it ends where there should be a value, at byte 0"), ("[1,]", "there should be a value, at byte 3"), ("[1 2]", "there should be `,` or `]`, at byte 3"), ("[1", "it ends where there should be `,` or `]`, at byte 2")
+            ("{a:1}", "there should be text in double quotes, at byte 1"), ("{\"a\" 1}", "there should be `:`, at byte 5"), ("{\"a\":1,}", "there should be text in double quotes, at byte 7"), ("01", "there should be nothing more, at byte 1")
+            ("-", "it ends where there should be a digit, at byte 1"), ("1.", "it ends where there should be a digit, at byte 2"), ("nul", "it ends where there should be a value, at byte 3"), ("\"a", "it ends where there should be a closing quote, at byte 2")
+            ("\"\\x\"", "there's no such escape, at byte 1"), ("\"\\u12\"", "there should be four hexadecimal digits, at byte 5"), ("\"a\nb\"", "a character like this has to be written as an escape, at byte 2"), ("+1", "there should be a value, at byte 0"), ("NaN", "there should be a value, at byte 0")
+        ] {
+            let p = compiled(host, "let f s = match Json.parse s with Ok _ -> \"fine\" | Error why -> why")?
+            assert p.call("f", [.Str(src.clone())], Limits {})?.text() == .Some(want.clone())
+        }
+        assert wrong("""
+Json.write (Json.Object (Map.of_list [("a", Json.List [Json.Null, Json.Bool true, Json.Number 1.5, Json.Text "x"])])) ==> "{"a":[null,true,1.5,"x"]}"
+Json.write (Json.List [Json.Number (1.0 / 0.0), Json.Number (0.0 / 0.0)]) ==> "[null,null]"
+Json.parse "\\"a\\"" |> Result.map (Json.get "a") ==> Ok(None)
+(match Json.parse "{\\"a\\": {\\"b\\": 7}}" with Ok j -> j |> Json.get "a" |> Option.bind (Json.get "b") | Error _ -> None) = Some (Json.Number 7.0) ==> true
+""") == ""
+        // Deep, long and many: an answer or a failure, and nothing else.
+        let read = "let f n = match Json.parse (Str.repeat n \"[\" + Str.repeat n \"]\") with Ok _ -> \"fine\" | Error why -> why\nlet x = "
+        assert run("${read}f 200") == "\"fine\"" && run("${read}f 202").contains("nested too deeply") && run("${read}f 100000").contains("nested too deeply")
+        assert run("let rec deep n = if n = 0 then Json.Null else Json.List [deep (n - 1)]\nlet x = Json.write (deep 1000)").contains("nested too deeply")
+        for limits in [Limits { max_steps: 20000 }, Limits { max_bytes: 300000 }] {
+            assert run_in(host, "let x = match Json.parse (\"[\" + Str.repeat 50000 \"1,\" + \"1]\") with Ok _ -> 1 | Error _ -> 2", limits).contains("too")
+        }
+        // The names of its cases are free for others.
+        assert run("type T = | Text of Int | Null\nlet x = [Text 1, Null]") == "[Text(1), Null]"
+        assert run("let x = Text 1").contains("no case `Text`")
+        assert run("let f j = match j with Json.Null -> 1\nlet x = 1").contains("`Json.Bool _`")
+        let other = Host.new()
+        assert other.module("Json", "type Json = | Mine of Int\nlet parse n = Mine n").len() == 0
+        assert run_in(other, "let x = Json.parse 1", Limits {}) == "Mine(1)"
+    }
+}
+
+test "any Json there is comes back the same" {
+    provide { heme.Natives.None } {
+        let p = compiled(Host.new(), "let same j = match Json.parse (Json.write j) with Ok k -> j = k | Error _ -> false\nlet read s = match Json.parse s with Ok j -> Json.write j | Error _ -> \"\"")?
+        let seed: u64 = 7
+        for _i in 0..300u64 {
+            let v = some_json(mut seed, 0)
+            assert p.call("same", [v], Limits {})?.bool() == .Some(true)
+        }
+        // Anything cut off or with something else in it is refused or read, but never more than that.
+        let src = "{\"a\\u00e9\":[1.5e3,\"x\\n\",null,{\"b\":true}],\"c\":-0.25}"
+        for i in 0..src.len() {
+            assert p.call("read", [.Str(src[0..i].clone())], Limits {})?.text() == .Some("")
+            for c in ["\"", "\\", "{", "]", ",", "0", "\n"] { let _ = p.call("read", [.Str("${src[0..i]}$c${src[i + 1..src.len()]}")], Limits {})? }
+        }
+    }
+}
+
+/// Made up from `seed`, which goes on.
+priv fn some_json(mut seed: u64, depth: u32) -> Value {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    let r = seed >> 33
+    let (name, held): (str, Vec<Value>) = match r % (if depth > 4 { 4 } else { 6 }) {
+        0 => ("Null", [])
+        1 => ("Bool", [.Bool(r % 7 < 3)])
+        2 => ("Number", [.Float((r.to_f64() - 1e9) / (if r % 5 == 0 { 1.0 } else { 1024.7 }))])
+        3 => ("Text", [.Str(["", "a\"b", "\\n\n\r\t", "é😀", "\u{1}\u{1f}", "/"][r / 8 % 6].clone())])
+        4 => {
+            let list: Vec<Value> = []
+            for _i in 0..r / 64 % 5 { list.push(some_json(mut seed, depth + 1)) }
+            ("List", [.List(move list)])
+        }
+        _ => {
+            let map: Vec<(str, Value)> = []
+            for i in 0..r / 64 % 5 { map.push((["", "k", "\"", "é", "k2"][i].clone(), some_json(mut seed, depth + 1))) }
+            ("Object", [.Map(move map)])
+        }
+    }
+    .Case { name, held: move held }
+}
+
 test "what's new for lists" {
     provide { heme.Natives.None } {
         assert wrong("""
