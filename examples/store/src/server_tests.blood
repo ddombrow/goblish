@@ -1,0 +1,114 @@
+namespace store
+
+/// Runs a server on a folder of its own, and what's to be done with it. Gives what's wrong.
+priv fn with_server(run: |mut Vec<str>, u16| -> ()) -> Vec<str>
+    needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError }
+{
+    let bad: Vec<str> = []
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let is_over = std.sync.Atomic.new(false)
+    scope {
+        let t = fork { serve_one(listener, is_over) }
+        run(mut bad, port)
+        is_over.store(true, .Release)
+        is(mut bad, std.tasks.Task.join_ok(move t), "")
+    }
+    bad
+}
+
+priv fn serve_one(listener: std.os.Fd, is_over: std.sync.Atomic<bool>) -> str needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    provide { std.sys.MemFs() } {
+        let e = open(Bounds { steps: 1000000 }) catch { why => return "$why" }
+        defer e.close()
+        serve(mut e, listener, is_over)
+    }
+}
+
+priv fn is<T: std.Eq + std.Show>(mut bad: Vec<str>, got: T, want: T) { if got != want { bad.push("$got, and not $want") } }
+
+/// Sends bytes and gives all that comes until the other side is done.
+priv fn raw(port: u16, bytes: [u8]) -> str needs { std.sys.Net } {
+    try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, bytes)?
+        std.sys.Net.shutdown_write(fd)?
+        let buf = std.bytes.Bytes.new()
+        while std.sys.Net.recv(fd, mut buf)? > 0 {}
+        std.text.from_utf8_lossy(buf.view_of())
+    } catch { std.sys.IoError { .. } => "no answer" }
+}
+
+priv fn text_in(v: redis.Value) -> str {
+    match v {
+        .Null => "nil"
+        .Int(n) => "$n"
+        .Bulk(b) => std.text.from_utf8_lossy(b)
+        .SimpleString(s) => s.clone()
+        .Array(all) => {
+            let out: Vec<str> = []
+            for one in all { out.push(text_in(one)) }
+            "[${std.text.join(out, " ")}]"
+        }
+        _ => "something else"
+    }
+}
+
+/// What Blood's own client makes of it.
+priv fn talk(mut bad: Vec<str>, port: u16) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    let c = redis.Client.connect(redis.Config { port, protocol: .Resp2, read_timeout_ms: 5000 }) catch { e => {
+        bad.push("$e")
+        return
+    } }
+    defer c.close()
+    try {
+        is(mut bad, c.ping()?, "PONG")
+        c.set("ann", "100")?
+        is(mut bad, c.get_str("ann")?, .Some("100"))
+        is(mut bad, c.get_str("nobody")?, .None)
+        is(mut bad, c.incr("n")?, 1)
+        is(mut bad, c.exists("n")?, true)
+        is(mut bad, c.del_many(["n", "m"])?, 1)
+        is(mut bad, text_in(c.cmd_strs(["SCRIPT.LOAD", "transfer", TRANSFER])?), "OK")
+        is(mut bad, text_in(c.cmd_strs(["CALL", "transfer", "ann", "bob", "30"])?), "[70 30]")
+        is(mut bad, match (try c.cmd_strs(["CALL", "transfer", "ann", "bob", "300"])) { .Ok(_) => "it went through", .Err(e) => if "$e".contains("too much") { "" } else { "$e" } }, "")
+        is(mut bad, "${c.get_str("ann")? ?? "nil"} ${c.get_str("bob")? ?? "nil"}", "70 30")
+        let page = c.scan(0, .Some("a*"), .Some(100))?
+        is(mut bad, std.text.join(page.keys, " "), "ann")
+        let big = "x".repeat(3000000)
+        c.set("big", big)?
+        is(mut bad, (c.get_str("big")? ?? "").len(), big.len())
+    } catch { e => bad.push("$e") }
+}
+
+test "Blood's redis client" {
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, tls.Disabled } {
+        let bad = with_server { mut bad, port => talk(mut bad, port) }?
+        assert std.text.join(bad, "\n") == ""
+    }
+}
+
+test "many commands at once, many clients at once, and what isn't Redis" {
+    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None } {
+        let bad = with_server { mut bad, port =>
+            is(mut bad, raw(port, b"PING\r\nSET a 1\r\n\r\nINCR a\r\nQUIT\r\nINCR a\r\n"), "+PONG\r\n+OK\r\n:2\r\n+OK\r\n")
+            is(mut bad, raw(port, b"GET a\r\n*1\r\n+x\r\nINCR a\r\n"), "$$1\r\n2\r\n-ERR Protocol error: expected '$$'\r\n")
+            is(mut bad, raw(port, b"POST / HTTP/1.1\r\nHost: x\r\n\r\nSET a evil\r\n"), "-ERR Protocol error: this isn't a web server\r\n")
+            // More than it does in one turn, and more than it sends before some has been read.
+            let load = std.bytes.of_str("SET big ${"x".repeat(60000)}\r\n")
+            for _i in 0..100 { load.push_bytes(b"GET big\r\n") }
+            for _i in 0..2000 { load.push_bytes(b"INCR n\r\n") }
+            let all = raw(port, load)
+            is(mut bad, (all.len() > 6000000, all.ends_with(":2000\r\n")), (true, true))
+            scope {
+                let tasks: Vec<std.tasks.Task<str, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<str, std.tasks.NoError>>()
+                for _i in 0..8 { tasks.push_linear(fork { raw(port, std.bytes.of_str("INCR all\r\n".repeat(500))) }) }
+                for t in move tasks { is(mut bad, std.text.split(std.tasks.Task.join_ok(move t), "\n").len(), 501) }
+            }
+            is(mut bad, raw(port, b"GET all\r\n"), "$$4\r\n4000\r\n")
+        }?
+        assert std.text.join(bad, "\n") == ""
+    }
+}

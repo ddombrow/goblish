@@ -1,0 +1,4 @@
+// What a script answers. `Fail` also takes back everything it has changed, as does anything that goes wrong in it.
+type Reply = Nil | Int of Int | Text of Str | Many of List<Reply> | Fail of Str
+
+let ok = Text "OK"

@@ -9,3 +9,4 @@ cd "$(dirname "$0")/.."
 (cd examples/web && ./blood test -k web.)
 (cd examples/server && ./blood lint && ./blood test -k server.)
 (cd examples/panel && ./blood lint && ./blood test -k panel.)
+(cd examples/store && ./blood lint && ./blood test -k store.)

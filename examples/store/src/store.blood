@@ -1,0 +1,134 @@
+/// The keys and values, on Blood's `kv`. What's changed is only in memory until `sync`, so that many changes cost one, and it can
+/// be taken back until then.
+namespace store
+
+/// The most that one scan gives, however many it asks for.
+priv const MAX_SCAN: u64 = 1000
+priv const MAX_SCAN_BYTES: u64 = 8388608
+
+pub struct Store {
+    priv db: kv.KvDb
+    /// What has changed since the last `sync`: the new value, or `None` for what was deleted.
+    priv changed: std.BTreeMap<Vec<u8>, Option<Vec<u8>>>
+    /// What was in `changed` before each change since `begin`, if anything.
+    priv before: Vec<(Vec<u8>, Option<Option<Vec<u8>>>)> = []
+    /// About how much has changed since the last `sync`, in bytes.
+    pub size: u64 = 0
+}
+
+pub fn Store.open(dir: str, durability: kv.Durability) -> Store needs { std.sys.Fs } fails { kv.Error } {
+    Store { db: kv.KvDb.open_with(dir, kv.Config { durability })?, changed: std.BTreeMap.new() }
+}
+
+/// What hasn't been synced is lost.
+pub fn Store.close(move s: Store) needs { std.sys.Fs } {
+    let Store { db, .. } = move s
+    kv.KvDb.close_quiet(move db)
+}
+
+pub fn Store.get(mut s: Store, key: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } fails { kv.Error } {
+    if s.changed.get_cloned(key.to_vec()) is .Some(now) { return move now }
+    s.db.get(key)?
+}
+
+pub fn Store.has(mut s: Store, key: [u8]) -> bool needs { std.sys.Fs } fails { kv.Error } {
+    if s.changed.get_cloned(key.to_vec()) is .Some(now) { return now is .Some(_) }
+    s.db.contains(key)?
+}
+
+pub fn Store.set(mut s: Store, key: [u8], value: [u8]) { s.change(key, .Some(value.to_vec())) }
+
+/// Whether it was there.
+pub fn Store.delete(mut s: Store, key: [u8]) -> bool needs { std.sys.Fs } fails { kv.Error } {
+    if !s.has(key)? { return false }
+    s.change(key, .None)
+    true
+}
+
+priv fn Store.change(mut s: Store, key: [u8], move value: Option<Vec<u8>>) {
+    s.size += key.len() + 100 + if value is .Some(v) { v.len() } else { 0 }
+    let old = s.changed.replace(key.to_vec(), move value)
+    s.before.push((key.to_vec(), move old))
+}
+
+/// From here on, changes can be taken back.
+pub fn Store.begin(mut s: Store) { s.before = [] }
+
+/// Takes back what was changed since `begin`.
+pub fn Store.take_back(mut s: Store) {
+    let before = std.mem.replace(mut s.before, [])
+    // From the last to the first, as a key can have been changed several times.
+    for i in 0..before.len() {
+        let (key, old) = before[before.len() - 1 - i].clone()
+        match move old {
+            .Some(value) => s.changed.insert(key.clone(), move value)
+            .None => { let _ = s.changed.remove(key) }
+        }
+    }
+}
+
+/// Puts all changes on the disk, or none. If that fails, nothing more can be changed.
+pub fn Store.sync(mut s: Store) needs { std.sys.Fs } fails { kv.Error } {
+    s.before = []
+    s.size = 0
+    if s.changed.is_empty() { return }
+    let batch = kv.WriteBatch.new()
+    for (key, value) in s.changed.entries_cloned() {
+        match value { .Some(v) => batch.put(key, v), .None => batch.delete(key) }
+    }
+    s.db.write_batch(batch)?
+    s.changed.clear()
+}
+
+/// Those that start with `prefix` and come after `after`, in order, at most `most`. Fewer if they're large, but at least one if
+/// there are any.
+pub fn Store.scan(s: Store, prefix: [u8], after: [u8], most: u64) -> Vec<(Vec<u8>, Vec<u8>)> needs { std.sys.Fs } fails { kv.Error } {
+    let room = std.num.min(most, MAX_SCAN)
+    let found = Found { room }
+    if room == 0 { return [] }
+    // The first key after `after` is the same with a 0 at the end.
+    let from = prefix.to_vec()
+    if after.len() > 0 {
+        let next = after.to_vec()
+        next.push(0)
+        if next > from { from = move next }
+    }
+    let to = end_of(prefix)
+    if to.len() > 0 && from >= to { return [] }
+    let news = s.changed.range_cloned(.Included(from.clone()), if to.len() > 0 { .Excluded(to.clone()) } else { .Unbounded })
+    let at = 0u64
+    let _ = s.db.scan_each_while(.Some(from.view_of()), if to.len() > 0 { .Some(to.view_of()) } else { .None }) { key, value =>
+        let k = key.to_vec()
+        while at < news.len() && news[at].0 < k && found.is_open() { found.add(news[at].0, news[at].1); at += 1 }
+        if at < news.len() && news[at].0 == k { found.add(news[at].0, news[at].1); at += 1 } else { found.add(k, .Some(value.to_vec())) }
+        found.is_open()
+    }?
+    while at < news.len() && found.is_open() { found.add(news[at].0, news[at].1); at += 1 }
+    found.list
+}
+
+priv struct Found { list: Vec<(Vec<u8>, Vec<u8>)> = [], room: u64, bytes: u64 = 0 }
+
+priv fn Found.is_open(f: Found) -> bool { f.list.len() < f.room && f.bytes < MAX_SCAN_BYTES }
+
+priv fn Found.add(mut f: Found, key: Vec<u8>, value: Option<Vec<u8>>) {
+    if !f.is_open() { return }
+    if value is .Some(v) {
+        f.bytes += key.len() + v.len()
+        f.list.push((key.clone(), v.clone()))
+    }
+}
+
+/// The first key after all that start with `prefix`, or nothing if there's none.
+priv fn end_of(prefix: [u8]) -> Vec<u8> {
+    let out = prefix.to_vec()
+    while out.len() > 0 {
+        let last = out[out.len() - 1]
+        if last < 255 {
+            out[out.len() - 1] = last + 1
+            return out
+        }
+        out.truncate(out.len() - 1)
+    }
+    out
+}

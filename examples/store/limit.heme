@@ -1,0 +1,17 @@
+// CALL limit ann 5 1000: whether ann may do something, at most 5 times in any 1000 milliseconds. Gives how many times are left, or
+// Nil if there are none.
+
+let run args = match args with
+    | [who, most, window] ->
+        match (Int.parse most, Int.parse window) with
+        | (Some most, Some window) ->
+            let now = Store.now ()
+            let key = $"limit:{who}"
+            let times = Store.get key |> Option.default "" |> Str.split " " |> List.filter_map Int.parse
+            let recent = times |> List.filter (fun t -> t > now - window)
+            if List.len recent >= most then Nil
+            else
+                Store.set key (now :: recent |> List.map (fun t -> $"{t}") |> Str.join " ")
+                Int (most - List.len recent - 1)
+        | _ -> Fail "CALL limit WHO TIMES MILLISECONDS"
+    | _ -> Fail "CALL limit WHO TIMES MILLISECONDS"

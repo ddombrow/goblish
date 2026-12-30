@@ -1,0 +1,179 @@
+/// Redis's protocol, version 2: what clients send, and how the answers are written.
+namespace store
+
+/// The most there can be in one command.
+pub const MAX_ARGS: u64 = 65536
+pub const MAX_ARG: u64 = 16777216
+pub const MAX_COMMAND: u64 = 67108864
+/// The most in a line: one that somebody has typed, or a number.
+priv const MAX_LINE: u64 = 65536
+priv const MAX_NUMBER: u64 = 32
+
+/// What's at the start of some bytes: a command and where the next one starts, the start of one, or something else.
+pub enum Read { Command { args: Vec<Vec<u8>>, next: u64 }, More, Bad(str) }
+
+/// Reads a command from `from` on. One without arguments, such as an empty line, is for nobody and gets no answer.
+pub fn read_command(bytes: [u8], from: u64) -> Read {
+    if from >= bytes.len() { return .More }
+    if bytes[from] != '*' { return read_typed(bytes, from) }
+    let (count, at) = match read_number(bytes, from + 1) { .Number { value, next } => (value, next), .More => return .More, .Bad => return .Bad("invalid multibulk length") }
+    if count > MAX_ARGS.to_i64() { return .Bad("invalid multibulk length") }
+    // First only where they are, as they may not all be there yet.
+    let places: Vec<(u64, u64)> = []
+    for _i in 0..std.num.max(count, 0).to_u64() {
+        if at >= bytes.len() { return .More }
+        if bytes[at] != '$' { return .Bad("expected '$$'") }
+        let (len, start) = match read_number(bytes, at + 1) { .Number { value, next } => (value, next), .More => return .More, .Bad => return .Bad("invalid bulk length") }
+        if len < 0 || len > MAX_ARG.to_i64() { return .Bad("invalid bulk length") }
+        let end = start + len.to_u64()
+        if end - from > MAX_COMMAND { return .Bad("too large a command") }
+        if bytes.len() < end + 2 { return .More }
+        if bytes[end] != '\r' || bytes[end + 1] != '\n' { return .Bad("expected the end of an argument") }
+        places.push((start, end))
+        at = end + 2
+    }
+    let args: Vec<Vec<u8>> = []
+    for (start, end) in places { args.push(bytes[start..end].to_vec()) }
+    .Command { args: move args, next: at }
+}
+
+@derive(Copy)
+priv enum Number { Number { value: i64, next: u64 }, More, Bad }
+
+/// A number and the end of its line.
+priv fn read_number(bytes: [u8], from: u64) -> Number {
+    let end = from
+    while end < bytes.len() && bytes[end] != '\r' {
+        end += 1
+        if end - from > MAX_NUMBER { return .Bad }
+    }
+    if end + 1 >= bytes.len() { return .More }
+    if bytes[end + 1] != '\n' { return .Bad }
+    let value = whole_number(bytes[from..end]) ?? return .Bad
+    .Number { value, next: end + 2 }
+}
+
+/// Digits, and maybe a `-`.
+pub fn whole_number(bytes: [u8]) -> Option<i64> {
+    let digits = if bytes.len() > 0 && bytes[0] == '-' { 1u64 } else { 0 }
+    if bytes.len() == digits { return .None }
+    for i in digits..bytes.len() { if bytes[i] < '0' || bytes[i] > '9' { return .None } }
+    try { .Some(std.num.parse_i64_bytes(bytes)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+/// A line with words, as somebody types it into `nc`.
+priv fn read_typed(bytes: [u8], from: u64) -> Read {
+    let end = from
+    while end < bytes.len() && bytes[end] != '\n' {
+        end += 1
+        if end - from > MAX_LINE { return .Bad("too big inline request") }
+    }
+    if end == bytes.len() { return .More }
+    let args: Vec<Vec<u8>> = []
+    let word: Vec<u8> = []
+    for i in from..end {
+        if bytes[i] == ' ' || bytes[i] == '\t' || bytes[i] == '\r' {
+            if word.len() > 0 { args.push(std.mem.replace(mut word, [])) }
+        } else { word.push(bytes[i]) }
+    }
+    if word.len() > 0 { args.push(word) }
+    // A page in a browser can make it send a request here, with lines that would be commands.
+    if args.len() > 0 && (is_word(args[0], "POST") || is_word(args[0], "HOST:")) { return .Bad("this isn't a web server") }
+    .Command { args: move args, next: end + 1 }
+}
+
+/// Whether it's this word, in small or large letters. `word` has large ones.
+pub fn is_word(bytes: [u8], word: str) -> bool {
+    if bytes.len() != word.len() { return false }
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if (if b >= 'a' && b <= 'z' { b - 32 } else { b }) != word.byte(i) { return false }
+    }
+    true
+}
+
+pub fn put_simple(mut out: Vec<u8>, text: str) { put_line(mut out, "+", text) }
+
+/// An error is one line.
+pub fn put_error(mut out: Vec<u8>, text: str) { put_line(mut out, "-", text) }
+
+priv fn put_line(mut out: Vec<u8>, kind: str, text: str) {
+    out.push_bytes(std.bytes.of_str(kind))
+    for b in std.bytes.of_str(text) { out.push(if b < 32 { ' ' } else { b }) }
+    out.push_bytes(b"\r\n")
+}
+
+pub fn put_int(mut out: Vec<u8>, n: i64) { out.push_bytes(std.bytes.of_str(":$n\r\n")) }
+
+pub fn put_nil(mut out: Vec<u8>) { out.push_bytes(b"$-1\r\n") }
+
+pub fn put_bulk(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_bytes(std.bytes.of_str("$$${bytes.len()}\r\n"))
+    out.push_bytes(bytes)
+    out.push_bytes(b"\r\n")
+}
+
+/// The start of a list: its items come after it.
+pub fn put_many(mut out: Vec<u8>, count: u64) { out.push_bytes(std.bytes.of_str("*$count\r\n")) }
+
+/// Whether `text` is like `pattern`, with `*`, `?`, `[a-z]`, `[^a]` and `\` as Redis has them.
+pub fn matches(pattern: [u8], text: [u8]) -> bool {
+    let (p, t) = (0u64, 0u64)
+    // Where the last `*` was and what it has taken so far. Only that one can need to take more, so this never takes long.
+    let star: Option<(u64, u64)> = .None
+    while t < text.len() {
+        if p < pattern.len() && pattern[p] == '*' {
+            p += 1
+            star = .Some((p, t))
+            continue
+        }
+        let after = match_one(pattern, p, text[t])
+        if after > 0 {
+            p = after
+            t += 1
+        } else if star is .Some((from, taken)) {
+            p = from
+            t = taken + 1
+            star = .Some((from, t))
+        } else { return false }
+    }
+    while p < pattern.len() && pattern[p] == '*' { p += 1 }
+    p == pattern.len()
+}
+
+/// Where the pattern goes on after one that stands for `b`, or 0 if it doesn't.
+priv fn match_one(pattern: [u8], from: u64, b: u8) -> u64 {
+    if from >= pattern.len() { return 0 }
+    let p = from
+    if pattern[p] == '?' { return p + 1 }
+    if pattern[p] != '[' {
+        if pattern[p] == '\\' && p + 1 < pattern.len() { p += 1 }
+        return if pattern[p] == b { p + 1 } else { 0 }
+    }
+    p += 1
+    let is_not = p < pattern.len() && pattern[p] == '^'
+    if is_not { p += 1 }
+    let is_in = false
+    while p < pattern.len() && pattern[p] != ']' {
+        if pattern[p] == '\\' && p + 1 < pattern.len() { p += 1 }
+        let (low, high) = (pattern[p], pattern[p])
+        if p + 2 < pattern.len() && pattern[p + 1] == '-' && pattern[p + 2] != ']' {
+            high = pattern[p + 2]
+            p += 2
+        }
+        if (b >= low && b <= high) || (b >= high && b <= low) { is_in = true }
+        p += 1
+    }
+    // One that never ends ends here.
+    if is_in == is_not { 0 } else { std.num.min(p + 1, pattern.len()) }
+}
+
+/// What everything that's like `pattern` starts with.
+pub fn sure_start(pattern: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in pattern {
+        if b == '*' || b == '?' || b == '[' || b == '\\' { break }
+        out.push(b)
+    }
+    out
+}

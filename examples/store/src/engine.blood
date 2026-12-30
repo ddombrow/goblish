@@ -1,0 +1,342 @@
+/// The commands. Everything happens on one thread, one command after the other, and a script is one command.
+namespace store
+
+/// What one script can do and hold. `moved` is for all that it reads and writes in the store, and each time counts as 100 bytes.
+@derive(Copy)
+pub struct Bounds { pub steps: u64 = 5000000, pub bytes: u64 = 67108864, pub moved: u64 = 67108864 }
+
+priv const EACH: u64 = 100
+/// Below what `kv` can have, with room for what's put before a key.
+priv const MAX_KEY: u64 = 60000
+/// So many scans can be going on. Starting another ends the oldest.
+priv const MAX_CURSORS: u64 = 10000
+
+/// In the store, a key has a letter before it that says whose it is.
+priv const KEYS: str = "k"
+priv const SCRIPTS: str = "s"
+
+/// `one` keeps what's at the top of the script, so that isn't worked out for each call.
+priv struct Script { name: str, one: heme.Instance }
+
+pub struct Engine {
+    pub store: Store
+    priv host: heme.Host
+    priv scripts: Vec<Script> = []
+    priv ids: Map<str, u64>
+    priv bounds: Bounds
+    /// The last key that each scan has given. Redis has a number for that.
+    priv cursors: std.BTreeMap<u64, Vec<u8>>
+    priv next_cursor: u64 = 1
+}
+
+/// `reply` is what `reply.heme` has.
+pub fn new_host(reply: str) -> Result<heme.Host, str> {
+    let host = heme.Host.new()
+    for d in host.module("Reply", reply) { return .Err(d.render("reply.heme", reply)) }
+    for (name, signature) in [
+        ("Store.get", "Str => Option<Str>")
+        ("Store.set", "Str -> Str => Unit")
+        ("Store.delete", "Str => Bool")
+        ("Store.scan", "Str -> Str -> Int => List<Str * Str>")
+        ("Store.now", "Unit => Int")
+    ] { host.effect(name, signature) catch { d => return .Err("$name: ${d.message}") } }
+    host.expect("run", "List<Str> => Reply") catch { d => return .Err(d.message.clone()) }
+    .Ok(move host)
+}
+
+/// Compiles the scripts that are in the store. One that can't be compiled any more, as with another version of Heme, is said and
+/// left where it is.
+pub fn Engine.new(move store: Store, move host: heme.Host, bounds: Bounds) -> Engine needs { std.sys.Fs, std.sys.Stdio } {
+    let e = Engine { store: move store, host: move host, ids: Map.new(), bounds, cursors: std.BTreeMap.new() }
+    let after: Vec<u8> = []
+    while true {
+        let some = e.store.scan(std.bytes.of_str(SCRIPTS), after, 100) catch { why => {
+            std.sys.Stdio.eprintln("store: the scripts can't be read: $why")
+            break
+        } }
+        if some.len() == 0 { break }
+        for (key, value) in some {
+            let name = std.text.from_utf8_lossy(key.view_of()[1..key.len()])
+            if e.use_script(name, std.text.from_utf8_lossy(value)) is .Some(why) { std.sys.Stdio.eprintln("store: $why") }
+            after = key.clone()
+        }
+    }
+    e
+}
+
+pub fn Engine.close(move e: Engine) needs { std.sys.Fs } {
+    let Engine { store, .. } = move e
+    store.close()
+}
+
+/// Compiles a script and has it in place of the old one, or says what's wrong with it.
+priv fn Engine.use_script(mut e: Engine, name: str, src: str) -> Option<str> {
+    let program = match e.host.compile(src) {
+        .Ok(p) => p.clone()
+        .Err(problems) => {
+            let d = problems[0]
+            return .Some("$name.heme:${d.span.line}:${d.span.col}: ${d.message}${if d.hint == "" { "" } else { " (${d.hint})" }}")
+        }
+    }
+    let one = program.start(heme.Limits { max_steps: e.bounds.steps, max_bytes: e.bounds.bytes }) catch { heme.RunError { fault, .. } => return .Some("$name.heme: ${fault.message}") }
+    let script = Script { name: name.clone(), one: move one }
+    if (try e.ids.get(name)) is .Ok(id) { e.scripts[id] = move script }
+    else {
+        let _ = e.ids.put(name.clone(), e.scripts.len())
+        e.scripts.push(move script)
+    }
+    .None
+}
+
+/// Does a command and writes its answer. What it has changed isn't on the disk before `store.sync()`, so the answer has to wait for
+/// that. It fails only if the store does, and then nothing more can be done.
+pub fn Engine.run(mut e: Engine, args: [Vec<u8>], mut out: Vec<u8>) needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+    if args.len() == 0 { return }
+    let name = args[0]
+    let given = args.len() - 1
+    if is_word(name, "PING") && given <= 1 { if given == 0 { put_simple(mut out, "PONG") } else { put_bulk(mut out, args[1]) } }
+    else if is_word(name, "GET") && given == 1 {
+        match e.store.get(stored(args[1]))? { .Some(value) => put_bulk(mut out, value), .None => put_nil(mut out) }
+    } else if is_word(name, "SET") && given >= 2 {
+        if given > 2 { put_error(mut out, "ERR only SET key value is there, without options") }
+        else if key_problem(args[1]) is .Some(why) { put_error(mut out, "ERR $why") }
+        else {
+            e.store.set(stored(args[1]), args[2])
+            put_simple(mut out, "OK")
+        }
+    } else if is_word(name, "DEL") && given >= 1 {
+        let gone = 0i64
+        for key in args[1..args.len()] { if e.store.delete(stored(key))? { gone += 1 } }
+        put_int(mut out, gone)
+    } else if is_word(name, "EXISTS") && given >= 1 {
+        let there = 0i64
+        for key in args[1..args.len()] { if e.store.has(stored(key))? { there += 1 } }
+        put_int(mut out, there)
+    } else if is_word(name, "INCR") && given == 1 { e.increase(args[1], mut out)? }
+    else if is_word(name, "SCAN") && given >= 1 { e.scan(args[1..args.len()], mut out)? }
+    else if is_word(name, "SCRIPT.LOAD") && given == 2 { e.load(args[1], args[2], mut out) }
+    else if is_word(name, "CALL") && given >= 1 { e.call(args[1], args[2..args.len()], mut out)? }
+    // Clients ask for this before anything else. `redis-cli` uses it for its hints.
+    else if is_word(name, "COMMAND") { put_many(mut out, 0) }
+    else if is_word(name, "HELLO") { put_error(mut out, "NOPROTO only version 2 of the protocol is there") }
+    else if is_known(name) { put_error(mut out, "ERR wrong number of arguments for '${shown(name)}'") }
+    else { put_error(mut out, "ERR unknown command '${shown(name)}'") }
+}
+
+priv fn is_known(name: [u8]) -> bool {
+    for word in ["PING", "GET", "SET", "DEL", "EXISTS", "INCR", "SCAN", "SCRIPT.LOAD", "CALL"] { if is_word(name, word) { return true } }
+    false
+}
+
+/// The start of it, for a message.
+priv fn shown(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), 64)]) }
+
+priv fn stored(key: [u8]) -> Vec<u8> {
+    let out = std.bytes.of_str(KEYS)
+    out.push_bytes(key)
+    out
+}
+
+priv fn key_problem(key: [u8]) -> Option<str> {
+    if key.len() == 0 { .Some("a key can't be empty") } else if key.len() > MAX_KEY { .Some("a key can't have more than $MAX_KEY bytes") } else { .None }
+}
+
+priv fn Engine.increase(mut e: Engine, key: [u8], mut out: Vec<u8>) needs { std.sys.Fs } fails { kv.Error } {
+    if key_problem(key) is .Some(why) {
+        put_error(mut out, "ERR $why")
+        return
+    }
+    let now = match e.store.get(stored(key))? { .Some(value) => whole_number(value), .None => Option.Some(0i64) }
+    let n = now ?? {
+        put_error(mut out, "ERR value is not an integer or out of range")
+        return
+    }
+    if n == std.i64.MAX {
+        put_error(mut out, "ERR increment or decrement would overflow")
+        return
+    }
+    e.store.set(stored(key), std.bytes.of_str("${n + 1}"))
+    put_int(mut out, n + 1)
+}
+
+/// `SCAN cursor [MATCH pattern] [COUNT count]`
+priv fn Engine.scan(mut e: Engine, args: [Vec<u8>], mut out: Vec<u8>) needs { std.sys.Fs } fails { kv.Error } {
+    let pattern = b"*".to_vec()
+    let count = 10i64
+    let i = 1u64
+    while i < args.len() {
+        if i + 1 < args.len() && is_word(args[i], "MATCH") { pattern = args[i + 1].clone() }
+        else if i + 1 < args.len() && is_word(args[i], "COUNT") { count = whole_number(args[i + 1]) ?? 0 }
+        else { count = 0 }
+        if count < 1 {
+            put_error(mut out, "ERR syntax error")
+            return
+        }
+        i += 2
+    }
+    let cursor = whole_number(args[0]) ?? -1
+    let after: Vec<u8> = []
+    if cursor != 0 {
+        after = e.cursors.remove(std.num.max(cursor, 0).to_u64()) ?? {
+            put_error(mut out, "ERR invalid cursor")
+            return
+        }
+    }
+    let found = e.store.scan(stored(sure_start(pattern)), after, count.to_u64())?
+    let next = 0u64
+    if found.len() > 0 {
+        // There may be nothing after these, but then the next one says so.
+        next = e.next_cursor
+        e.next_cursor += 1
+        e.cursors.insert(next, found[found.len() - 1].0.clone())
+        if e.cursors.len() > MAX_CURSORS { let _ = e.cursors.pop_first() }
+    }
+    let keys: Vec<Vec<u8>> = []
+    for (key, _) in found {
+        let own = key.view_of()[1..key.len()]
+        if matches(pattern, own) { keys.push(own.to_vec()) }
+    }
+    put_many(mut out, 2)
+    put_bulk(mut out, std.bytes.of_str("$next"))
+    put_many(mut out, keys.len())
+    for key in keys { put_bulk(mut out, key) }
+}
+
+/// Keeps a script, if there's nothing wrong with it.
+priv fn Engine.load(mut e: Engine, name: [u8], src: [u8], mut out: Vec<u8>) {
+    let text = std.text.from_utf8_lossy(name)
+    let is_ok = text != "" && text.len() <= 100
+    for b in name { if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.' || b == ':') { is_ok = false } }
+    if !is_ok {
+        put_error(mut out, "ERR the name of a script has letters, digits and _-.:")
+        return
+    }
+    let script = std.bytes.to_str(src) catch { std.Malformed { .. } => {
+        put_error(mut out, "ERR this isn't text in UTF-8")
+        return
+    } }
+    if e.use_script(text, script) is .Some(why) {
+        put_error(mut out, "ERR $why")
+        return
+    }
+    e.store.set(std.bytes.of_str("$SCRIPTS$text"), src)
+    put_simple(mut out, "OK")
+}
+
+/// Runs a script. All that it has changed is there after it, or nothing.
+priv fn Engine.call(mut e: Engine, name: [u8], args: [Vec<u8>], mut out: Vec<u8>) needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+    let id = e.ids.get(std.text.from_utf8_lossy(name)) ?? {
+        put_error(mut out, "ERR there's no script '${shown(name)}'")
+        return
+    }
+    let given: Vec<heme.Value> = []
+    for arg in args {
+        given.push(.Str(std.bytes.to_str(arg) catch { std.Malformed { .. } => {
+            put_error(mut out, "ERR arguments for a script have to be text in UTF-8")
+            return
+        } }))
+    }
+    // It doesn't change while a script runs.
+    let work = Work { now: std.sys.Clock.wall().ns / 1000000, left: e.bounds.moved }
+    e.store.begin()
+    let title = e.scripts[id].name.clone()
+    let why = ""
+    // The store can fail as well, and that ends everything.
+    let broken: Option<kv.Error> = .None
+    try {
+        let step = e.scripts[id].one.begin("run", [.List(move given)])?
+        while step is .Asks { new, .. } {
+            match (try e.store.answer(new[0], mut work)) {
+                .Ok(value) => step = e.scripts[id].one.resume(new[0].id, value)?
+                .Err(fault) => { broken = .Some(fault); break }
+            }
+        }
+        if step is .Done(a) {
+            for line in a.logs { std.sys.Stdio.eprintln("$title: $line") }
+            if failure(a.value) is .Some(text) { why = text.clone() } else { put_value(mut out, a.value) }
+        }
+    } catch {
+        heme.RunError { fault, span, logs, .. } => {
+            for line in logs { std.sys.Stdio.eprintln("$title: $line") }
+            why = "$title.heme${if span is .Some(s) { ":${s.line}" } else { "" }}: ${fault.message}"
+        }
+    }
+    if broken is .Some(fault) { fail fault }
+    if why != "" {
+        e.store.take_back()
+        put_error(mut out, "ERR $why")
+    }
+}
+
+/// What a script can still read and write, and what time it is for it.
+@derive(Copy)
+priv struct Work { now: i64, left: u64 }
+
+priv fn Work.take(mut w: Work, bytes: u64) -> bool {
+    if w.left < EACH + bytes {
+        w.left = 0
+        return false
+    }
+    w.left -= EACH + bytes
+    true
+}
+
+/// Does what a script asks for. An `.Err` ends the script.
+priv fn Store.answer(mut s: Store, ask: heme.Ask, mut work: Work) -> Result<heme.Value, str> needs { std.sys.Fs } fails { kv.Error } {
+    let too_much = "this reads or writes too much for one script"
+    if !work.take(0) { return .Err(too_much) }
+    if ask.name == "Store.now" { return .Ok(.Int(work.now)) }
+    let first = text_of(ask.args, 0)
+    if ask.name == "Store.scan" {
+        let most = if ask.args[2] is .Int(n) { std.num.max(n, 0).to_u64() } else { 0 }
+        let after = text_of(ask.args, 1)
+        let list: Vec<heme.Value> = []
+        let from: Vec<u8> = if after == "" { [] } else { stored(std.bytes.of_str(after)) }
+        for (key, value) in s.scan(stored(std.bytes.of_str(first)), from, most)? {
+            if !work.take(key.len() + value.len()) { return .Err(too_much) }
+            let k = std.bytes.to_str(key.view_of()[1..key.len()]) catch { std.Malformed { .. } => return .Err("there's a key that isn't text in UTF-8") }
+            let v = std.bytes.to_str(value.view_of()) catch { std.Malformed { .. } => return .Err("what's in `$k` isn't text in UTF-8") }
+            list.push(.Tuple([.Str(k.clone()), .Str(v.clone())]))
+        }
+        return .Ok(.List(move list))
+    }
+    if key_problem(std.bytes.of_str(first)) is .Some(why) { return .Err(why) }
+    let key = stored(std.bytes.of_str(first))
+    if ask.name == "Store.get" {
+        let value = s.get(key)? ?? return .Ok(.Case { name: "None", held: [] })
+        if !work.take(value.len()) { return .Err(too_much) }
+        let text = std.bytes.to_str(value.view_of()) catch { std.Malformed { .. } => return .Err("what's in `$first` isn't text in UTF-8") }
+        return .Ok(.Case { name: "Some", held: [.Str(text.clone())] })
+    }
+    if ask.name == "Store.delete" { return .Ok(.Bool(s.delete(key)?)) }
+    let value = text_of(ask.args, 1)
+    if value.len() > MAX_ARG { return .Err("a value can't have more than $MAX_ARG bytes") }
+    if !work.take(key.len() + value.len()) { return .Err(too_much) }
+    s.set(key, std.bytes.of_str(value))
+    .Ok(.Unit)
+}
+
+priv fn text_of(args: [heme.Value], i: u64) -> str { if i < args.len() && args[i] is .Str(s) { s.clone() } else { "" } }
+
+/// What a `Fail` says, wherever it is in the answer.
+priv fn failure(v: heme.Value) -> Option<str> {
+    if v is .Case { name, held } && held.len() == 1 {
+        if name == "Fail" { return .Some(if text_of(held, 0) == "" { "the script has failed" } else { text_of(held, 0) }) }
+        if held[0] is .List(all) { for one in all { if failure(one) is .Some(why) { return .Some(why.clone()) } } }
+    }
+    .None
+}
+
+priv fn put_value(mut out: Vec<u8>, v: heme.Value) {
+    if v is .Case { held, .. } && held.len() == 1 {
+        match held[0] {
+            .Int(n) => put_int(mut out, n)
+            .Str(s) => put_bulk(mut out, std.bytes.of_str(s))
+            .List(all) => {
+                put_many(mut out, all.len())
+                for one in all { put_value(mut out, one) }
+            }
+            _ => put_nil(mut out)
+        }
+    } else { put_nil(mut out) }
+}

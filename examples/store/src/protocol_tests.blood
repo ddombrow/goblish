@@ -1,0 +1,56 @@
+namespace store
+
+priv fn words(r: Read) -> str {
+    match r {
+        .More => "more"
+        .Bad(why) => "bad: $why"
+        .Command { args, next } => {
+            let out: Vec<str> = []
+            for a in args { out.push(std.text.from_utf8_lossy(a)) }
+            "$next ${std.text.join(out, "|")}"
+        }
+    }
+}
+
+test "commands as clients send them" {
+    let get = b"*2\r\n$3\r\nGET\r\n$4\r\na\r\nb\r\n"
+    assert words(read_command(get, 0)) == "${get.len()} GET|a\r\nb"
+    // Wherever it's cut, the rest is waited for.
+    for n in 0..get.len() { assert words(read_command(get[0..n], 0)) == "more" }
+    assert words(read_command(b"*0\r\n", 0)) == "4 "
+    assert words(read_command(b"*-1\r\n", 0)) == "5 "
+    assert words(read_command(b"  set a  b\r\nget a\n", 0)) == "12 set|a|b"
+    assert words(read_command(b"  set a  b\r\nget a\n", 12)) == "18 get|a"
+    assert words(read_command(b"\r\n", 0)) == "2 "
+}
+
+test "what isn't a command" {
+    for text in [
+        "*x\r\n", "*65537\r\n", "*99999999999999999999\r\n", "*1\rx", "*1\r\n:3\r\n", "*1\r\n$$-1\r\n", "*1\r\n$$99999999\r\n",
+        "*1\r\n$$1\r\nabc", "*11111111111111111111111111111111111", "POST / HTTP/1.1\r\n", "Host: localhost\r\n",
+    ] { assert words(read_command(std.bytes.of_str(text), 0)).starts_with("bad: ") }
+    assert words(read_command(std.bytes.of_str("a".repeat(70000)), 0)).starts_with("bad: ")
+}
+
+test "patterns" {
+    for (pattern, yes, no) in [
+        ("*", "", "")
+        ("a*c", "ac abc abbc aXcc", "a ab bac")
+        ("a?c", "abc acc", "ac abbc")
+        ("h[ae]llo", "hello hallo", "hillo hllo")
+        ("h[^e]llo", "hallo", "hello hllo")
+        ("h[a-b]llo", "hallo hbllo", "hcllo")
+        ("h[b-a]llo", "hallo hbllo", "hcllo")
+        ("*a*b", "ab xaxb aab abab", "ba aba")
+        ("a\\*b", "a*b", "ab axb")
+        ("[ab", "a b", "c [ab")
+    ] {
+        // Those that are like it, and there's no word that `*` isn't for.
+        let found: Vec<str> = []
+        for word in std.text.split("$yes $no", " ") { if word != "" && matches(std.bytes.of_str(pattern), std.bytes.of_str(word)) { found.push(word.clone()) } }
+        assert "$pattern: ${std.text.join(found, " ")}" == "$pattern: $yes"
+    }
+    assert sure_start(b"user:*") == b"user:".to_vec()
+    // It never takes long.
+    assert !matches(std.bytes.of_str("${"a*".repeat(50)}b"), std.bytes.of_str("a".repeat(20000)))
+}

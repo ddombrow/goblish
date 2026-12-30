@@ -1,0 +1,176 @@
+/// The connections, all on the same thread as the commands.
+namespace store
+
+/// How many can be connected, how much one can be sent before it has to read some, and how many commands of one are done before
+/// others have their turn.
+priv const MAX_CONNS: u64 = 1000
+priv const MAX_UNSENT: u64 = 1048576
+priv const TURN: u64 = 256
+priv const READ: u64 = 65536
+/// Once so much has changed, it goes to the disk before the next command.
+priv const MAX_CHANGED: u64 = 16777216
+priv const TICK_NS: u64 = 100000000
+priv const LISTENER: u64 = 0
+
+priv struct Conn {
+    fd: std.os.Fd
+    id: u64
+    /// What has come, and how much of it is done.
+    got: std.bytes.Bytes
+    done: u64 = 0
+    /// What there's to send, once what it says is on the disk.
+    out: Vec<u8> = []
+    is_open: bool = true
+    /// Nothing more comes, so it's closed once everything is done and sent.
+    is_ending: bool = false
+    /// There can be more commands in `got`.
+    is_more: bool = false
+    /// It's registered for writing, and not for reading.
+    is_writing: bool = false
+}
+
+/// Serves until `is_over`, or until something is wrong, and says what. What clients got an answer for is on the disk.
+pub fn serve(mut e: Engine, listener: std.os.Fd, is_over: std.sync.Atomic<bool>) -> str
+    needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio }
+{
+    match (try serve_all(mut e, listener, is_over)) {
+        .Ok(broken) => if broken is .Some(fault) { "the store: $fault" } else { "" }
+        .Err(fault) => "$fault"
+    }
+}
+
+priv fn serve_all(mut e: Engine, listener: std.os.Fd, is_over: std.sync.Atomic<bool>) -> Option<kv.Error>
+    needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError }
+{
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    let conns: Vec<Conn> = Vec.new_linear<Conn>()
+    defer { for c in move conns { close(move c) } }
+    std.sys.Net.set_nonblocking(listener, true)?
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    let next = LISTENER + 1
+    let is_more = false
+    while !is_over.load(.Acquire) {
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(if is_more { 0 } else { TICK_NS }))?
+        let ready: Set<u64> = Set.new()
+        for event in events { let _ = ready.insert(event.token.raw) }
+        if ready.contains(LISTENER) { accept_all(mut poller, listener, mut conns, mut next) }
+        // First everything is done, then it's put on the disk at once, and only then it's answered.
+        for i in 0..conns.len_linear() {
+            if ready.contains(conns[i].id) { conns[i].receive() }
+            if (try conns[i].work(mut e)) is .Err(fault) { return .Some(fault) }
+        }
+        if (try e.store.sync()) is .Err(fault) { return .Some(fault) }
+        is_more = false
+        let i = 0u64
+        while i < conns.len_linear() {
+            conns[i].send()
+            if conns[i].is_open { conns[i].watch(mut poller) }
+            if conns[i].is_open {
+                // One that has too much to read goes on when it has read some.
+                if conns[i].is_more && conns[i].out.len() < MAX_UNSENT { is_more = true }
+                i += 1
+                continue
+            }
+            let gone = conns.swap_remove(i) ?? break
+            // Closing it does the same.
+            let _was_there = (try std.sys.Poll.deregister_fd(mut poller, gone.fd.borrow())) is .Ok(_)
+            close(move gone)
+        }
+    }
+    .None
+}
+
+priv fn close(move c: Conn) needs { std.sys.Net } {
+    let Conn { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn accept_all(mut poller: std.sys.Poller, listener: std.os.Fd, mut conns: Vec<Conn>, mut next: u64) needs { std.sys.Net, std.sys.Poll } {
+    while true {
+        // It fails when there's nobody left.
+        let fd = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => return }
+        if conns.len_linear() >= MAX_CONNS {
+            // It's closed either way.
+            let _was_told = (try std.sys.Net.send(fd, "-ERR max number of clients reached\r\n")) is .Ok(_)
+            std.sys.Net.close_quiet(move fd)
+            continue
+        }
+        if (try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: next }, std.sys.Interest.of(.Readable))) is .Err(_) {
+            std.sys.Net.close_quiet(move fd)
+            continue
+        }
+        conns.push_linear(Conn { fd: move fd, id: next, got: std.bytes.Bytes.new() })
+        next += 1
+    }
+}
+
+priv fn Conn.receive(mut c: Conn) needs { std.sys.Net } {
+    // One that doesn't read what it gets isn't read from either.
+    if !c.is_open || c.is_ending || c.out.len() >= MAX_UNSENT || c.is_more { return }
+    let n = std.sys.Net.recv_upto(c.fd, mut c.got, READ) catch { std.sys.IoError { kind, .. } => {
+        if kind != .WouldBlock { c.is_open = false }
+        return
+    } }
+    // What it has sent before that is still done and answered.
+    if n == 0 { c.is_ending = true }
+}
+
+/// Does the commands that are there, but not too many at once.
+priv fn Conn.work(mut c: Conn, mut e: Engine) needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+    c.is_more = false
+    if !c.is_open { return }
+    let count = 0u64
+    while c.done < c.got.len() {
+        if count == TURN || c.out.len() >= MAX_UNSENT {
+            c.is_more = true
+            break
+        }
+        match read_command(c.got.view_of(), c.done) {
+            .More => break
+            .Bad(why) => {
+                put_error(mut c.out, "ERR Protocol error: $why")
+                c.is_ending = true
+                c.done = c.got.len()
+                break
+            }
+            .Command { args, next } => {
+                c.done = next
+                count += 1
+                if args.len() > 0 && is_word(args[0], "QUIT") {
+                    put_simple(mut c.out, "OK")
+                    c.is_ending = true
+                    c.done = c.got.len()
+                    break
+                }
+                e.run(args, mut c.out)?
+                if e.store.size >= MAX_CHANGED { e.store.sync()? }
+            }
+        }
+    }
+    if c.done == c.got.len() { c.got.clear() } else if c.done >= READ { c.got.consume(c.done) } else { return }
+    c.done = 0
+}
+
+/// Sends what the connection takes.
+priv fn Conn.send(mut c: Conn) needs { std.sys.Net } {
+    if !c.is_open { return }
+    let sent = 0u64
+    while sent < c.out.len() {
+        let n = std.sys.Net.send_vectored2(c.fd, c.out.view_of()[sent..c.out.len()], b"") catch { std.sys.IoError { kind, .. } => {
+            if kind != .WouldBlock { c.is_open = false }
+            break
+        } }
+        sent += n
+    }
+    c.out = if sent == c.out.len() { [] } else if sent == 0 { return } else { c.out.view_of()[sent..c.out.len()].to_vec() }
+    if c.is_ending && !c.is_more && c.out.len() == 0 { c.is_open = false }
+}
+
+priv fn Conn.watch(mut c: Conn, mut poller: std.sys.Poller) needs { std.sys.Poll } {
+    let is_writing = c.out.len() > 0
+    if is_writing == c.is_writing { return }
+    c.is_writing = is_writing
+    if (try std.sys.Poll.modify_fd(mut poller, c.fd.borrow(), std.sys.Token { raw: c.id }, std.sys.Interest.of(if is_writing { .Writable } else { .Readable }))) is .Err(_) { c.is_open = false }
+}

@@ -1,0 +1,273 @@
+namespace store
+
+/// A store with the scripts of this folder, and one engine after the other on it.
+priv fn open(bounds: Bounds) -> Engine needs { std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+    let host = match new_host(REPLY) { .Ok(h) => h.clone(), .Err(why) => { std.sys.Stdio.eprintln(why); heme.Host.new() } }
+    Engine.new(Store.open("db", .Stable)?, move host, bounds)
+}
+
+/// The start of `reply.heme`, which a test below compares.
+priv const REPLY: str = "type Reply = Nil | Int of Int | Text of Str | Many of List<Reply> | Fail of Str\n\nlet ok = Text \"OK\"\n"
+
+/// Does a command and gives the answer, with `|` for the ends of lines.
+priv fn Engine.say(mut e: Engine, words: [str]) -> str needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+    let args: Vec<Vec<u8>> = []
+    for w in words { args.push(std.bytes.of_str(w)) }
+    let out: Vec<u8> = []
+    e.run(args, mut out)?
+    std.text.replace(std.text.strip_suffix(std.text.from_utf8_lossy(out), "\r\n") ?? "", "\r\n", "|")
+}
+
+priv const TRANSFER: str = """
+let balance name = Store.get name |> Option.bind Int.parse |> Option.default 0
+
+let add name amount =
+    let left = balance name + amount
+    Store.set name $"{left}"
+    left
+
+let run args = match args with
+    | [from, to, text] ->
+        let amount = Int.parse text |> Option.default 0
+        let left = add from (-amount)
+        let _ = add to amount
+        if left < 0 then Fail "too much" else Many [Int left, Int (balance to)]
+    | _ -> Fail "CALL transfer FROM TO AMOUNT"
+"""
+
+test "commands" {
+    provide { std.sys.MemFs(), std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        let e = open(Bounds {})?
+        defer e.close()
+        assert e.say(["ping"])? == "+PONG"
+        assert e.say(["PING", "hi"])? == "$$2|hi"
+        assert e.say(["GET", "a"])? == "$$-1"
+        assert e.say(["SET", "a", "1"])? == "+OK"
+        assert e.say(["set", "b", ""])? == "+OK"
+        assert e.say(["GET", "a"])? == "$$1|1"
+        assert e.say(["GET", "b"])? == "$$0|"
+        assert e.say(["EXISTS", "a", "b", "c", "a"])? == ":3"
+        assert e.say(["INCR", "a"])? == ":2"
+        assert e.say(["INCR", "new"])? == ":1"
+        assert e.say(["INCR", "b"])? == "-ERR value is not an integer or out of range"
+        assert e.say(["SET", "a", "9223372036854775807"])? == "+OK"
+        assert e.say(["INCR", "a"])? == "-ERR increment or decrement would overflow"
+        e.store.sync()?
+        assert e.say(["DEL", "a", "c", "a"])? == ":1"
+        assert e.say(["EXISTS", "a"])? == ":0"
+        assert e.say(["SET", "", "1"])? == "-ERR a key can't be empty"
+        assert e.say(["SET", "k".repeat(60001), "1"])? == "-ERR a key can't have more than 60000 bytes"
+        assert e.say(["SET", "a", "1", "EX", "5"])? == "-ERR only SET key value is there, without options"
+        assert e.say(["GET"])? == "-ERR wrong number of arguments for 'GET'"
+        assert e.say(["FLUSH\nALL"])? == "-ERR unknown command 'FLUSH ALL'"
+        assert e.say(["HELLO", "3"])?.starts_with("-NOPROTO")
+    }
+}
+
+test "what's there after a script, and after starting again" {
+    provide { std.sys.MemFs(), std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        {
+            let e = open(Bounds {})?
+            defer e.close()
+            assert e.say(["CALL", "transfer", "a", "b", "1"])? == "-ERR there's no script 'transfer'"
+            assert e.say(["SCRIPT.LOAD", "transfer", TRANSFER])? == "+OK"
+            assert e.say(["SET", "ann", "100"])? == "+OK"
+            assert e.say(["CALL", "transfer", "ann", "bob", "30"])? == "*2|:70|:30"
+            // Nothing of this one stays, neither in memory nor on the disk.
+            assert e.say(["CALL", "transfer", "ann", "bob", "71"])? == "-ERR too much"
+            assert e.say(["CALL", "transfer", "new", "bob", "1"])? == "-ERR too much"
+            assert e.say(["GET", "ann"])? == "$$2|70"
+            assert e.say(["GET", "bob"])? == "$$2|30"
+            assert e.say(["EXISTS", "new"])? == ":0"
+            // One that's wrong isn't taken, and the old one stays.
+            assert e.say(["SCRIPT.LOAD", "transfer", "let run args = Int \"x\""])?.starts_with("-ERR transfer.heme:1:")
+            assert e.say(["SCRIPT.LOAD", "other", "let run (n: Int) = Nil"])?.starts_with("-ERR other.heme:")
+            assert e.say(["SCRIPT.LOAD", "a b", "let run _ = Nil"])? == "-ERR the name of a script has letters, digits and _-.:"
+            assert e.say(["CALL", "other"])? == "-ERR there's no script 'other'"
+            assert e.say(["CALL", "transfer", "ann", "bob", "1"])? == "*2|:69|:31"
+            e.store.sync()?
+            // Not synced, so it's lost.
+            assert e.say(["SET", "bob", "5"])? == "+OK"
+        }
+        let e = open(Bounds {})?
+        defer e.close()
+        assert e.say(["CALL", "transfer", "ann", "bob", "1"])? == "*2|:68|:32"
+    }
+}
+
+test "scripts that fail, take too long or want too much leave nothing" {
+    provide { std.sys.MemFs(), std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        let e = open(Bounds { steps: 5000000, bytes: 4000000, moved: 1000000 })?
+        defer e.close()
+        let first = "let run _ =\n    Store.set \"a\" \"new\"\n    let _ = Store.delete \"b\"\n    Store.set \"c\" \"new\"\n    Store.set \"a\" \"newer\"\n"
+        assert e.say(["SET", "a", "old"])? == "+OK"
+        assert e.say(["SET", "b", "old"])? == "+OK"
+        for (rest, why) in [
+            ("    Int (1 / (Str.len \"\"))", "divi")
+            ("    let rec go n = go (n + 1)\n    go 0", "too long")
+            ("    let rec more (s: Str) = Str.len s + more (s + s)\n    Int (more \"abcd\")", "memory")
+            ("    let rec go n =\n        Store.set \"d\" \"x\"\n        go (n + 1)\n    go 0", "too much for one script")
+            ("    let rec go s =\n        Store.set $\"e{Str.len s}\" s\n        go (s + s)\n    go \"abcd\"", "too much for one script")
+            ("    let _ = Store.get \"\"\n    Nil", "can't be empty")
+            ("    Many [Int 1, Many [Fail \"no\"]]", "no")
+            ("    Fail \"\"", "the script has failed")
+        ] {
+            assert e.say(["SCRIPT.LOAD", "x", "$first$rest"])? == "+OK"
+            let said = e.say(["CALL", "x"])?
+            assert if said.starts_with("-ERR ") && said.contains(why) { why } else { said } == why
+            assert e.say(["GET", "a"])? == "$$3|old"
+            assert e.say(["GET", "b"])? == "$$3|old"
+            // The last key, so that only these two are there.
+            assert e.say(["SCAN", "0", "COUNT", "100"])?.ends_with("|*2|$$1|a|$$1|b")
+        }
+        // And it can be used again.
+        assert e.say(["SCRIPT.LOAD", "x", "$first    Many [Text (Store.get \"a\" |> Option.default \"\"), Nil]"])? == "+OK"
+        assert e.say(["CALL", "x"])? == "*2|$$5|newer|$$-1"
+        assert e.say(["EXISTS", "a", "b", "c"])? == ":2"
+    }
+}
+
+test "what isn't text is for clients, and not for scripts" {
+    provide { std.sys.MemFs(), std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        let e = open(Bounds {})?
+        defer e.close()
+        let out: Vec<u8> = []
+        e.run([b"SET".to_vec(), b"a".to_vec(), [255u8, 0, 13, 10]], mut out)?
+        e.run([b"GET".to_vec(), b"a".to_vec()], mut out)?
+        let want = b"+OK\r\n$4\r\n".to_vec()
+        want.push_bytes([255u8, 0, 13, 10])
+        want.push_bytes(b"\r\n")
+        assert out == want
+        assert e.say(["SCRIPT.LOAD", "x", "let run _ = Text (Store.get \"a\" |> Option.default \"-\")"])? == "+OK"
+        assert e.say(["CALL", "x"])? == "-ERR x.heme:1: what's in `a` isn't text in UTF-8"
+        out = []
+        e.run([b"CALL".to_vec(), b"x".to_vec(), [255u8]], mut out)?
+        assert std.text.from_utf8_lossy(out).contains("have to be text")
+    }
+}
+
+test "SCAN gives each key once" {
+    provide { std.sys.MemFs(), std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        let e = open(Bounds {})?
+        defer e.close()
+        for i in 0..50 {
+            assert e.say(["SET", "user:$i", "x"])? == "+OK"
+            assert e.say(["SET", "page:$i", "x"])? == "+OK"
+            if i == 25 { e.store.sync()? }
+        }
+        let cursor = "0"
+        let seen: Set<str> = Set.new()
+        while true {
+            let parts = std.text.split(e.say(["SCAN", cursor, "MATCH", "user:*[02468]", "COUNT", "7"])?, "|")
+            for i in 0..parts.len() { if parts[i].starts_with("user:") { assert seen.insert(parts[i].clone()) } }
+            cursor = parts[2].clone()
+            if cursor == "0" { break }
+        }
+        assert seen.len() == 25
+        assert e.say(["SCAN", "77"])? == "-ERR invalid cursor"
+        assert e.say(["SCAN", "0", "COUNT", "0"])? == "-ERR syntax error"
+        assert e.say(["SCAN", "0", "LIKE", "x"])? == "-ERR syntax error"
+    }
+}
+
+/// The store against a simple one: all the keys and values in a list.
+test "the store does what a simple one does" (seed: u64) {
+    provide { std.sys.MemFs() } {
+        let rng = seed
+        let s = Store.open("db", .Async)?
+        defer s.close()
+        let model: std.BTreeMap<str, str> = std.BTreeMap.new()
+        let before = model.clone()
+        s.begin()
+        for turn in 0..300u64 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let r = rng >> 33
+            let key = "${["a", "ab", "b", "ba"][r % 4]}${r / 4 % 6}"
+            match r / 32 % 12 {
+                0 => { s.take_back(); s.begin(); model = before.clone() }
+                1 => { s.begin(); before = model.clone() }
+                2 => { s.sync()?; s.begin(); before = model.clone() }
+                3 | 4 | 5 => { assert s.delete(std.bytes.of_str(key))? == (model.remove(key) is .Some(_)) }
+                6 => {
+                    let prefix = ["", "a", "ab", "b", "c"][r / 512 % 5]
+                    let after = if r / 4096 % 2 == 0 { "" } else { key }
+                    let most = r / 8192 % 20
+                    let want: Vec<str> = []
+                    for (k, v) in model.entries_cloned() { if k.starts_with(prefix) && k > after && want.len() < most { want.push("$k=$v") } }
+                    let got: Vec<str> = []
+                    for (k, v) in s.scan(std.bytes.of_str(prefix), std.bytes.of_str(after), most)? { got.push("${std.text.from_utf8_lossy(k)}=${std.text.from_utf8_lossy(v)}") }
+                    assert got == want
+                }
+                _ => { s.set(std.bytes.of_str(key), std.bytes.of_str("$turn")); model.insert(key.clone(), "$turn") }
+            }
+            assert s.get(std.bytes.of_str(key))?.is_some() == model.contains(key)
+        }
+    }
+}
+
+/// As if the computer had stopped while it was writing: whatever part of the last file is there, each script is there completely or
+/// not at all, and what was synced before it is too.
+test "a store that was cut off" {
+    provide { std.sys.MemFs(), std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        let states: Vec<str> = []
+        {
+            let e = open(Bounds {})?
+            defer e.close()
+            assert e.say(["SCRIPT.LOAD", "transfer", TRANSFER])? == "+OK"
+            assert e.say(["SET", "ann", "1000"])? == "+OK"
+            assert e.say(["SET", "bob", "0"])? == "+OK"
+            e.store.sync()?
+            states.push("1000 0")
+            for i in 1..30i64 {
+                assert e.say(["CALL", "transfer", "ann", "bob", "$i"])?.starts_with("*2")
+                e.store.sync()?
+                states.push("${text_at(mut e, "ann")?} ${text_at(mut e, "bob")?}")
+            }
+        }
+        let log = ""
+        for f in std.sys.Fs.list("db")? { if f.name.ends_with(".log") { log = f.name.clone() } }
+        let whole = std.sys.Fs.read("db/$log")?
+        let (last, seen) = (0u64, 0u64)
+        // The first 32 bytes are on the disk before `kv` uses a file.
+        for cut in 3..whole.len() / 13 + 1 {
+            let dir = "cut$cut"
+            std.sys.Fs.make_dir_all(dir)?
+            for f in std.sys.Fs.list("db")? { std.sys.Fs.write("$dir/${f.name}", if f.name == log { whole.view_of()[0..cut * 13].to_vec() } else { std.sys.Fs.read("db/${f.name}")? })? }
+            let s = Store.open(dir, .Stable)?
+            defer s.close()
+            let now = "${std.text.from_utf8_lossy(s.get(b"kann")? ?? [])} ${std.text.from_utf8_lossy(s.get(b"kbob")? ?? [])}"
+            // Before the first ones were written there's nothing at all.
+            if now == " " { assert seen == 0; continue }
+            let at = states.len()
+            for i in 0..states.len() { if states[i] == now { at = i } }
+            assert at < states.len() && at >= last
+            if at != last || seen == 0 { seen += 1 }
+            last = at
+        }
+        assert seen > 25
+    }
+}
+
+priv fn text_at(mut e: Engine, key: str) -> str needs { std.sys.Fs } fails { kv.Error } { std.text.from_utf8_lossy(e.store.get(stored(std.bytes.of_str(key)))? ?? []) }
+
+test "the scripts of this folder" {
+    let files: Vec<(str, str)> = []
+    provide { std.sys.SystemFs, std.sys.SystemStdio } {
+        assert std.sys.Fs.read_text("reply.heme")?.ends_with(REPLY)
+        for name in ["transfer", "limit", "richest"] { files.push((name.clone(), std.sys.Fs.read_text("$name.heme")?)) }
+    }
+    provide { std.sys.MemFs(), std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        let e = open(Bounds {})?
+        defer e.close()
+        for f in files { assert e.say(["SCRIPT.LOAD", f.0.clone(), f.1.clone()])? == "+OK" }
+        assert e.say(["SET", "account:ann", "100"])? == "+OK"
+        assert e.say(["CALL", "transfer", "ann", "bob", "30"])? == "*2|:70|:30"
+        assert e.say(["CALL", "transfer", "ann", "bob", "100"])? == "-ERR ann has only 70"
+        assert e.say(["CALL", "transfer", "ann", "bob", "x"])? == "-ERR x isn't an amount"
+        for left in ["2", "1", "0"] { assert e.say(["CALL", "limit", "ann", "3", "60000"])? == ":$left" }
+        assert e.say(["CALL", "limit", "ann", "3", "60000"])? == "$$-1"
+        assert e.say(["CALL", "limit", "ann", "3", "-1"])? == ":2"
+        for i in 0..1200u64 { assert e.say(["SET", "account:x$i", "$i"])? == "+OK" }
+        assert e.say(["CALL", "richest", "2"])? == "*2|*2|$$5|x1199|:1199|*2|$$5|x1198|:1198"
+    }
+}

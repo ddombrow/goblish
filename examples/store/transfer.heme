@@ -1,0 +1,19 @@
+// CALL transfer ann bob 30: moves money, or nothing at all.
+
+let balance name = Store.get $"account:{name}" |> Option.bind Int.parse |> Option.default 0
+
+let add name amount =
+    let left = balance name + amount
+    Store.set $"account:{name}" $"{left}"
+    left
+
+let run args = match args with
+    | [from, to, text] ->
+        match Int.parse text with
+        | Some amount when amount > 0 ->
+            // Taken first and looked at then: if it's too much, that's taken back too.
+            let left = add from (-amount)
+            let _ = add to amount
+            if left < 0 then Fail $"{from} has only {left + amount}" else Many [Int left, Int (balance to)]
+        | _ -> Fail $"{text} isn't an amount"
+    | _ -> Fail "CALL transfer FROM TO AMOUNT"

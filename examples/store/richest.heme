@@ -1,0 +1,16 @@
+// CALL richest 3: the three accounts with the most in them, from all there are.
+
+// A few hundred at a time, as `Store.scan` gives those after a key.
+let rec all after found = match Store.scan "account:" after 500 with
+    | [] -> found
+    | some ->
+        let (last, _) = some |> List.last |> Option.default ("", "")
+        all last (found @ (some |> List.map (fun (key, value) -> (Str.drop 8 key, Int.parse value |> Option.default 0))))
+
+let run args =
+    let most = args |> List.first |> Option.bind Int.parse |> Option.default 10
+    all "" []
+    |> List.sort_by (fun (_, amount) -> -amount)
+    |> List.take most
+    |> List.map (fun (name, amount) -> Many [Text name, Int amount])
+    |> Many
