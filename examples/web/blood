@@ -13,7 +13,11 @@ cp -R "$root/heme/src" "$root/heme/package.blood" "$stage/heme/"
 cp -R "$here/src" "$here/package.blood" "$here"/*.heme "$stage/"
 cp "$here/stage.blood" "$stage/workspace.blood"
 cd "$stage"
-if [ -e "$here/package.lock" ]; then cp "$here/package.lock" .; else
+if [ -e "$here/package.lock" ]; then
+    cp "$here/package.lock" .
+    # Downloads what's in there, unless it's there already.
+    "$root/blood" pkg fetch >/dev/null
+else
     "$root/blood" pkg lock
     cp package.lock "$here/"
 fi
