@@ -29,8 +29,6 @@ pub enum Val {
     Float(f64)
     Str { at: u32, len: u32 }
     Bytes { at: u32, len: u32 }
-    /// What the host knows by this number. Which kind it is follows from its type.
-    Handle(u64)
     /// `len` values from `from` on. `block` is the one they're in if it can have room next to them, or `NO_BLOCK`.
     List { block: u32, from: u32, len: u32 }
     /// A tuple, record or case, with its parts from `at` on.
@@ -44,6 +42,8 @@ pub enum Val {
     Maker(u16)
     /// A function at `at`, and after it the `count` arguments it has been given so far.
     Partial { at: u32, count: u32 }
+    /// What the host knows by this number. Which kind it is follows from its type.
+    Handle(u64)
 }
 
 pub const NO_BLOCK: u32 = 4294967295
