@@ -212,7 +212,7 @@ test "the cache does what a simple one does" (seed: u64) {
         let key = "k${pick(mut x, 12)}"
         let what = pick(mut x, 4)
         let text = "a".repeat(pick(mut x, 300))
-        // No two end at the same time, so it's clear which one goes first.
+        // Some are over at once. Of the others, no two end at the same time, so it's clear which one goes first.
         let ends = now + pick(mut x, 60)
         while true {
             let is_taken = false
@@ -226,7 +226,7 @@ test "the cache does what a simple one does" (seed: u64) {
         let old: Option<str> = .None
         for m in model { if m.0 == key { old = .Some(m.1.clone()) } }
         if what < 2 { assert c.get(key, now) == old; continue }
-        if what == 2 { assert c.add(key, text, ends, now) == (old is .None) } else { c.set(key, text, ends, now) }
+        if what == 2 { assert c.add(key, text, ends, now) == (old is .None && ends > now) } else { c.set(key, text, ends, now) }
         if what == 2 && old is .Some(_) { continue }
         for i in 0..model.len() { if model[i].0 == key { let _ = model.remove(i) ?? break; break } }
         if ends <= now { continue }
@@ -242,6 +242,7 @@ test "the cache does what a simple one does" (seed: u64) {
         }
         model.push((key.clone(), text.clone(), ends))
     }
+    assert !c.add("big", "a".repeat(3000), now + 1000, now)
     assert c.used <= 2000 && c.places.len() == model.len()
 }
 

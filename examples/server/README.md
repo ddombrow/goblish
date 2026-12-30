@@ -25,7 +25,7 @@ let handle request =
 
 - `Http.get upstream path` and `Http.post upstream path body`. Upstreams are named when the server is started, and a script can't
   reach anything else. `self` is the server itself.
-- `Cache.get key`, `Cache.set ms key text`, and `Cache.add ms key text`, which says whether there was none yet: at most one of
+- `Cache.get key`, `Cache.set ms key text`, and `Cache.add ms key text`, which says whether it was put there: at most one of
   the requests that come at the same time gets `true`. The cache is for all requests.
 - `Log.info text`, and `Task` with all it has, such as `Task.both` and `Task.sleep`.
 - What `web.heme` has can be used as `Web.x`.

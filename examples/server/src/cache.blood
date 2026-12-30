@@ -42,12 +42,13 @@ pub fn Cache.set(mut c: Cache, key: str, text: str, ends: u64, now: u64) {
     c.used += size
 }
 
-/// Like `set`, but not if there's one already. Says whether there was none.
+/// Like `set`, but not if there's one already. Says whether it's there now because of this, so it's false for
+/// what isn't kept at all.
 pub fn Cache.add(mut c: Cache, key: str, text: str, ends: u64, now: u64) -> bool {
     c.expire(now)
     if c.places.contains(key) { return false }
     c.set(key, text, ends, now)
-    true
+    c.places.contains(key)
 }
 
 priv fn Cache.expire(mut c: Cache, now: u64) { while c.ends.pop_due(now) is .Some(at) { c.drop(at) } }

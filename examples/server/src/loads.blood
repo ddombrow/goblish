@@ -134,6 +134,7 @@ priv fn drop_load(move old: Option<Load>) {
 priv fn Loads.take(mut l: Loads, slot: u32) -> Option<Load> {
     if slot.to_u64() >= l.loads.len_linear() { return .None }
     let load = std.mem.replace<Option<Load>>(mut l.loads[slot], .None)
+    l.bytes[slot] = []
     if load is .Some(one) { let _ = l.places.remove((one.fetch.call, one.fetch.id)) }
     load
 }
@@ -156,7 +157,6 @@ priv fn Loads.settle(mut l: Loads, slot: u32, mode: http.ClientReactorCore.Close
     let load = l.take(slot) ?? return
     let Load { gen: _, fetch, status: _, headers: _, body } = move load
     if move body is .Some(b) { l.close(move b, mode) }
-    l.bytes[slot] = []
     l.end(fetch, move value)
 }
 
