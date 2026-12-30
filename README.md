@@ -273,7 +273,8 @@ Much is the same as in F#. This isn't:
 | `[1, 2, 3]` and `{ x = 1, y = 2 }` | With `,` and not `;`, or each on its own line. `[1..3]` is as in F# |
 | `let mut x = 1` | `let mutable x = 1` is the same thing. Unlike in F#, a function inside can't use `x` |
 | `fun x -> x` | `fn x -> x` is the same thing. `fun \| A -> 1 \| B -> 2` works like `function` |
-| `else if` | There's no `elif`, and no `let … in` on one line |
+| `else if` | `elif` is the same thing |
+| `let x = 1` | Always on a line of its own: there's no `let … in` |
 | `List<Int>`, `Str`, `List.sort_by` | Types start with a capital letter, and other names are in snake case |
 | `Str.len "é"` is 2 | Lengths and places in a `Str` are in bytes. `Str.split ""` gives the characters |
 | `'a'` is 97 | There's no type for a character |

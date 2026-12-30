@@ -197,8 +197,7 @@ priv fn Lexer.next(mut l: Lexer) {
         if span.col == 1 && (word == "let" || word == "type") { l.holes = [] }
         if word.len() <= 8 && key_of(word) is .Some(key) { return l.push(.Key(key), span, spaced) }
         if word == "elif" {
-            l.complain(span, "there's no `elif`", "write `else if`")
-            // To go on as if it were that.
+            // It's only another way to write `else if`.
             l.push(.Key(.Else), span, spaced)
             return l.push(.Key(.If), span, spaced)
         }
