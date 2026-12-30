@@ -1,7 +1,7 @@
 /// Runs what waits in Heme with Blood's tasks.
 Package {
     name: "heme_tasks"
-    version: "0.1.0"
+    version: "0.1.1"
     src: "src"
     caps: [.Clock, .Scheduler]
     deps: [Dep { name: "heme" }]
