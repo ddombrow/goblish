@@ -230,8 +230,8 @@ tools/get-blood.sh                                 # the Blood compiler for this
 
 ## Several files
 
-A file is a module for the others: what `user_pages.heme` defines is `UserPages.x` for them. There's no `import`, as the names that
-are used say which files are needed. `heme run` and `heme check` look for them next to the script.
+A file is a module for the others: after `import UserPages`, what `user_pages.heme` defines is `UserPages.x`. `heme run` and
+`heme check` look for these files next to the script.
 
 ```fsharp
 // shapes.heme
@@ -239,14 +239,17 @@ type Shape = | Dot | Circle of Float
 let area s = match s with Dot -> 0.0 | Circle r -> r * r * Float.pi
 
 // main.heme
+import Shapes
+
 let main args = Float.format 2 (Shapes.area (Circle 2.0))
 ```
 
-Types, cases and fields can be used without the `Shapes.` once a file mentions `Shapes` somewhere. What it doesn't mention it doesn't
-see, so a file always means the same, whatever else there is. Files can't need each other in a circle.
+Types, cases and fields can also be used without the `Shapes.`. A file only sees those it imports itself, so it always means the
+same, whatever else there is. Files can't import each other in a circle. What Heme and the host have, such as `List`, is always there
+and isn't imported. An import is a name and not a path, so where files are is up to the host, and not up to a script.
 
-A program gives them to `host.compile_all([("Shapes", shapes)], main)`, and only those that are needed are compiled. It can find out
-with `heme.needs(src)` which modules a script mentions, and with `heme.file_of(module)` what their files are called. A `Problem` says
+A program gives them to `host.compile_all([("Shapes", shapes)], main)`, and only those that are imported are compiled. It can find
+out with `heme.imports(src)` which modules a script imports, and with `heme.file_of(module)` what their files are called. A `Problem` says
 in which file it is, and so does `RunError.file`.
 
 ## Handles
@@ -313,6 +316,7 @@ Much is the same as in F#. This isn't:
 | `let mut x = 1` | `let mutable x = 1` is the same thing. Unlike in F#, a function inside can't use `x` |
 | `fun x -> x` | `fn x -> x` is the same thing. `fun \| A -> 1 \| B -> 2` works like `function` |
 | `else if` | `elif` is the same thing |
+| `import Shapes` | For `#load "shapes.fsx"`. There's no `open`: functions always need the `Shapes.` |
 | `let x = 1` | Always on a line of its own: there's no `let … in` |
 | `List<Int>`, `Str`, `List.sort_by` | Types start with a capital letter, and other names are in snake case |
 | `Str.len "é"` is 2 | Lengths and places in a `Str` are in bytes. `Str.split ""` gives the characters |

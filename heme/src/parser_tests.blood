@@ -302,6 +302,7 @@ test "ranges, functions of cases, and operators as functions" {
     assert one("(+)") == "(fun the left side the right side -> (the left side + the right side))"
     assert one("(- 1)") == "-1"
     for (src, hint) in [
+        ("let x = 1\nimport A", "above the definitions"), ("import a", "such as `import Shapes`"), ("import", "such as `import Shapes`"), ("import A.B", ""), ("import A B", ""), ("open Shapes\nlet x = 1", "write `import Shapes`"), ("#load \"shapes.fsx\"\nlet x = 1", "write `import Shapes`"), ("let import = 1", "")
         ("let x = [1..2..5]", "goes up by 1"), ("let x = \"a\" ^ \"b\"", "`+`")
     ] {
         let problems = parse(src).problems

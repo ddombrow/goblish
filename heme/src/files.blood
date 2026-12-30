@@ -1,7 +1,7 @@
 /// Scripts of several files. A file is a module for the others: what `user_pages.heme` defines is `UserPages.x` for them.
 ///
-/// Nothing has to be imported, as the names that are used say which files are needed. A file only sees those it mentions, so it
-/// means the same whatever else there is.
+/// A file only sees those it imports, so it means the same whatever else there is. An `import` has the name of a module and no path:
+/// where files are is up to the host.
 namespace heme
 
 /// Something that's wrong, and the module of the file it's in, or nothing for the script itself.
@@ -10,21 +10,14 @@ pub struct Problem { pub file: str, pub what: heme.syntax.Diagnostic }
 priv struct Need { name: str, span: heme.syntax.Span }
 
 priv fn needs_of(src: str) -> Vec<Need> {
-    let l = heme.syntax.lex(src)
+    let s = heme.syntax.parse(src).script
     let out: Vec<Need> = []
-    let is_there: Vec<bool> = Vec.filled(l.names.len(), false)
-    for i in 1..l.tokens.len() {
-        if !(l.tokens[i].kind is .Sym(.Dot)) { continue }
-        let .Upper(n) = l.tokens[i - 1].kind else { continue }
-        if is_there[n] { continue }
-        is_there[n] = true
-        out.push(Need { name: l.names[n].clone(), span: l.tokens[i - 1].span })
-    }
+    for i in s.imports { out.push(Need { name: s.names[i.name].clone(), span: i.span }) }
     out
 }
 
-/// The modules that a script mentions, such as `Str`, whether or not they're there. So a host can find the files it needs.
-pub fn needs(src: str) -> Vec<str> {
+/// The modules that a script imports, so that a host can find their files.
+pub fn imports(src: str) -> Vec<str> {
     let out: Vec<str> = []
     for n in needs_of(src) { out.push(n.name.clone()) }
     out
@@ -55,7 +48,7 @@ priv fn is_module_name(name: str) -> bool {
 }
 
 /// Makes a script of several files ready to run, or says what's wrong with it. `files` are the others, each with the name of its
-/// module. Only those that are needed are looked at.
+/// module. Only those that are imported are looked at.
 pub fn Host.compile_all(h: Host, files: [(str, str)], main: str) -> Result<Program, Vec<Problem>> {
     let ids: Map<str, u64> = Map.new()
     for i in 0..files.len() {
@@ -72,6 +65,7 @@ pub fn Host.compile_all(h: Host, files: [(str, str)], main: str) -> Result<Progr
     let k = h.clone()
     let then = k.env.names()
     k.code.own = k.code.ins.len()
+    for (name, _) in files { k.env.files.push(name.clone()) }
     let wanted: Vec<Vec<Need>> = []
     for _i in 0..files.len() + 1 { wanted.push([]) }
     let next: Vec<u64> = Vec.filled(files.len() + 1, 0)
@@ -96,7 +90,7 @@ pub fn Host.compile_all(h: Host, files: [(str, str)], main: str) -> Result<Progr
                     if is_in { round.push("`${files[p].0}`, ") }
                 }
                 let message = if to == at { "this is `${n.name}` itself" } else { "these files need each other: $round`${n.name}`" }
-                let hint = if to == at { "leave out the `${n.name}.`" } else { "put what several of them need in a file of its own" }
+                let hint = if to == at { "leave out this import" } else { "put what several of them need in a file of its own" }
                 return .Err([Problem { file: name, what: heme.syntax.Diagnostic { message, hint, span: n.span } }])
             }
             if !is_begun[to] { path.push(to) }

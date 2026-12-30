@@ -92,7 +92,12 @@ pub struct TypeDef { pub name: u32, pub span: Span, pub params: Vec<u32>, pub is
 /// At the top level of a script: a type, or a `let`.
 pub enum Item { Type(TypeDef), Let { is_rec: bool, bindings: Vec<Binding> } }
 
+/// `import Shapes`
+@derive(Copy)
+pub struct Import { pub name: u32, pub span: Span }
+
 pub struct Script {
+    pub imports: Vec<Import> = []
     pub names: Vec<str>
     pub strings: Vec<str>
     pub exprs: Vec<Expr>

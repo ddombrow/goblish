@@ -54,7 +54,7 @@ pub fn parse(src: str) -> Parsed {
             Stop {} => {
                 // On to the next definition.
                 if p.at == start && !(p.raw().kind is .End) { p.at += 1 }
-                while !(p.raw().kind is .End) && !(p.raw().first && p.raw().span.col == 1 && p.raw().kind is .Key(.Let | .Type)) { p.at += 1 }
+                while !(p.raw().kind is .End) && !(p.raw().first && p.raw().span.col == 1 && p.raw().kind is .Key(.Let | .Type | .Import)) { p.at += 1 }
             }
         }
     }
@@ -142,7 +142,7 @@ priv fn key_text(k: Key) -> str {
     match k {
         .Let => "let", .Rec => "rec", .Mut => "mut", .And => "and", .Fun => "fun", .Function => "function", .If => "if", .Then => "then", .Else => "else"
         .Match => "match", .With => "with", .When => "when", .Type => "type", .Of => "of", .True => "true", .False => "false"
-        .While => "while", .Do => "do", .For => "for", .In => "in"
+        .While => "while", .Do => "do", .For => "for", .In => "in", .Import => "import"
     }
 }
 
@@ -286,7 +286,12 @@ priv fn Parser.item(mut p: Parser) fails { Stop } {
         p.complain(t.span, "this line is indented, but isn't part of anything", "start definitions in the first column")
         fail Stop {}
     }
-    if p.take_key(.Type) { p.type_def()? } else if p.at_key(.Let) {
+    if p.take_key(.Type) { p.type_def()? } else if p.take_key(.Import) {
+        let .Upper(name) = p.peek() else { p.expected<()>("the name of a module", "such as `import Shapes` for `shapes.heme`")?; return }
+        if p.out.items.len() > 0 { p.complain(t.span, "imports go first", "move this above the definitions") }
+        p.out.imports.push(Import { name, span: p.raw().span })
+        p.at += 1
+    } else if p.at_key(.Let) {
         let from = p.raw().span
         let s = p.let_stmt()?
         match s {
@@ -299,7 +304,10 @@ priv fn Parser.item(mut p: Parser) fails { Stop } {
             }
             _ => {}
         }
-    } else { p.expected<()>("`let` or `type`", "a script is a list of definitions")? }
+    } else {
+        let is_open = if p.peek() is .Lower(n) { p.out.names[n] == "open" } else { false }
+        p.expected<()>("`let` or `type`", if is_open { "to use another file, write `import Shapes`" } else { "a script is a list of definitions" })?
+    }
     if !(p.peek() is .End) { p.expected<()>("the end of this definition", "")? }
 }
 

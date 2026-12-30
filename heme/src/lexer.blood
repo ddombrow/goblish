@@ -10,7 +10,7 @@ pub struct Span { pub from: u32, pub to: u32, pub line: u32, pub col: u32 }
 pub struct Diagnostic { pub message: str, pub hint: str = "", pub span: Span }
 
 @derive(Copy, Eq, Show)
-pub enum Key { Let, Rec, Mut, And, Fun, Function, If, Then, Else, Match, With, When, Type, Of, True, False, While, Do, For, In }
+pub enum Key { Let, Rec, Mut, And, Fun, Function, If, Then, Else, Match, With, When, Type, Of, True, False, While, Do, For, In, Import }
 
 @derive(Copy, Eq, Show)
 pub enum Sym {
@@ -134,6 +134,7 @@ priv fn key_of(word: str) -> Option<Key> {
         "with" => .Some(.With)
         "when" => .Some(.When)
         "type" => .Some(.Type)
+        "import" => .Some(.Import)
         "of" => .Some(.Of)
         "true" => .Some(.True)
         "false" => .Some(.False)
@@ -293,7 +294,7 @@ priv fn Lexer.symbol(mut l: Lexer, spaced: bool) {
         "!=" => "write `<>` for not equal"
         "!" => "write `not x`"
         ";" => "put things on lines of their own, or `,` between them"
-        "#" => "comments start with `//`"
+        "#" => if l.src[l.at..l.src.len()].starts_with("load") { "to use another file, write `import Shapes`" } else { "comments start with `//`" }
         "^" => "write `+` to join two texts"
         _ => ""
     }

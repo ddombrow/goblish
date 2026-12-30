@@ -9,7 +9,7 @@
 ///     let main args = ...
 ///     let main args input = ...
 ///
-/// It can use the files next to it: `Users.x` is `x` in `users.heme`.
+/// It can use the files next to it: after `import Users`, `Users.x` is `x` in `users.heme`.
 namespace heme_cli
 
 @derive(cli.Command)
@@ -72,16 +72,16 @@ priv fn Script.source_of(s: Script, module: str) -> str {
 /// Reads all of it, or says why that's not possible.
 priv fn load(host: heme.Host, path: str) -> Option<Script> needs { std.sys.Fs, std.sys.Stdio } {
     let s = Script { path: path.clone(), src: source(path) ?? return .None }
-    let todo = heme.needs(s.src)
+    let todo = heme.imports(s.src)
     let seen: Vec<str> = []
     while todo.len() > 0 {
         let name = todo.pop() ?? break
         if seen.contains(name) { continue }
         seen.push(name.clone())
-        // Heme's own come first. If there's no file either, that's said where it's used.
+        // If it's one of Heme's own, or there's no file, that's said where it's imported.
         if host.has_module(name) || !(std.sys.Fs.exists(s.path_of(name)) ?? true) { continue }
         let src = source(s.path_of(name)) ?? return .None
-        for n in heme.needs(src) { todo.push(n.clone()) }
+        for n in heme.imports(src) { todo.push(n.clone()) }
         s.files.push((name, src))
     }
     .Some(s)

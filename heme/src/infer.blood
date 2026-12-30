@@ -109,6 +109,12 @@ priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> C
     }
     // Without all definitions, most of what could be said would be wrong.
     if c.out.problems.len() == 0 {
+        for i in s.imports {
+            let name = s.names[i.name].clone()
+            if c.out.env.imported.contains(name) { continue }
+            if c.out.env.modules.contains(name) { c.complain(i.span, "`$name` isn't a file: it's always there", "leave out this import") }
+            else { c.complain(i.span, "there's no file for `$name`", "it would be called `${heme.file_of(name)}`") }
+        }
         c.types(s)
         for (name, ty) in wanted {
             // The last one with this name is the one that counts.
@@ -779,7 +785,7 @@ priv fn Checker.variable(mut c: Checker, s: heme.syntax.Script, e: u32, name: he
     if name.module == NONE { c.unknown(s, span, name.name) } else {
         let module = s.names[name.module].clone()
         let own = s.names[name.name].clone()
-        if !c.out.env.modules.contains(module) { c.complain(span, "there's no module `$module`", closest(module, c.out.env.modules)) } else {
+        if !c.out.env.modules.contains(module) { c.complain(span, "there's no module `$module`", c.out.env.module_hint(module)) } else {
             let known: Vec<str> = []
             for v in c.out.env.values { if v.name.starts_with("$module.") { known.push(v.name[module.len() + 1..v.name.len()].clone()) } }
             let hint = match own {
@@ -822,11 +828,15 @@ priv fn Checker.case_called(mut c: Checker, s: heme.syntax.Script, span: heme.sy
     let text = s.text_of(name)
     let ids: Vec<Case> = c.out.env.case_ids.get_cloned(text) ?? []
     if ids.len() == 0 {
+        if name.module != NONE {
+            let missing = c.out.env.module_hint(s.names[name.module])
+            if missing != "" { return c.complain_none(span, "there's no case `$text`", missing) }
+        }
         let known: Vec<str> = []
         for t in c.out.env.types { if t.shape == .Union { for p in t.parts {
             known.push(p.name.clone())
             // Such as one of `Json`, or of a file that isn't mentioned here.
-            if p.name == text && t.module != "" { return c.complain_none(span, "there's no case `$text`", "`${t.module}` has one: write `${t.module}.$text`") }
+            if p.name == text && t.module != "" { return c.complain_none(span, "there's no case `$text`", if c.out.env.modules.contains(t.module) { "`${t.module}` has one: write `${t.module}.$text`" } else { "it's in `${t.module}`: write `import ${t.module}` at the top" }) }
         } } }
         c.complain(span, "there's no case `$text`", if c.out.env.type_ids.contains(text) { "`$text` is a type; a record is made with `{ field = value }`" } else { closest(text, known) })
         return .None
