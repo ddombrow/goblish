@@ -70,3 +70,11 @@ test "a call that waits keeps its lines until it's done" {
         assert (try one.resume(new[0].id, .Err("no"))).err() is .Some(e) && e.logs == ["a: 3"]
     }
 }
+
+test "cases of Json are shown as they're written" {
+    provide { heme.Natives.None } {
+        let p = compiled(Host.new(), "let x = Debug.show [Json.Null, Json.List [Json.Number 1.0, Json.Null], Json.Text \"a\"]\nlet y = Debug.show (Some (Json.Bool true), Some Json.Null)")?
+        assert p.call("x", [], Limits {})?.text() == .Some("[Json.Null, Json.List [Json.Number 1.0, Json.Null], Json.Text \"a\"]")
+        assert p.call("y", [], Limits {})?.text() == .Some("(Some (Json.Bool true), Some Json.Null)")
+    }
+}

@@ -32,7 +32,8 @@ pub enum Layout {
     Tuple(Vec<u32>)
     Record { name: str, fields: Vec<(str, u32)> }
     /// `heme.check.NONE` for a case that holds nothing.
-    Union { name: str, cases: Vec<(str, u32)> }
+    /// `prefix` is what a script has to write before its cases.
+    Union { name: str, prefix: str, cases: Vec<(str, u32)> }
     /// These can't cross over: a function, something of any type, and a type that's too large to write down.
     Fun, Any, TooLarge
 }
@@ -143,7 +144,7 @@ priv fn Layouts.named(mut l: Layouts, mut env: heme.check.Env, con: u32, args: V
         }
         parts.push((p.name.clone(), part))
     }
-    l.list[id] = if info.shape == .Record { .Record { name: info.name.clone(), fields: move parts } } else { .Union { name: info.name.clone(), cases: move parts } }
+    l.list[id] = if info.shape == .Record { .Record { name: info.name.clone(), fields: move parts } } else { .Union { name: info.name.clone(), prefix: if con == heme.check.JSON { "Json." } else { "" }, cases: move parts } }
     id
 }
 
@@ -239,7 +240,7 @@ pub fn Heap.take_in(mut h: Heap, all: Vec<Layout>, id: u32, v: Value, depth: u32
             if list.len() != fields.len() { fail misuse("this `$name` has ${list.len()} fields, not ${fields.len()}") }
             return .Data { at, case: 0, count: fields.len().to_u16() }
         }
-        .Union { name, cases } => if v is .Case { name: case, held } {
+        .Union { name, cases, .. } => if v is .Case { name: case, held } {
             let i: u64 = 0
             while i < cases.len() && cases[i].0 != case { i += 1 }
             if i == cases.len() { fail misuse("`$name` has no case `$case`") }

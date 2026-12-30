@@ -11,7 +11,7 @@ pub enum Lib {
     StrTake, StrDrop, StrSlice, Split, Lines, Join, StrConcat, Replace, StrRepeat, ToUpper, ToLower, StrBytes
     BytesGet, BytesSlice, BytesTake, BytesDrop, BytesToList, BytesOfList, BytesToStr, BytesConcat, Byte
     ListLen, ListIsEmpty, ListGet, ListFirst, ListLast, ListContains, ListPush, ListAppend, ListConcat, ListTake, ListDrop
-    ListSlice, ListRev, ListZip, ListRange, ListRepeat, ListSum, ListSumFloat, ListMin, ListMax, ListSort, SortKeys, Groups
+    ListSlice, ListRev, ListZip, ListRange, ListUpTo, ListRepeat, ListSum, ListSumFloat, ListMin, ListMax, ListSort, SortKeys, Groups
     JsonParse, JsonWrite
     /// Never run: see `Compiler.outer`.
     ShowAny, LogAny
@@ -37,7 +37,7 @@ pub fn library_named(name: str) -> Option<Lib> {
         "List.len" => .ListLen, "List.is_empty" => .ListIsEmpty, "List.get" => .ListGet, "List.first" => .ListFirst, "List.last" => .ListLast
         "List.contains" => .ListContains, "List.push" => .ListPush, "List.append" => .ListAppend, "List.concat" => .ListConcat
         "List.take" => .ListTake, "List.drop" => .ListDrop, "List.slice" => .ListSlice, "List.rev" => .ListRev, "List.zip" => .ListZip
-        "List.range" => .ListRange, "List.repeat" => .ListRepeat, "List.sum" => .ListSum, "List.min" => .ListMin, "List.max" => .ListMax
+        "List.range" => .ListRange, "List.[..]" => .ListUpTo, "List.repeat" => .ListRepeat, "List.sum" => .ListSum, "List.min" => .ListMin, "List.max" => .ListMax
         "List.sort" => .ListSort, "Core.sort_keys" => .SortKeys, "Core.groups" => .Groups
         "Json.parse" => .JsonParse, "Json.write" => .JsonWrite
         "Debug.show" => .ShowAny, "Debug.log" => .LogAny
@@ -279,7 +279,7 @@ priv fn Heap.sort(mut h: Heap, keys: Val, list: Val) -> Val fails { Fault } {
     }
     h.work(size * rounds)?
     // The sort needs as much again.
-    let room = h.pay(0, n, 32)?
+    let room = h.borrow(0, n, 32)?
     let order: Vec<u32> = []
     for i in 0..n.to_u32() { order.push(i) }
     order.sort_by { a, b =>
@@ -289,7 +289,7 @@ priv fn Heap.sort(mut h: Heap, keys: Val, list: Val) -> Val fails { Fault } {
     let at = h.vals.len()
     h.room(n)?
     for i in order { h.vals.push(h.vals[first + i]) }
-    h.left += room * 32
+    h.give_back(room * 32)
     h.list_from(at)
 }
 
@@ -326,7 +326,7 @@ priv fn Heap.groups(mut h: Heap, list: Val) -> Val fails { Fault } {
     let (from, len) = items(list)
     let size: u64 = 4
     while size < len.to_u64() * 2 { size *= 2 }
-    let room = h.pay(0, size + len.to_u64() * 5, 4)?
+    let room = h.borrow(0, size + len.to_u64() * 5, 4)?
     // The group at each place, and 0 for none.
     let table: Vec<u32> = Vec.filled(size, 0)
     let found: Vec<(u32, u32, u64)> = []
@@ -364,7 +364,7 @@ priv fn Heap.groups(mut h: Heap, list: Val) -> Val fails { Fault } {
         h.vals.push(.Int(n.to_i64()))
     }
     let groups = h.pairs(at, found.len().to_u32())
-    h.left += room * 4
+    h.give_back(room * 4)
     h.data(0, [numbers, groups])?
 }
 
@@ -540,10 +540,10 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
             h.work(len.to_u64() / 16)?
             if std.bytes.is_valid_utf8(h.of(v)) { return .Str { at, len } }
             // Each byte that's wrong can become three, and the text is in the way until it's copied.
-            let room = h.pay(0, len.to_u64() * 3, 1)?
+            let room = h.borrow(0, len.to_u64() * 3, 1)?
             let text = std.text.from_utf8_lossy(h.of(v))
             let out = h.add_str(text)?
-            h.left += room
+            h.give_back(room)
             out
         }
         .ListLen => {
@@ -619,6 +619,18 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
             h.work(n / 4)?
             let at = h.vals.len()
             for i in 0..n.to_i64() { h.vals.push(.Int(from + i)) }
+            h.list_from(at)
+        }
+        .ListUpTo => {
+            let (from, to) = (int(a[0]), int(v))
+            // One less than there are, as `to` can be the largest Int.
+            let n: u64 = to.to_u64().wrapping_sub(from.to_u64())
+            if to >= from && n >= 4294967295 { fail out_of_memory() }
+            let count = if to < from { 0 } else { n + 1 }
+            h.room(count)?
+            h.work(count / 4)?
+            let at = h.vals.len()
+            for i in 0..count.to_i64() { h.vals.push(.Int(from + i)) }
             h.list_from(at)
         }
         .ListRepeat => {

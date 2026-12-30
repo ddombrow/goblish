@@ -223,9 +223,19 @@ pub fn Host.module(mut h: Host, name: str, src: str) -> Vec<heme.syntax.Diagnost
 
 /// Makes a script ready to run, or says everything that's wrong with it.
 pub fn Host.compile(h: Host, src: str) -> Result<Program, Vec<heme.syntax.Diagnostic>> {
+    let plain = heme.check.check(h.env, src)
+    let is_clear = plain.problems.len() == 0
+    let first = h.compile_checked(move plain)
+    if first is .Ok(_) || h.wanted.len() == 0 { return first }
+    // Only now with the types that are expected, so that what's more general stays that way.
     let wanted: Vec<(str, u32)> = []
     for w in h.wanted { wanted.push((w.name.clone(), h.env.values[w.id].ty)) }
-    let k = heme.check.check_for(h.env, src, wanted)
+    let again = h.compile_checked(heme.check.check_for(h.env, src, wanted))
+    // If all that's wrong is what it comes to, that's easier to understand.
+    if again is .Err(_) && is_clear { first } else { again }
+}
+
+priv fn Host.compile_checked(h: Host, move k: heme.check.Checked) -> Result<Program, Vec<heme.syntax.Diagnostic>> {
     if k.problems.len() > 0 { return .Err(k.problems.clone()) }
     let code = h.code.clone()
     code.own = code.ins.len()

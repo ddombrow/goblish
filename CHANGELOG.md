@@ -17,6 +17,9 @@ To change: `function`, `fn`, `mutable` and `elif` can't be names any more.
 - `Float.sin`, `cos`, `atan2`, `pow`, `log`, `pi` and `format`.
 - `fn x -> x` is the same as `fun x -> x`, `let mutable` as `let mut`, and `elif` as `else if`.
 - `^` says to write `+`.
+- What `host.expect` says also helps with `let f = fun x -> ...`, and with records that a function gives.
+- A `List.sort` that ran out of memory no longer leaves an `Instance` with less of it. The same for comparing deep values and
+  `Bytes.to_str`.
 - `heme_loop`, a new package: thousands of calls that wait, on one thread, for programs with an event loop of their own.
 - What `host.expect` says about the parameters helps to understand a script, such as when a field is in several records.
 - `Program.run` gives a `Run`: an instance without a copy of its program, for hosts that have very many of them.

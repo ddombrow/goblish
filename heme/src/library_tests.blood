@@ -168,7 +168,7 @@ test "Json" {
             ("", "it ends where there should be a value, at byte 0"), ("[1,]", "there should be a value, at byte 3"), ("[1 2]", "there should be `,` or `]`, at byte 3"), ("[1", "it ends where there should be `,` or `]`, at byte 2")
             ("{a:1}", "there should be text in double quotes, at byte 1"), ("{\"a\" 1}", "there should be `:`, at byte 5"), ("{\"a\":1,}", "there should be text in double quotes, at byte 7"), ("01", "there should be nothing more, at byte 1")
             ("-", "it ends where there should be a digit, at byte 1"), ("1.", "it ends where there should be a digit, at byte 2"), ("nul", "it ends where there should be a value, at byte 3"), ("\"a", "it ends where there should be a closing quote, at byte 2")
-            ("\"\\x\"", "there's no such escape, at byte 1"), ("\"\\u12\"", "there should be four hexadecimal digits, at byte 5"), ("\"a\nb\"", "a character like this has to be written as an escape, at byte 2"), ("+1", "there should be a value, at byte 0"), ("NaN", "there should be a value, at byte 0")
+            ("\"\\x\"", "there's no such escape, at byte 1"), ("\"\\", "it ends where there should be the rest of an escape, at byte 2"), ("\"\\u12\"", "there should be four hexadecimal digits, at byte 5"), ("\"a\nb\"", "a character like this has to be written as an escape, at byte 2"), ("+1", "there should be a value, at byte 0"), ("NaN", "there should be a value, at byte 0")
         ] {
             let p = compiled(host, "let f s = match Json.parse s with Ok _ -> \"fine\" | Error why -> why")?
             assert p.call("f", [.Str(src.clone())], Limits {})?.text() == .Some(want.clone())
@@ -185,6 +185,14 @@ Json.parse "\\"a\\"" |> Result.map (Json.get "a") ==> Ok(None)
         assert run("let rec deep n = if n = 0 then Json.Null else Json.List [deep (n - 1)]\nlet x = Json.write (deep 1000)").contains("nested too deeply")
         for limits in [Limits { max_steps: 20000 }, Limits { max_bytes: 300000 }] {
             assert run_in(host, "let x = match Json.parse (\"[\" + Str.repeat 50000 \"1,\" + \"1]\") with Ok _ -> 1 | Error _ -> 2", limits).contains("too")
+        }
+        assert run("let x = [Int.min..Int.max]").contains("too much memory")
+        let read = compiled(host, "let f s = match Json.parse s with Ok _ -> \"fine\" | Error why -> why")?
+        assert read.call("f", [.Str("1".repeat(1000000))], Limits { max_steps: 63000 })?.text() == .Some("this number is too long, at byte 0")
+        assert read.call("f", [.Str("1".repeat(400))], Limits {})?.text() == .Some("fine")
+        for long in [" ".repeat(1000000), "\"${"a".repeat(1000000)}\""] {
+            let e = read.call("f", [.Str(long.clone())], Limits { max_steps: 63000 }) catch { e => { assert e.fault.kind == .Steps; continue } }
+            assert e is .Unit
         }
         // The names of its cases are free for others.
         assert run("type T = | Text of Int | Null\nlet x = [Text 1, Null]") == "[Text(1), Null]"
@@ -239,6 +247,7 @@ priv fn some_json(mut seed: u64, depth: u32) -> Value {
 test "what's new for lists" {
     provide { heme.Natives.None } {
         assert wrong("""
+([Int.max..Int.max], [Int.max - 1..Int.max], [Int.min..Int.min], [Int.max..Int.min]) ==> ([9223372036854775807], [9223372036854775806, 9223372036854775807], [-9223372036854775808], [])
 ([1..3], [3..3], [3..2], [-1..1], [1 + 1..2 * 2]) ==> ([1, 2, 3], [3], [], [-1, 0, 1], [2, 3, 4])
 ([1] @ [2, 3] @ [], 1 :: [2] @ [3]) ==> ([1, 2, 3], [1, 2, 3])
 (List.fold (+) 0 [1..10], List.fold (*) 1.0 [2.0, 3.0], List.fold (-) 10 [1, 2], List.sort_with (-) [3, 1, 2]) ==> (55, 6.0, 7, [1, 2, 3])

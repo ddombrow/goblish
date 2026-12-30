@@ -243,6 +243,7 @@ priv fn Vm.give(mut vm: Vm, p: Program, v: Val, layout: u32) -> Value fails { Ru
 /// Tidies up when there's as much to let go of as there is to keep, or half of the room that was left is gone. So over many
 /// calls that takes no longer than what they do themselves.
 priv fn Run.settle(mut one: Run, p: Program) {
+    one.vm.heap.settle_debts()
     let most = std.num.min(one.least * 2 + 65536, one.least + (one.limits.max_bytes - one.least) / 2)
     if one.used() > most { one.tidy(p) }
 }

@@ -77,6 +77,8 @@ pub struct Checker {
     priv vars: Vec<Written> = []
     /// The types that the host wants for some patterns.
     priv asked: Map<u32, u32>
+    /// The same for the `fun` that comes next, or `NONE`.
+    priv hint: u32 = NONE
 }
 
 /// A type variable that's written in a script. It belongs to the innermost `let` that it's first written in, and only
@@ -87,13 +89,9 @@ priv struct Written { name: u32, ty: u32, span: heme.syntax.Span, is_known: bool
 
 pub fn check(env: Env, src: str) -> Checked { check_module(env, src, "", []) }
 
-/// The same for a script that has to define these names with these types. They're only looked at if it can't be understood
-/// without them, such as when a parameter has a field that several records have. So what's more general stays that way.
-pub fn check_for(env: Env, src: str, wanted: [(str, u32)]) -> Checked {
-    let plain = check(env, src)
-    if plain.problems.len() == 0 || wanted.len() == 0 { return plain }
-    check_module(env, src, "", wanted)
-}
+/// The same for a script that has to define these names with these types, which says more about it, such as when a parameter
+/// has a field that several records have. What's more general can become less so.
+pub fn check_for(env: Env, src: str, wanted: [(str, u32)]) -> Checked { check_module(env, src, "", wanted) }
 
 /// Checks a script whose definitions will be `module`'s.
 priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> Checked {
@@ -339,13 +337,14 @@ priv fn Checker.binding(mut c: Checker, s: heme.syntax.Script, b: heme.syntax.Bi
     let mark = c.scope.len()
     let params: Vec<u32> = []
     let (outer, was) = (c.effect, c.inside)
+    let asked = c.asked.get(b.pat) ?? NONE
     if b.params.len() > 0 {
         c.depth += 1
         c.effect = c.fresh()
         c.inside = .Function
-        params = c.params(s, b.params, c.asked.get(b.pat) ?? NONE)
+        params = c.params(s, b.params, asked)
     }
-    let result = if b.result == NONE { c.infer(s, b.body) } else {
+    let result = if b.result == NONE { c.guided(s, b.body, c.after(asked, b.params.len())) } else {
         let want = c.written(s, b.result)
         c.check(s, b.body, want, .Plain)
         want
@@ -356,6 +355,27 @@ priv fn Checker.binding(mut c: Checker, s: heme.syntax.Script, b: heme.syntax.Bi
     c.effect = outer
     c.inside = was
     c.function_of(params, result, effect)
+}
+
+/// What a function of type `want` gives after `n` arguments, or `NONE` if that's not known.
+priv fn Checker.after(c: Checker, want: u32, n: u64) -> u32 {
+    let rest = want
+    for _i in 0..n {
+        if rest == NONE { break }
+        rest = if c.out.env.nodes[c.out.env.find(rest)] is .Fun { to, .. } { to } else { NONE }
+    }
+    rest
+}
+
+/// Like `infer`, for something that the host wants to be `want`, or `NONE`. A function can still be more general than that.
+priv fn Checker.guided(mut c: Checker, s: heme.syntax.Script, e: u32, want: u32) -> u32 {
+    if want == NONE { return c.infer(s, e) }
+    if c.out.env.nodes[c.out.env.find(want)] is .Fun { .. } {
+        if s.exprs[e] is .Fun { .. } { c.hint = want }
+        return c.infer(s, e)
+    }
+    c.check(s, e, want, .Plain)
+    want
 }
 
 /// A function that has `effect` once it's given everything.
@@ -628,7 +648,9 @@ priv fn Checker.check(mut c: Checker, s: heme.syntax.Script, e: u32, want: u32, 
         .Fun { params, body } => {
             let mark = c.scope.len()
             c.depth += 1
-            let types = c.params(s, params, want)
+            let hint = c.hint
+            c.hint = NONE
+            let types = c.params(s, params, if hint != NONE { hint } else { want })
             let rest = want
             let effect = PURE
             for _p in params {
@@ -641,7 +663,7 @@ priv fn Checker.check(mut c: Checker, s: heme.syntax.Script, e: u32, want: u32, 
             c.effect = if rest != NONE { effect } else { c.fresh() }
             c.inside = .Function
             if rest != NONE { c.check(s, body, rest, why) } else {
-                let result = c.infer(s, body)
+                let result = c.guided(s, body, c.after(hint, params.len()))
                 let ty = c.function_of(types, result, c.effect)
                 c.expect(s, span, ty, want, why)
             }

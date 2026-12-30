@@ -24,11 +24,12 @@ priv fn Heap.show(mut h: Heap, all: Vec<Layout>, id: u32, v: Val, depth: u32, is
             }
             h.word(" }")?
         }
-        (.Union { cases, .. }, .Data { case, count, .. }) => {
+        (.Union { cases, prefix, .. }, .Data { case, count, .. }) => {
             let (name, part) = cases[case]
-            if count == 0 { return h.word(name)? }
-            if is_part { h.word("(")? }
+            if count > 0 && is_part { h.word("(")? }
+            h.word(prefix)?
             h.word(name)?
+            if count == 0 { return }
             h.word(" ")?
             h.show(all, part, h.part(v, 0), depth + 1, true)?
             if is_part { h.word(")")? }

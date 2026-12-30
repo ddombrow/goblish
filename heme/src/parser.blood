@@ -723,9 +723,8 @@ priv fn Parser.atom(mut p: Parser) -> u32 fails { Stop } {
                         if p.at_sym(.Range) { p.expected<()>("`]` after this", "a range always goes up by 1")? }
                         if !p.close(.SquareR) { p.expected<()>("`]` after this", "")? }
                         p.edge = old
-                        let one = p.expr_at(p.out.expr_spans[last], .Int(1))?
-                        let end = p.expr_at(p.out.expr_spans[last], .Binary { op: .Add, left: last, right: one })?
-                        return p.of_list(from, "range", [items[0], end])?
+                        // No script can write this name.
+                        return p.of_list(from, "[..]", [items[0], last])?
                     }
                     if !p.separator(.SquareR, "or `]` after this")? { break }
                 }

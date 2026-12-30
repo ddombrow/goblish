@@ -59,6 +59,8 @@ pub struct Heap {
     priv block_room: u64 = 0
     pub steps: u64
     pub left: u64
+    /// How much of what's gone is only for as long as something takes that's going on. See `borrow`.
+    priv lent: u64 = 0
     /// How much of what's gone is for values outside of this. See `give_out`.
     pub given: u64 = 0
     /// How many there's room for, which has been paid for.
@@ -122,6 +124,7 @@ pub fn Heap.forget(mut h: Heap, name: str) {
 
 /// Puts these in place of all there is. What there was room for is given back.
 pub fn Heap.refill(mut h: Heap, move vals: Vec<Val>, move bytes: std.bytes.Bytes) {
+    h.settle_debts()
     h.left += h.val_room * 16 + h.byte_room + h.block_room * 16
     h.val_room = vals.len()
     h.byte_room = bytes.len()
@@ -146,6 +149,21 @@ pub fn Heap.pay_from(mut h: Heap, least: u64, room: u64, need: u64, size: u64) -
     h.left -= (want - room) * size
     want
 }
+
+/// Like `pay`, for what's only needed until `give_back`. If something fails before that, `settle_debts` does it.
+pub fn Heap.borrow(mut h: Heap, room: u64, need: u64, size: u64) -> u64 fails { Fault } {
+    let out = h.pay(room, need, size)?
+    h.lent += (out - room) * size
+    out
+}
+
+pub fn Heap.give_back(mut h: Heap, n: u64) {
+    h.left += n
+    h.lent -= n
+}
+
+/// For when nothing is going on any more.
+pub fn Heap.settle_debts(mut h: Heap) { h.give_back(h.lent) }
 
 /// Makes room for `n` more values.
 @inline
@@ -360,7 +378,7 @@ pub fn Heap.is_equal(mut h: Heap, a: Val, b: Val) -> bool fails { Fault } {
     let room: u64 = 0
     let end = h.vals.len()
     let is_same = h.compare(a, b, mut room)?
-    h.left += room * 12
+    h.give_back(room * 12)
     // Maps put what's in them there.
     h.vals.truncate(end)
     is_same
@@ -404,7 +422,7 @@ priv fn Heap.compare(mut h: Heap, a: Val, b: Val, mut room: u64) -> bool fails {
         }
         if count > 0 {
             if todo.len() == room {
-                room = h.pay(room, room + 1, 12)?
+                room = h.borrow(room, room + 1, 12)?
                 todo.reserve(room - todo.len())
             }
             todo.push((from, to, count))

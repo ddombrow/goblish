@@ -339,7 +339,7 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
             .SetHeld => if vm.regs[a] is .Fun { at, .. } { vm.heap.vals[at.to_u64() + i.b.to_u64()] = vm.regs[c] }
             .Held => vm.regs[a] = vm.heap.vals[vm.held + i.b.to_u64()]
             .Global => {
-                if vm.global(i.k()) is .Some(v) { vm.regs[a] = v } else {
+                if i.k().to_u64() < vm.globals.len() && vm.globals[i.k()] is .Some(v) { vm.regs[a] = v } else {
                     // Works it out in the registers after `a`, which are free, and then comes back to this.
                     vm.pc -= 1
                     vm.open(code, i.k(), a + 1)?

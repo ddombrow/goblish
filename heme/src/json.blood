@@ -21,9 +21,16 @@ priv struct Reader { at: u32, end: u32 }
 /// The next byte, or 0.
 priv fn Heap.next(h: Heap, r: Reader) -> u8 { if r.at < r.end { h.bytes.byte(r.at.to_u64()) } else { 0 } }
 
+/// How far it can go with the steps that are left, if one is enough for 8 bytes, and a bit more: then `work` says there are none.
+priv fn Heap.reach(h: Heap, r: Reader) -> u32 {
+    let len = (r.end - r.at).to_u64()
+    if len / 8 <= h.steps { r.end } else { r.at + (h.steps * 8 + 8).to_u32() }
+}
+
 priv fn Heap.skip_blanks(mut h: Heap, mut r: Reader) fails { Fault } {
     let from = r.at
-    while h.next(r) is ' ' | '\n' | '\r' | '\t' { r.at += 1 }
+    let end = h.reach(r)
+    while r.at < end && h.next(r) is ' ' | '\n' | '\r' | '\t' { r.at += 1 }
     h.work((r.at - from).to_u64() / 8)?
 }
 
@@ -38,28 +45,33 @@ priv fn Heap.json_word(mut h: Heap, mut r: Reader, word: str) fails { Wrong } {
     }
 }
 
-priv fn Heap.digits(h: Heap, mut r: Reader) fails { Wrong } {
+priv const LONGEST_NUMBER: u32 = 400
+
+/// `from` is where the number starts.
+priv fn Heap.digits(h: Heap, mut r: Reader, from: u32) fails { Wrong } {
     if !(h.next(r) >= '0' && h.next(r) <= '9') { unexpected<()>(h, r, "a digit")? }
-    while h.next(r) >= '0' && h.next(r) <= '9' { r.at += 1 }
+    while h.next(r) >= '0' && h.next(r) <= '9' {
+        r.at += 1
+        if r.at - from > LONGEST_NUMBER { fail Wrong { why: "this number is too long", at: from } }
+    }
 }
 
 priv fn Heap.json_number(mut h: Heap, mut r: Reader) -> Val fails { Fault, Wrong } {
     let from = r.at
     if h.next(r) == '-' { r.at += 1 }
-    if h.next(r) == '0' { r.at += 1 } else { h.digits(mut r)? }
+    if h.next(r) == '0' { r.at += 1 } else { h.digits(mut r, from)? }
     if h.next(r) == '.' {
         r.at += 1
-        h.digits(mut r)?
+        h.digits(mut r, from)?
     }
     if h.next(r) is 'e' | 'E' {
         r.at += 1
         if h.next(r) is '+' | '-' { r.at += 1 }
-        h.digits(mut r)?
+        h.digits(mut r, from)?
     }
     let len = r.at - from
     // One with more digits than a Float can hold takes much longer to round.
     h.work(if len > 17 { 300 + len.to_u64() } else { 5 })?
-    if len > 400 { fail Wrong { why: "this number is too long", at: from } }
     .Float(std.num.parse_f64_bytes(h.view(from, len)) ?? fail Wrong { why: "this isn't a number", at: from })
 }
 
@@ -83,7 +95,8 @@ priv fn Heap.json_text(mut h: Heap, mut r: Reader) -> Val fails { Fault, Wrong }
     if h.next(r) != '"' { unexpected<()>(h, r, "text in double quotes")? }
     r.at += 1
     let from = r.at
-    while r.at < r.end && !(h.next(r) is '"' | '\\') && h.next(r) >= ' ' { r.at += 1 }
+    let end = h.reach(r)
+    while r.at < end && !(h.next(r) is '"' | '\\') && h.next(r) >= ' ' { r.at += 1 }
     h.work((r.at - from).to_u64() / 8)?
     if h.next(r) == '"' {
         r.at += 1
@@ -104,6 +117,7 @@ priv fn Heap.json_text(mut h: Heap, mut r: Reader) -> Val fails { Fault, Wrong }
             continue
         }
         h.work(1)?
+        if r.at >= r.end { unexpected<()>(h, r, "the rest of an escape")? }
         let c = h.next(r)
         r.at += 1
         match c {

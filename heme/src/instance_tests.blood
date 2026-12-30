@@ -170,3 +170,32 @@ test "many things can be kept" {
         }
     }
 }
+
+test "what's borrowed for a while is given back after a failure" {
+    provide { heme.Natives.None } {
+        let src = """
+let words n = List.map (fun i -> $"some longer text {i}") [1..n]
+let sorted n = List.len (List.sort (words n))
+let distinct n = List.len (List.distinct (words n))
+type Tree = | Leaf | Node of Tree * Str
+let rec deep n = if n = 0 then Leaf else Node (deep (n - 1), $"{n}")
+let same n = deep n = deep n && words n = words n && List.map (fun x -> (x, [x])) [1..n] = List.map (fun x -> (x, [x])) [1..n]
+let bytes n = Str.len (Bytes.to_str (Bytes.of_list (List.map (fun _ -> 255) [1..n])))
+"""
+        let p = compiled(Host.new(), src)?
+        for name in ["sorted", "distinct", "same", "bytes"] {
+            // From the first step up to the last, and the same for memory: it can fail at any place.
+            let need = p.answer(name, [.Int(300)], Limits {})?
+            for i in 0..150u64 {
+                for limits in [Limits { max_steps: need.steps * i / 150 }, Limits { max_bytes: 2000 + i * 1000 }] {
+                    let one = p.start(limits) catch { e => { assert e.fault.kind is .Memory | .Steps; continue } }
+                    one.tidy()
+                    let before = one.used()
+                    let _ = try one.call(name, [.Int(300)])
+                    one.tidy()
+                    assert one.used() == before
+                }
+            }
+        }
+    }
+}

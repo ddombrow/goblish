@@ -83,6 +83,15 @@ test "what the host expects says which record a parameter is, and changes nothin
     assert all_wrong(host, "let other r = r.body\nlet handle r n = { status = n, body = other r }").contains("several records")
     // What's written goes first.
     assert all_wrong(host, "let handle (r: Response) n = { status = n, body = r.body }") != ""
+    // It doesn't matter how it's written.
+    for src in ["fun r n -> { status = n, body = r.body }", "fun r -> fun n -> { status = n, body = r.body }", "function { body = b } -> fun n -> { status = n, body = b }"] {
+        assert all_wrong(host, "let handle = $src") == ""
+    }
+    assert all_wrong(host, "let handle r = fun n -> { status = n, body = r.body }") == ""
+    // What it gives is known too.
+    let more = "type Mine = { status: Int, body: Str }\n"
+    assert all_wrong(host, "${more}let handle r n = if n > 1 then { status = n, body = r.body } else { status = 1, body = \"\" }") == ""
+    assert all_wrong(host, "${more}let handle r n = { status = n, body = r.body }\nlet mine = { status = 1, body = \"\" }") == ""
     // It can still be more general, and be used for something else.
     assert all_wrong(host, "let rec handle r n = if n = 0 then { status = 1, body = \"\" } else handle r (n - 1)\nlet x = handle 1 2") == ""
     assert all_wrong(host, "let handle r n = { status = r.status + n, body = \"\" }") != ""

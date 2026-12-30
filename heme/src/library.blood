@@ -112,6 +112,7 @@ List.slice : Int -> Int -> List<'a> -> List<'a>
 List.rev : List<'a> -> List<'a>
 List.zip : List<'a> -> List<'b> -> List<'a * 'b>
 List.range : Int -> Int -> List<Int>
+List.[..] : Int -> Int -> List<Int>
 List.repeat : Int -> 'a -> List<'a>
 List.sum : List<'num> -> 'num
 List.sum_by : ('a -> 'num) -> List<'a> -> 'num

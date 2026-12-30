@@ -278,8 +278,8 @@ test "a block in a list or record can start left of it" {
 }
 
 test "ranges, functions of cases, and operators as functions" {
-    assert one("[1..n]") == "(List.range 1 (n + 1))"
-    assert one("[a.b .. f x]") == "(List.range a.b ((f x) + 1))"
+    assert one("[1..n]") == "(List.[..] 1 n)"
+    assert one("[a.b .. f x]") == "(List.[..] a.b (f x))"
     assert one("a @ b @ c") == "(List.append a (List.append b c))"
     assert one("a :: b @ c = d") == "((List.append (a :: b) c) = d)"
     assert one("function A -> 1 | B x -> x") == "(fun the argument -> (match the argument [A -> 1] [(B x) -> x]))"
