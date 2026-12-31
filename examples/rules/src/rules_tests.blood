@@ -31,3 +31,10 @@ test "a bad rule harms nobody" {
         assert off("volume", hats)? == .Ok(0)
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = shop(std.sys.Fs.read_text("examples/rules/shop.heme")?) else { assert false; return }
+        assert std.sys.Fs.read_text("examples/rules/heme.api")? == host.outline()
+    }
+}

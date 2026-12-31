@@ -1,0 +1,67 @@
+// What scripts can use here. The program that runs them writes this file.
+module Play
+    // What games are made of. A script defines `game`, which gets a number to start chance from and gives a `Game`.
+
+    // Red, green and blue, each from 0 to 255.
+    type Color = Rgb of Int * Int * Int
+
+    // Rect: x, y, width, height. Text: x and y of its top left corner, and its size. What's later in a list is drawn over what's before.
+    type Shape =
+        | Rect of Float * Float * Float * Float * Color
+        | Text of Float * Float * Float * Color * Str
+
+    // A key is `a`, `é`, `left`, `space`, `ret` and so on. While it's held it comes again and again, as a repeat.
+    type Key = { name: Str, is_repeat: Bool }
+
+    // What a script says about its game. `'s` is its state, which can be anything.
+    //
+    // `size` is how large the picture is. The window can be larger or smaller, and shows it as large as it can.
+    // `update` gets the milliseconds since the last time, at most 100.
+    type Parts<'s> = {
+        title: Str,
+        size: Int * Int,
+        start: 's,
+        update: Int -> 's -> 's,
+        on_key: Key -> 's -> 's,
+        view: 's -> List<Shape>
+    }
+
+    // What the program gets, whatever the state is: that's only inside of these functions.
+    type Game = {
+        title: Str,
+        size: Int * Int,
+        update: Int -> Game,
+        on_key: Key -> Game,
+        view: Unit -> List<Shape>
+    }
+
+    let rec made (parts: Parts<'s>) state =
+        {
+            title = parts.title,
+            size = parts.size,
+            update = fun ms -> made parts (parts.update ms state),
+            on_key = fun key -> made parts (parts.on_key key state),
+            view = fun () -> parts.view state
+        }
+
+    let game parts = made parts parts.start
+
+    // A number from 0 to `n - 1`, and what to give for `seed` the next time. The same seed always gives the same numbers.
+    let random n seed =
+        let next = ((seed % 2147483646 + 2147483646) % 2147483646 + 1) * 48271 % 2147483647
+        (next / 16 % n, next)
+
+    // The list in another order.
+    let shuffle list seed =
+        let mut out = list
+        let mut seed = seed
+        let mut i = List.len list - 1
+        while i > 0 do
+            let (j, next) = random (i + 1) seed
+            match (List.get i out, List.get j out) with
+            | (Some a, Some b) -> out <- out |> List.set i b |> List.set j a
+            | _ -> ()
+            seed <- next
+            i <- i - 1
+        (out, seed)
+expect game : Int -> Game

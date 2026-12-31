@@ -1,0 +1,24 @@
+// What scripts can use here. The program that runs them writes this file.
+module World
+    // What a creature knows and can do.
+
+    type Point = { x: Int, y: Int }
+
+    type Move = Stay | North | South | East | West
+
+    // What it sees in a step. `memory` is what it gave as `memory` the last time, and nothing else is kept for it.
+    type Sees = { size: Point, at: Point, energy: Int, food: List<Point>, memory: Map<Str, Int> }
+
+    type Turn = { move: Move, memory: Map<Str, Int> }
+
+    let distance a b = abs (a.x - b.x) + abs (a.y - b.y)
+
+    // The first step of the way from `a` to `b`.
+    let toward a b =
+        if b.x > a.x then East
+        else if b.x < a.x then West
+        else if b.y > a.y then South
+        else if b.y < a.y then North
+        else Stay
+expect start : Map<Str, Int>
+expect tick : Sees -> Turn

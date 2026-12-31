@@ -11,7 +11,7 @@ rm -rf "$stage/src" "$stage/heme" "$stage/loop" "$stage/routes" "$stage"/*.heme
 mkdir -p "$stage/heme" "$stage/loop"
 cp -R "$root/heme/src" "$root/heme/package.blood" "$stage/heme/"
 cp -R "$root/loop/src" "$root/loop/package.blood" "$stage/loop/"
-cp -R "$here/src" "$here/routes" "$here/package.blood" "$here"/*.heme "$here/README.md" "$stage/"
+cp -R "$here/src" "$here/routes" "$here/package.blood" "$here/heme.api" "$here"/*.heme "$here/README.md" "$stage/"
 cp "$here/stage.blood" "$stage/workspace.blood"
 cd "$stage"
 if [ -e "$here/package.lock" ]; then

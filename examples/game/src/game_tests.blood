@@ -45,3 +45,10 @@ test "a script that doesn't fit isn't let in" {
         assert why.starts_with("one:2:26: there's no case `Up`")
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host(std.sys.Fs.read_text("examples/game/world.heme")?) else { assert false; return }
+        assert std.sys.Fs.read_text("examples/game/heme.api")? == host.outline()
+    }
+}

@@ -90,3 +90,107 @@ test "the tour runs" {
         }
     }
 }
+
+/// The scripts in this folder, as `heme check` sees them.
+priv fn opened(folder: str) -> heme.Folder needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let (host, api) = match host_for(folder) { .Ok(found) => (found.0.clone(), if found.1 == "" { "" } else { std.sys.Fs.read_text(found.1)? }), .Err(why) => { assert why == ""; (heme.Host.new(), "") } }
+    let f = heme.Folder.new(host, api)
+    for name in scripts_in(folder) { f.set(name, std.sys.Fs.read_text("$folder$name")?) }
+    f
+}
+
+test "every name in the examples is known" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        let (seen, elsewhere) = (0u64, 0u64)
+        for one in ["config", "exercism", "filter", "game", "goblin", "migrate/migrations", "panel", "play", "rules", "server/routes", "server", "store", "tasks", "web", "."] {
+            let folder = if one == "." { "examples/" } else { "examples/$one/" }
+            let f = opened(folder)?
+            for name in f.names() {
+                // The first is only for goblin itself, and the other is wrong on purpose.
+                if name == "driver.heme" { continue }
+                if name == "broken.heme" { assert f.problems(name).len() == 1; continue }
+                for p in f.problems(name) { wrong.push("$folder$name:${p.span.line}:${p.span.col}: ${p.message}") }
+                let src = f.text(name)
+                let lexed = heme.syntax.lex(src)
+                for t in lexed.tokens {
+                    let word = if t.kind is .Lower(n) | .Upper(n) { lexed.names[n].clone() } else { continue }
+                    let at = t.span.from.to_u64()
+                    if f.hover(name, at) is .None { wrong.push("$folder$name:${t.span.line}:${t.span.col}: `$word` isn't known"); continue }
+                    seen += 1
+                    let .Some(spot) = f.definition(name, at) else { continue }
+                    if spot.file == heme.API || f.text(spot.file) == "" { elsewhere += 1; continue }
+                    // From where it's defined, this is one of the places it's used. A module is all of its file.
+                    if spot.span.to == 0 { continue }
+                    if f.text(spot.file)[spot.span.from.to_u64()..spot.span.to.to_u64()] != word { wrong.push("$folder$name:${t.span.line}: `$word` is defined at something else") }
+                    if one == "exercism" { continue }
+                    let is_there = false
+                    for u in f.uses(name, at) { if u.file == name && u.span.from == t.span.from { is_there = true } }
+                    if !is_there { wrong.push("$folder$name:${t.span.line}:${t.span.col}: `$word` isn't one of its uses") }
+                }
+            }
+        }
+        assert std.text.join(wrong, "\n") == ""
+        assert seen > 5000 && elsewhere > 20
+    }
+}
+
+test "scripts that aren't finished" (seed: u64) {
+    provide { std.sys.Host } {
+        let s = seed
+        let known = 0u64
+        for (folder, name) in [("examples/play/", "crates.heme"), ("examples/panel/", "tests.heme"), ("examples/server/routes/", "cached.heme"), ("examples/", "tour.heme")] {
+            let f = opened(folder)?
+            let src = f.text(name)
+            for round in 0..12u64 {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                let at = (s >> 20) % src.len()
+                // Not within a character.
+                while at > 0 && src.byte(at) & 0xC0 == 0x80 { at -= 1 }
+                let to = std.num.min(src.len(), at + 1 + (s >> 50) % 9)
+                while to < src.len() && src.byte(to) & 0xC0 == 0x80 { to += 1 }
+                let text = if round % 2 == 0 { src[0..at].clone() } else { "${src[0..at]}${src[to..src.len()]}" }
+                f.set(name, text)
+                let _ = f.problems(name)
+                let _ = f.symbols(name)
+                let _ = f.calling(name, at)
+                if f.complete(name, at).len() > 0 { known += 1 }
+                let _ = f.uses(name, std.num.min(at, 200))
+                // What's above it is still known.
+                let first = f.text(name).find("let ") ?? 0
+                if at > 2000 { assert f.hover(name, first + 4) is .Some(h) && !h.text.ends_with(": _") }
+            }
+        }
+        // Where there's nothing to offer, there's a text, a comment or a new name.
+        assert known > 15
+    }
+}
+
+/// Whether `heme check` finds nothing wrong, and what it says.
+priv fn checked(paths: Vec<str>) -> (bool, str) needs { std.sys.Fs } {
+    provide { std.sys.Stdio.Capture } {
+        let is_fine = check(paths)
+        (is_fine, std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of()))
+    }
+}
+
+test "heme.api says what scripts are checked with" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("a/b")?
+        std.sys.write_text("a/heme.api", "Http.get : Str => Str\nmodule Ui\n    type Look = Plain\nexpect show : Unit => Ui.Look")?
+        std.sys.write_text("a/b/good.heme", "import Tools\nlet show () = Tools.twice (Http.get \"x\")")?
+        std.sys.write_text("a/b/tools.heme", "let twice (x: Str) = if x = x + x then Ui.Plain else Plain")?
+        std.sys.write_text("a/ui.heme", "type Look = Plain")?
+        std.sys.write_text("a/b/bad.heme", "let show () = Http.put \"x\"")?
+        std.sys.write_text("a/b/none.heme", "let x = 1")?
+        // In a folder above, and files for others don't have to have `show`.
+        assert checked(["a/b/good.heme", "a/b/tools.heme", "a/ui.heme"]) == (true, "")
+        let (is_fine, said) = checked(["a/b/bad.heme", "a/b/none.heme"])
+        assert !is_fine && said.starts_with("a/b/bad.heme:1:15: `Http` has no `put`") && said.contains("a/b/none.heme:1:1: this has to define `show`")
+        // The closest one counts, and nothing is said about scripts if it's wrong.
+        std.sys.write_text("a/b/heme.api", "\nHttp.put : Strr => Str")?
+        assert checked(["a/b/bad.heme"]) == (false, "a/b/heme.api:2: there's no type `Strr`\n")
+        std.sys.write_text("a/b/heme.api", "Http.put : Str => Str")?
+        assert checked(["a/b/bad.heme"]) == (true, "")
+    }
+}

@@ -1,0 +1,24 @@
+// What scripts can use here. The program that runs them writes this file.
+module Http
+    // What a page gets and gives.
+
+    type Request = { method: Str, path: Str, query: Map<Str, Str>, body: Str }
+
+    type Response = { status: Int, kind: Str, body: Str }
+
+    let text body = { status = 200, kind = "text/plain; charset=utf-8", body = body }
+
+    let html body = { status = 200, kind = "text/html; charset=utf-8", body = body }
+
+    let error status why =
+        let page = text (why + "\n")
+        { page with status = status }
+
+    // For putting any text in a page: what somebody typed stays a text.
+    let escape text =
+        text
+        |> Str.replace "&" "&amp;"
+        |> Str.replace "<" "&lt;"
+        |> Str.replace ">" "&gt;"
+        |> Str.replace "\"" "&quot;"
+expect handle : Request -> Response

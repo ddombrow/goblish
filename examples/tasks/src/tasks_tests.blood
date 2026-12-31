@@ -12,3 +12,10 @@ test "pages are the same in any way they're loaded" {
         assert titles(mut one, "fastest", ["/archive", "/home"]) == ["/home: Welcome"]
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host() else { assert false; return }
+        assert std.sys.Fs.read_text("examples/tasks/heme.api")? == host.outline()
+    }
+}

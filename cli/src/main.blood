@@ -28,7 +28,7 @@ pub enum Command {
         @cli.Command(positional: true, value_name: "ARG", help: "What it's given; after `--` also what starts with a dash")
         args: Vec<str>
     }
-    @cli.Command(help: "Say what's wrong with scripts, without running them. Only for those that use nothing but Heme's own library")
+    @cli.Command(help: "Say what's wrong with scripts, without running them. What a program gives them has to be in a `heme.api` next to them or above")
     Check {
         @cli.Command(positional: true, value_name: "FILE", help: "The scripts")
         files: Vec<str>
@@ -109,18 +109,88 @@ priv fn first_line(src: str, span: heme.syntax.Span) -> str {
     src[span.from.to_u64()..end].clone()
 }
 
+/// The folder a file is in, with its `/`, or nothing.
+fn folder_of(path: str) -> str {
+    let end = 0u64
+    for i in 0..path.len() { if path.byte(i) == '/' { end = i + 1 } }
+    path[0..end].clone()
+}
+
+/// The text of the `heme.api` that's for the scripts in a folder: the one there, or in the closest folder above it that has one.
+/// It's `None` if there's none.
+fn api_for(folder: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let at = folder.clone()
+    for _i in 0..64 {
+        let path = "$at${heme.API}"
+        if std.sys.Fs.exists(path) ?? false {
+            let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
+            return .Some((path, text))
+        }
+        // `..` goes up from anywhere, but not beyond the top.
+        if at == "/" { break }
+        at = if at == "" { "../" } else if at.ends_with("../") { "$at../" } else { folder_of(at[0..at.len() - 1].clone()) }
+    }
+    .None
+}
+
+/// A host for looking at the scripts in a folder, and the outline it's from, or what's wrong with that and where.
+fn host_for(folder: str) -> Result<(heme.Host, str, str), str> needs { std.sys.Fs } {
+    let .Some(found) = api_for(folder) else { return .Ok((heme.Host.new(), "", "")) }
+    let (path, text) = found
+    match try { Result<heme.Host, heme.syntax.Diagnostic>.Ok(heme.Host.from_outline(text)?) } catch { d => .Err(d.clone()) } {
+        .Ok(host) => .Ok((host.clone(), path, text))
+        .Err(d) => .Err("$path:${d.span.line}: ${d.message}")
+    }
+}
+
 /// Whether nothing is wrong with any of them.
 pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let host = heme.Host.new()
     let is_fine = true
+    // Those of the last folder, as most are in the same one.
+    let last = "?"
+    let host = heme.Host.new()
     for path in paths {
+        let folder = folder_of(path)
+        if folder != last {
+            match host_for(folder) {
+                .Ok(found) => host = found.0.clone()
+                .Err(why) => {
+                    std.sys.Stdio.eprintln(why)
+                    return false
+                }
+            }
+            last = folder.clone()
+        }
         let .Some(s) = load(host, path) else {
             is_fine = false
             continue
         }
-        if s.ready(host) is .None { is_fine = false }
+        // One that others import doesn't have to define what the host wants, nor one that the host makes a module of.
+        let own = if is_imported(path) || host.has_module(heme.module_of(path[folder.len()..path.len()].clone())) { host.without_expected() } else { host.clone() }
+        if s.ready(own) is .None { is_fine = false }
     }
     is_fine
+}
+
+/// Whether another script next to it imports it.
+priv fn is_imported(path: str) -> bool needs { std.sys.Fs } {
+    let folder = folder_of(path)
+    let module = heme.module_of(path[folder.len()..path.len()].clone())
+    if module == "" { return false }
+    for other in scripts_in(folder) {
+        let src = try { std.sys.Fs.read_text("$folder$other")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+        if "$folder$other" != path && heme.imports(src).contains(module) { return true }
+    }
+    false
+}
+
+/// The scripts in a folder, by name.
+fn scripts_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = std.sys.Fs.list(if folder == "" { "." } else { folder }) ?? return []
+    for e in all { if e.name.ends_with(".heme") { out.push(e.name.clone()) } }
+    out.sort()
+    out
 }
 
 /// Whether it went well.

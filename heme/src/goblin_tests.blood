@@ -357,3 +357,9 @@ test "ten thousand dates need more steps, but no more memory" {
         }
     }
 }
+
+test "heme.api says what goblin's plugins can use" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("examples/goblin/heme.api")? == goblin()?.outline()
+    }
+}

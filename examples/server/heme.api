@@ -1,0 +1,38 @@
+// What scripts can use here. The program that runs them writes this file.
+type Upstream
+module Server
+    type Upstreams = { self: Upstream }
+module Web
+    // What a route gets and gives. The names of headers are in small letters, and `Upstreams` has a field for each upstream there is.
+
+    type Request = { method: Str, path: Str, query: Map<Str, Str>, headers: Map<Str, Str>, body: Str, upstreams: Upstreams }
+
+    type Response = { status: Int, headers: Map<Str, Str>, body: Str }
+
+    let reply kind body = { status = 200, headers = Map.set "content-type" kind Map.empty, body = body }
+
+    let text body = reply "text/plain; charset=utf-8" body
+
+    let html body = reply "text/html; charset=utf-8" body
+
+    let error status why =
+        let page = text (why + "\n")
+        { page with status = status }
+
+    let header name value (response: Response) = { response with headers = Map.set name value response.headers }
+
+    // For putting any text in a page: what somebody typed stays a text.
+    let escape text =
+        text
+        |> Str.replace "&" "&amp;"
+        |> Str.replace "<" "&lt;"
+        |> Str.replace ">" "&gt;"
+        |> Str.replace "\"" "&quot;"
+tasks
+Http.get : Upstream -> Str => Result<Response, Str>
+Http.post : Upstream -> Str -> Str => Result<Response, Str>
+Cache.get : Str => Option<Str>
+Cache.set : Int -> Str -> Str => Unit
+Cache.add : Int -> Str -> Str => Bool
+Log.info : Str => Unit
+expect handle : Request => Response

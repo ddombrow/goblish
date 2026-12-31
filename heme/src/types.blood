@@ -405,6 +405,13 @@ pub fn Env.show(mut v: Env, t: u32, mut names: Vec<u32>) -> str {
     out
 }
 
+/// The same for a parameter, which is in brackets if it's a function.
+pub fn Env.show_param(mut v: Env, t: u32, mut names: Vec<u32>) -> str {
+    let out = ""
+    v.show_in(t, mut names, 1, 0, mut out)
+    out
+}
+
 /// `tightness` is 1 for what's before `->`, and 2 for a part of a tuple.
 priv fn Env.show_in(mut v: Env, t: u32, mut names: Vec<u32>, tightness: u32, depth: u32, mut out: str) {
     if depth > 12 || out.len() > 400 { return out.push("...") }
@@ -654,7 +661,7 @@ pub fn heme.syntax.Script.text_of(s: heme.syntax.Script, n: heme.syntax.Name) ->
     if n.module == NONE { s.names[n.name].clone() } else { "${s.names[n.module]}.${s.names[n.name]}" }
 }
 
-priv fn Env.type_called(v: Env, name: str, span: heme.syntax.Span) -> u32 fails { heme.syntax.Diagnostic } {
+pub fn Env.type_called(v: Env, name: str, span: heme.syntax.Span) -> u32 fails { heme.syntax.Diagnostic } {
     let ids: Vec<u32> = v.type_ids.get_cloned(name) ?? []
     if ids.len() == 0 {
         let known: Vec<str> = []

@@ -41,3 +41,10 @@ test "a page that fails is a 500, and the next request is fine" {
         }
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host(std.sys.Fs.read_text("http.heme")?) else { assert false; return }
+        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+    }
+}

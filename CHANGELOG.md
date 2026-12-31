@@ -3,6 +3,14 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
+## Unreleased
+
+Added:
+- `heme check` works for scripts that use what a program gives them, if there's a `heme.api` next to them or in a folder above.
+  A program writes that file with `Host.outline`, and `Host.from_outline` reads one.
+- `heme.Folder` answers what editors ask about scripts, also unfinished ones: what a name is, where it's defined and used, what can
+  come next, what a function takes, and what has to change for a new name.
+
 ## 0.4.1
 
 Added:

@@ -15,11 +15,17 @@ pub struct Report { csv: str, rows: u64, steps: u64, bytes: u64 }
 
 pub struct File { path: str, text: str }
 
-/// What `script` makes of `csv`, or why it can't. `table` is what `table.heme` has.
-pub fn filtered(table: str, script: File, csv: str) -> Result<Report, str> needs { heme.Natives } {
+/// A host for filters. `table` is what `table.heme` has.
+pub fn new_host(table: str) -> Result<heme.Host, str> {
     let host = heme.Host.new()
     for d in host.module("Table", table) { return .Err(d.render(TABLE, table)) }
     host.expect("report", "List<Map<Str, Str>> -> List<List<Str * Str>>") catch { d => return .Err(d.message.clone()) }
+    .Ok(move host)
+}
+
+/// What `script` makes of `csv`, or why it can't. `table` is what `table.heme` has.
+pub fn filtered(table: str, script: File, csv: str) -> Result<Report, str> needs { heme.Natives } {
+    let host = match new_host(table) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     let program = match host.compile(script.text) {
         .Ok(p) => p.clone()
         .Err(problems) => {

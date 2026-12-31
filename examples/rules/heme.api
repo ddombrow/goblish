@@ -1,0 +1,14 @@
+// What scripts can use here. The program that runs them writes this file.
+module Shop
+    // What a rule can use. Money is in cents.
+
+    type Item = { code: Str, price: Int, count: Int }
+    type Order = { customer: Str, items: List<Item> }
+
+    let cost item = item.price * item.count
+
+    let total (order: Order) = order.items |> List.map cost |> List.sum
+
+    let percent n amount = amount * n / 100
+Shop.matches : Str -> Str -> Bool
+expect discount : Order -> Int

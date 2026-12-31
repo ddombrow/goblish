@@ -121,3 +121,10 @@ test "many squares stay in the picture" {
         }
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host(std.sys.Fs.read_text("play.heme")?) else { assert false; return }
+        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+    }
+}

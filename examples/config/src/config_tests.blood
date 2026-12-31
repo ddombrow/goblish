@@ -31,3 +31,10 @@ test "mistakes in settings are found, with where they are" {
         }
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host(std.sys.Fs.read_text("examples/config/settings.heme")?) else { assert false; return }
+        assert std.sys.Fs.read_text("examples/config/heme.api")? == host.outline()
+    }
+}

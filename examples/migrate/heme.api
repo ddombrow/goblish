@@ -1,0 +1,8 @@
+// What scripts can use here. The program that runs them writes this file.
+module Sql
+    type Value = Null | Int of Int | Real of Float | Text of Str
+Db.exec : Str -> List<Value> => Unit
+Db.query : Str -> List<Value> => List<List<Value>>
+Db.changed : Unit => Int
+Db.last_id : Unit => Int
+expect up : Unit => Unit

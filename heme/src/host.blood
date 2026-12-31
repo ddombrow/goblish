@@ -9,13 +9,15 @@ pub struct Host {
     /// Where everything in `env.values` is.
     priv homes: Vec<Home>
     priv layouts: Layouts
-    priv wanted: Vec<Wanted> = []
+    wanted: Vec<Wanted> = []
     /// What the driver defines.
     priv entries: Map<str, Entry>
+    /// What was added for scripts, in that order. See `outline.blood`.
+    added: Vec<Added> = []
 }
 
 /// What a script has to define. The driver uses it as the value `id` of `env`, which is the global `slot`.
-priv struct Wanted { name: str, id: u32, slot: u32 }
+struct Wanted { name: str, id: u32, slot: u32 }
 
 /// A definition, and the layouts of its arguments and result.
 pub struct Entry { pub home: Home, pub types: Vec<u32> }
@@ -93,6 +95,7 @@ priv fn too_large(span: heme.syntax.Span) -> heme.syntax.Diagnostic {
 pub fn Host.native(mut h: Host, name: str, signature: str) fails { heme.syntax.Diagnostic } {
     let types = h.code.signatures.len().to_u32()
     let id = h.add_native(name, signature, .Host(types))?
+    h.added.push(.Function(name.clone(), signature.clone()))
     let signs = h.layouts.signature(mut h.env, h.env.values[id].ty)
     h.code.signatures.push(move signs)
     h.code.names.push(name.clone())
@@ -112,6 +115,7 @@ pub fn Host.handle(mut h: Host, name: str) fails { heme.syntax.Diagnostic } {
     for t in h.env.types { if t.name == own && t.module == module { fail problem("there already is a type `$name`", "") } }
     if module != "" { h.env.add_module(module) }
     let _ = h.env.add_type(heme.check.TypeInfo { name: own, module, params: 0, shape: .Handle })
+    h.added.push(.Handle(name.clone()))
 }
 
 /// Adds a function with effects, such as `Http.get` of type `Str => Result<Str, Str>`. When a script calls it, that waits
@@ -120,6 +124,7 @@ pub fn Host.handle(mut h: Host, name: str) fails { heme.syntax.Diagnostic } {
 pub fn Host.effect(mut h: Host, name: str, signature: str) fails { heme.syntax.Diagnostic } {
     let types = h.code.signatures.len().to_u32()
     let id = h.add_native(name, signature, .Effect(types))?
+    h.added.push(.Function(name.clone(), signature.clone()))
     let signs = h.layouts.signature(mut h.env, h.env.values[id].ty)
     h.code.signatures.push(move signs)
     h.code.names.push(name.clone())
@@ -131,6 +136,8 @@ pub fn Host.tasks(mut h: Host) {
     if h.env.value_ids.contains("Task.sleep") { return }
     let has_core = h.env.modules.contains("Core")
     h.effect("Task.sleep", "Int => Unit") ?? ()
+    h.added.truncate(h.added.len() - 1)
+    h.added.push(.Tasks)
     let core: Vec<str> = []
     for (name, signature, how) in TOGETHER {
         h.env.add_native(name, signature) ?? 0
@@ -199,6 +206,14 @@ pub fn Host.expect(mut h: Host, name: str, signature: str) fails { heme.syntax.D
     h.code.globals.push(0)
     h.homes.push(.Global(slot))
     h.wanted.push(Wanted { name: name.clone(), id, slot })
+    h.added.push(.Expect(name.clone(), signature.clone()))
+}
+
+/// The same host, but scripts don't have to define anything.
+pub fn Host.without_expected(h: Host) -> Host {
+    let out = h.clone()
+    out.wanted = []
+    out
 }
 
 /// Adds what the host calls: Heme that can use what a script defines, as `Script.name` for each `name` it's expected to have.
@@ -235,6 +250,7 @@ pub fn Host.module(mut h: Host, name: str, src: str) -> Vec<heme.syntax.Diagnost
             return [d.clone()]
         }
     }
+    h.added.push(.Module(name.clone(), src.clone()))
     []
 }
 

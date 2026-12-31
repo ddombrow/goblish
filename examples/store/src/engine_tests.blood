@@ -271,3 +271,10 @@ test "the scripts of this folder" {
         assert e.say(["CALL", "richest", "2"])? == "*2|*2|$$5|x1199|:1199|*2|$$5|x1198|:1198"
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host(std.sys.Fs.read_text("reply.heme")?) else { assert false; return }
+        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+    }
+}

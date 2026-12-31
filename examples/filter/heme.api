@@ -1,0 +1,16 @@
+// What scripts can use here. The program that runs them writes this file.
+module Table
+    // For reading a table. A row is a `Map` from the name of a column to what's in it, which is always a text.
+
+    let text name row = Map.get name row |> Option.default ""
+
+    // 0 if there's no number.
+    let int name row = text name row |> Int.parse |> Option.default 0
+
+    // The rows that `key` gives the same text for, by that text.
+    let group_by key rows =
+        let add groups row =
+            let name = key row
+            Map.set name (List.push row (Map.get name groups |> Option.default [])) groups
+        rows |> List.fold add Map.empty |> Map.to_list
+expect report : List<Map<Str, Str>> -> List<List<Str * Str>>

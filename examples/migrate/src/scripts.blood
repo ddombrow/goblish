@@ -42,7 +42,7 @@ pub fn compile_all(files: [(str, str)]) -> Result<Vec<Migration>, str> {
     .Ok(move out)
 }
 
-priv fn new_host() -> Result<heme.Host, str> {
+pub fn new_host() -> Result<heme.Host, str> {
     let host = heme.Host.new()
     for d in host.module("Sql", SQL) { return .Err(d.render("Sql", SQL)) }
     for (name, signature) in EFFECTS { host.effect(name, signature) catch { d => return .Err("$name: ${d.message}") } }

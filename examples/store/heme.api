@@ -1,0 +1,12 @@
+// What scripts can use here. The program that runs them writes this file.
+module Reply
+    // What a script answers. `Fail` also takes back everything it has changed, as does anything that goes wrong in it.
+    type Reply = Nil | Int of Int | Text of Str | Many of List<Reply> | Fail of Str
+
+    let ok = Text "OK"
+Store.get : Str => Option<Str>
+Store.set : Str -> Str => Unit
+Store.delete : Str => Bool
+Store.scan : Str -> Str -> Int => List<Str * Str>
+Store.now : Unit => Int
+expect run : List<Str> => Reply

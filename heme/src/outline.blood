@@ -1,0 +1,150 @@
+/// What a host offers, as text. A program writes it, so that `heme check` and `heme lsp` know what its scripts can use:
+///
+///     type Db.Connection
+///     Db.get : Db.Connection -> Str -> Option<Str>
+///     Http.get : Str => Result<Str, Str>
+///     tasks
+///     expect main : List<Str> -> Str
+///     module Ui
+///         let text s = ...
+///
+/// In this order, as each can use what's before it. The text of a module is all of it, four blanks further in.
+namespace heme
+
+/// What a host was told to add.
+pub enum Added { Handle(str), Function(str, str), Tasks, Expect(str, str), Module(str, str) }
+
+/// What this host offers, for a file `heme.api` next to the scripts.
+pub fn Host.outline(h: Host) -> str {
+    let out = "// What scripts can use here. The program that runs them writes this file.\n"
+    for a in h.added {
+        match a {
+            .Handle(name) => out.push("type $name\n")
+            .Function(name, signature) => out.push("$name : ${signature.trim()}\n")
+            .Tasks => out.push("tasks\n")
+            .Expect(name, signature) => out.push("expect $name : ${signature.trim()}\n")
+            .Module(name, src) => {
+                out.push("module $name\n")
+                // Blanks at the end say nothing.
+                for line in src.trim_end().lines() { out.push(if line == "" { "\n" } else { "    $line\n" }) }
+            }
+        }
+    }
+    out
+}
+
+/// What a module of the host's is made of, or nothing.
+pub fn Host.module_text(h: Host, name: str) -> str {
+    for a in h.added { if a is .Module(n, src) && n == name { return src.trim_end().clone() } }
+    ""
+}
+
+/// One line of an outline, or a module with the lines of its text.
+priv struct Line { at: u64, what: Added }
+
+/// Reads an outline, or says in which line something is wrong.
+priv fn read_outline(text: str) -> Vec<Line> fails { heme.syntax.Diagnostic } {
+    let lines: Vec<str> = []
+    for line in text.lines() { lines.push(line.clone()) }
+    let out: Vec<Line> = []
+    let i = 0u64
+    while i < lines.len() {
+        let line = lines[i].trim_end().clone()
+        let at = i
+        i += 1
+        if line == "" || line.starts_with("//") { continue }
+        if line == "tasks" { out.push(Line { at, what: .Tasks }); continue }
+        if line.starts_with("type ") { out.push(Line { at, what: .Handle(line[5..line.len()].trim().clone()) }); continue }
+        if line.starts_with("module ") {
+            let src = ""
+            while i < lines.len() && (lines[i].trim() == "" || lines[i].starts_with("    ")) {
+                src.push(if lines[i].starts_with("    ") { lines[i][4..lines[i].len()].clone() } else { "" })
+                src.push("\n")
+                i += 1
+            }
+            out.push(Line { at, what: .Module(line[7..line.len()].trim().clone(), src.trim_end().clone()) })
+            continue
+        }
+        let dots = line.find(" : ") ?? fail wrong_line(at, line, "this has to be a function, `type`, `module`, `expect` or `tasks`")
+        let (name, signature) = (line[0..dots].trim().clone(), line[dots + 3..line.len()].trim().clone())
+        out.push(Line { at, what: if name.starts_with("expect ") { .Expect(name[7..name.len()].trim().clone(), signature) } else { .Function(name, signature) } })
+    }
+    out
+}
+
+priv fn wrong_line(at: u64, line: str, message: str) -> heme.syntax.Diagnostic {
+    heme.syntax.Diagnostic { message: message.clone(), hint: "", span: heme.syntax.Span { from: 0, to: line.len().to_u32(), line: at.to_u32() + 1, col: 1 } }
+}
+
+/// A host that offers what an outline says. It's for looking at scripts: what they'd need to run is missing. If it fails, the
+/// line it's about is in what it fails with.
+pub fn Host.from_outline(text: str) -> Host fails { heme.syntax.Diagnostic } {
+    let h = Host.new()
+    for e in read_outline(text)? {
+        match e.what {
+            .Tasks => h.tasks()
+            .Handle(name) => h.handle(name) catch { d => fail in_line(d, e.at) }
+            .Function(name, signature) => {
+                if signature.contains("=>") { h.effect(name, signature) catch { d => fail in_line(d, e.at) } }
+                else { h.native(name, signature) catch { d => fail in_line(d, e.at) } }
+            }
+            .Expect(name, signature) => h.expect(name, signature) catch { d => fail in_line(d, e.at) }
+            .Module(name, src) => {
+                let wrong = h.module(name, src)
+                if wrong.len() > 0 { fail in_line(wrong[0], e.at + wrong[0].span.line.to_u64()) }
+            }
+        }
+    }
+    h
+}
+
+/// The same problem, but in this line of the outline.
+priv fn in_line(d: heme.syntax.Diagnostic, at: u64) -> heme.syntax.Diagnostic {
+    heme.syntax.Diagnostic { message: d.message.clone(), hint: d.hint.clone(), span: heme.syntax.Span { from: 0, to: 0, line: at.to_u32() + 1, col: 1 } }
+}
+
+/// Where the outline has `name` of `module`, or the module itself if there's no name.
+pub fn outline_place(text: str, module: str, name: str) -> Option<heme.syntax.Span> {
+    let full = if module == "" { name.clone() } else { "$module.$name" }
+    for e in read_outline(text) catch { heme.syntax.Diagnostic { .. } => return .None } {
+        match e.what {
+            .Handle(n) => if n == full { return .Some(span_in(text, e.at, 5, n.len())) }
+            .Function(n, _) => if n == full { return .Some(span_in(text, e.at, 0, n.len())) }
+            .Module(n, src) => if n == module {
+                if name == "" { return .Some(span_in(text, e.at, 7, n.len())) }
+                let .Some(found) = defined_in(heme.syntax.parse(src).script, name) else { continue }
+                let start = found.from.to_u64()
+                while start > 0 && src.byte(start - 1) != '\n' { start -= 1 }
+                return .Some(span_in(text, e.at + found.line.to_u64(), found.from.to_u64() - start + 4, (found.to - found.from).to_u64()))
+            }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// `len` bytes from the byte `col` of a line, which is counted from 0.
+priv fn span_in(text: str, line: u64, col: u64, len: u64) -> heme.syntax.Span {
+    let at = 0u64
+    let n = 0u64
+    while n < line && at < text.len() {
+        if text.byte(at) == '\n' { n += 1 }
+        at += 1
+    }
+    heme.syntax.Span { from: (at + col).to_u32(), to: (at + col + len).to_u32(), line: line.to_u32() + 1, col: col.to_u32() + 1 }
+}
+
+/// Where a script defines a value, type, case or field: the last one, as that's the one others see.
+pub fn defined_in(s: heme.syntax.Script, name: str) -> Option<heme.syntax.Span> {
+    let out: Option<heme.syntax.Span> = .None
+    for item in s.items {
+        match item {
+            .Let { bindings, .. } => for b in bindings { if s.pats[b.pat] is .Var(n) && s.names[n] == name { out = .Some(s.pat_spans[b.pat]) } }
+            .Type(def) => {
+                if s.names[def.name] == name { out = .Some(def.span) }
+                for p in def.parts { if s.names[p.name] == name { out = .Some(p.span) } }
+            }
+        }
+    }
+    out
+}

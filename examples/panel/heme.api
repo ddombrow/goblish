@@ -1,0 +1,96 @@
+// What scripts can use here. The program that runs them writes this file.
+module Ui
+    // What panels are made of. A script defines `plugin`, which gets what was written after its name and gives a `Panel`.
+
+    type Tone = Plain | Good | Bad | Dim | Strong
+
+    type Line = { text: Str, tone: Tone }
+
+    // Text: a row for each line. Pick: a list with one of them picked, that takes the room there is and scrolls. Input: what it's
+    // for, and what's been typed. Row: side by side, all of the same width.
+    type View =
+        | Text of List<Line>
+        | Pick of List<Line> * Int
+        | Input of Str * Str
+        | Row of List<View>
+        | Column of List<View>
+
+    // Key: what's typed, such as `a` or `é`, or the key's name: `ret`, `space`, `up`, `C-a`.
+    type Event = Key of Str | Paste of Str
+
+    type Output = { code: Int, out: Str, err: Str }
+
+    // What a panel wants done. `Run` has a program, its arguments, and what then becomes of the state there is by that time. It gets
+    // an `Error` if the program couldn't be run, or mayn't.
+    type Do<'s> = Run of Str * List<Str> * (Result<Output, Str> -> 's -> 's * List<Do<'s>>) | Close
+
+    // What a script says about its panel. `'s` is its state, which can be anything.
+    type Parts<'s> = {
+        title: Str,
+        start: 's * List<Do<'s>>,
+        view: 's -> View,
+        on: Event -> 's -> 's * List<Do<'s>>
+    }
+
+    // What the host gets, whatever the state is: that's only inside of these functions. `asks` are the programs that are new since the
+    // last event.
+    type Ask = { id: Int, program: Str, args: List<Str> }
+
+    type Panel = {
+        title: Str,
+        is_open: Bool,
+        asks: List<Ask>,
+        view: Unit -> View,
+        on: Event -> Panel,
+        finish: Int -> Result<Output, Str> -> Panel
+    }
+
+    // `waiting` has what's to be done after each program that hasn't ended yet, and `next` is the number of the next one.
+    let rec made (parts: Parts<'s>) waiting next (state, wanted) =
+        let runs = wanted |> List.filter_map (fun w -> match w with Run (program, args, after) -> Some (program, args, after) | Close -> None)
+        let new = runs |> List.mapi (fun i (program, args, after) -> ({ id = next + i, program = program, args = args }, after))
+        let all = waiting @ (new |> List.map (fun (ask, after) -> (ask.id, after)))
+        let later = next + List.len new
+        {
+            title = parts.title,
+            is_open = List.len runs = List.len wanted,
+            asks = new |> List.map (fun (ask, _) -> ask),
+            view = fun () -> parts.view state,
+            on = fun event -> made parts all later (parts.on event state),
+            finish = fun id output ->
+                match all |> List.find (fun (i, _) -> i = id) with
+                | Some (_, after) -> made parts (all |> List.filter (fun (i, _) -> i <> id)) later (after output state)
+                | None -> made parts all later (state, [])
+        }
+
+    let panel parts = made parts [] 0 parts.start
+
+    let line tone text = { text = text, tone = tone }
+
+    // What's picked in a list of `count` after a key.
+    let pick key count at =
+        let to = match key with
+            | "up" | "C-p" -> at - 1
+            | "down" | "C-n" -> at + 1
+            | "pageup" -> at - 10
+            | "pagedown" -> at + 10
+            | "home" -> 0
+            | "end" -> count - 1
+            | _ -> at
+        max 0 (min to (count - 1))
+
+    let is_inside b = b >= 128 && b < 192
+
+    // What's been typed after another key. Keys that type nothing leave it as it is.
+    let typed key text =
+        let first = Str.bytes key |> Bytes.get 0 |> Option.default 0
+        if key = "space" then text + " "
+        else if key = "backspace" then
+            let b = Str.bytes text
+            let mut to = Bytes.len b - 1
+            while to > 0 && is_inside (Bytes.get to b |> Option.default 0) do to <- to - 1
+            Str.slice 0 (max to 0) text
+        else if key = "C-u" then ""
+        else if Str.len key = 1 || first >= 128 then text + key
+        else text
+expect plugin : List<Str> -> Panel

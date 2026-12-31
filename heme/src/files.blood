@@ -42,7 +42,7 @@ pub fn file_of(module: str) -> str {
 pub fn Host.has_module(h: Host, name: str) -> bool { h.env.modules.contains(name) }
 
 /// Types have the same kind of names.
-priv fn is_module_name(name: str) -> bool {
+fn is_module_name(name: str) -> bool {
     if name.len() == 0 || !(name.byte(0) >= 'A' && name.byte(0) <= 'Z') { return false }
     for i in 0..name.len() {
         let b = name.byte(i)

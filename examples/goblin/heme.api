@@ -1,0 +1,59 @@
+// What scripts can use here. The program that runs them writes this file.
+module Editor
+    // What goblin tells a command, and what a command can ask for.
+
+    // Which text a command is given: that of each selection, every line a selection touches (whole, but without its line
+    // ending), or the whole file as one.
+    type Gets = Selections | Lines | Everything
+
+    // From one byte of the file up to another. `back` is for one that was made backwards, so that its cursor is at the start.
+    type Selection = { from: Int, to: Int, back: Bool }
+
+    // Some of the file: the byte and the line it starts at, both counted from 0.
+    type Text = { from: Int, line: Int, text: Str }
+
+    // Puts `text` in place of what's from one byte of the file up to another.
+    type Edit = { from: Int, to: Int, text: Str }
+
+    // Change: edits in any order, that don't overlap. Replace: a new text for each of `texts`, in order. Insert: the same text
+    // at every cursor. Select: what to select. Status: a message at the bottom of the screen.
+    type Action =
+        | Change of List<Edit>
+        | Replace of List<Str>
+        | Insert of Str
+        | Select of List<Selection>
+        | Status of Str
+
+    // `line` is what can start a comment to the end of the line, the usual one first, and `open` and `close` go around others.
+    // They're empty if the language has no such comments, or goblin doesn't know it.
+    type Comment = { line: List<Str>, open: Str, close: Str }
+
+    // `count` is the number typed before a key, or 1, and `register` what followed `"`, or `"`. `eol` is the file's line ending,
+    // `tab` how many columns a tab is, and `indent` one level of indentation.
+    type Context = {
+        arg: Str
+        path: Str
+        count: Int
+        register: Str
+        eol: Str
+        tab: Int
+        indent: Str
+        comment: Comment
+        selections: List<Selection>
+        texts: List<Text>
+    }
+
+    type Command = { name: Str, doc: Str, gets: Gets, run: Context -> List<Action> }
+module Comments
+    // Whether a file is just text, where a `#` is no comment. So is one without a name.
+    let is_prose path = path = "" || List.any (fun ending -> Str.ends_with ending path) [".txt", ".text", ".rst", ".adoc", ".org"]
+
+    // How many bytes of spaces and tabs a line starts with. Other blanks count as text.
+    let indent_of line = line |> Str.bytes |> Bytes.count_while (fun b -> b = ' ' || b = '\t')
+
+    // Which of `marks` a line starts with after its indentation, or nothing. The longest, as those of documentation often start
+    // with that of another comment.
+    let marker marks line =
+        let text = Str.drop (indent_of line) line
+        marks |> List.fold (fun best mark -> if Str.len mark > Str.len best && Str.starts_with mark text then mark else best) ""
+expect commands : List<Command>

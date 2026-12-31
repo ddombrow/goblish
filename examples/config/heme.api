@@ -1,0 +1,28 @@
+// What scripts can use here. The program that runs them writes this file.
+module Settings
+    // What this program can be told. Scripts can use these types and values: that's all the documentation a setting needs.
+
+    type Level = Debug | Info | Warning
+
+    // Where the program runs, so that settings can depend on it.
+    type Machine = { name: Str, cores: Int }
+
+    type Route = { path: Str, target: Str, seconds: Int }
+
+    type Config = { port: Int, workers: Int, level: Level, routes: List<Route> }
+
+    let default = { port = 8080, workers = 1, level = Info, routes = [] }
+
+    // A route with the usual time to wait.
+    let route path target = { path = path, target = target, seconds = 30 }
+
+    // What types can't say.
+    let problems config =
+        let bad_port = if config.port < 1 || config.port > 65535 then [$"{config.port} isn't a port"] else []
+        let bad_workers = if config.workers < 1 then ["there has to be a worker"] else []
+        let bad_routes =
+            config.routes
+            |> List.filter (fun r -> not (Str.starts_with "/" r.path))
+            |> List.map (fun r -> $"the path `{r.path}` has to start with /")
+        List.concat [bad_port, bad_workers, bad_routes]
+expect config : Machine -> Config

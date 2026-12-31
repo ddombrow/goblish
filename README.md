@@ -211,6 +211,22 @@ tools/get-blood.sh                                 # the Blood compiler for this
 ./heme check examples/tour.heme
 ```
 
+### Scripts that use what a program gives them
+
+`heme check` finds out what that is from a file `heme.api`, next to the scripts or in a folder above them:
+
+```
+type Db.Connection
+Db.name : Db.Connection -> Str
+Http.get : Str => Result<Str, Str>
+expect main : List<Str> -> Str
+module Ui
+    type Look = Plain | Loud
+```
+
+`host.outline()` gives this text, so the program can write it, or a test can make sure that it's still right. The examples do the
+latter. Files that others import, and those that are modules of the host, don't have to define what's expected.
+
 ## Examples
 
 [`examples/tour.heme`](examples/tour.heme) is the language on one page. The others are programs with scripts:

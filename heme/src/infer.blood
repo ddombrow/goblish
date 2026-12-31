@@ -30,7 +30,15 @@ pub struct Checked {
     /// The binder that a `<-` changes, by the place of its new value.
     pub set_binders: Vec<u32>
     pub problems: Vec<heme.syntax.Diagnostic>
+    /// Types from here on are its own.
+    pub own: u32 = 0
+    /// For `HERE`: the binders that are in reach there, or the type of what's before its dot.
+    pub in_reach: Option<Vec<u32>> = .None
+    pub before_dot: Option<u32> = .None
 }
+
+/// Stands for what's still to be written, in a script that's looked at. See `look.blood`.
+pub const HERE: str = "zz_here_zz"
 
 @derive(Copy)
 priv enum Place { Field(u32), Init(u32), Pat(u32) }
@@ -79,6 +87,8 @@ pub struct Checker {
     priv asked: Map<u32, u32>
     /// The same for the `fun` that comes next, or `NONE`.
     priv hint: u32 = NONE
+    /// Whether it's to find out what it can, whatever is wrong.
+    priv is_looking: bool = false
 }
 
 /// A type variable that's written in a script. It belongs to the innermost `let` that it's first written in, and only
@@ -93,16 +103,22 @@ pub fn check(env: Env, src: str) -> Checked { check_module(env, src, "", []) }
 /// has a field that several records have. What's more general can become less so.
 pub fn check_for(env: Env, src: str, wanted: [(str, u32)]) -> Checked { check_module(env, src, "", wanted) }
 
+/// Finds out what it can about a script that may be unfinished: what doesn't parse is left out, and the rest is checked. It only
+/// says what's wrong with the types if all of it parses, as something could be missing otherwise.
+pub fn look(env: Env, src: str, module: str, wanted: [(str, u32)]) -> Checked { check_as(env, src, module, wanted, true) }
+
 /// Checks a script whose definitions will be `module`'s.
-priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> Checked {
+priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> Checked { check_as(env, src, module, wanted, false) }
+
+priv fn check_as(env: Env, src: str, module: str, wanted: [(str, u32)], is_looking: bool) -> Checked {
     let parsed = heme.syntax.parse(src)
     let s = parsed.script.clone()
     let exprs = s.exprs.len()
     let pats = s.pats.len()
     let c = Checker {
-        module: module.clone(), own: env.types.len().to_u32(), own_causes: env.causes.len(), current: Vec.filled(s.names.len(), NONE), asked: Map.new()
+        module: module.clone(), own: env.types.len().to_u32(), own_causes: env.causes.len(), current: Vec.filled(s.names.len(), NONE), asked: Map.new(), is_looking
         out: Checked {
-            env: env.clone(), script: s.clone(), binders: [], problems: parsed.problems.clone()
+            env: env.clone(), script: s.clone(), binders: [], problems: if is_looking { [] } else { parsed.problems.clone() }, own: env.types.len().to_u32()
             expr_types: Vec.filled(exprs, BAD), expr_refs: Vec.filled(exprs, Ref.None), pat_types: Vec.filled(pats, BAD), pat_refs: Vec.filled(pats, Ref.None)
             field_slots: Vec.filled(exprs, NONE), init_slots: Vec.filled(exprs, NONE), pat_slots: Vec.filled(pats, NONE), set_binders: Vec.filled(exprs, NONE)
         }
@@ -135,6 +151,7 @@ priv fn check_module(env: Env, src: str, module: str, wanted: [(str, u32)]) -> C
         }
     }
     c.out.env.own = NONE
+    if is_looking && parsed.problems.len() > 0 { c.out.problems = parsed.problems.clone() }
     c.out.problems.sort_by { a, b => a.span.from.cmp(b.span.from) }
     c.out.clone()
 }
@@ -155,6 +172,14 @@ pub fn Env.add_source(mut v: Env, name: str, src: str) -> Checked {
     v.add_module(name)
     for b in checked.binders { if b.is_global { v.add_value("$name.${checked.script.names[b.name]}", b.ty) } }
     checked.clone()
+}
+
+/// The same for what `look` found out about it, whatever is wrong with it.
+pub fn Env.add_looked(mut v: Env, name: str, k: Checked) {
+    v = k.env.clone()
+    v.refill()
+    v.add_module(name)
+    for b in k.binders { if b.is_global { v.add_value("$name.${k.script.names[b.name]}", b.ty) } }
 }
 
 /// Checks a part of the library that's written in Heme. The library says what types it has.
@@ -179,7 +204,7 @@ pub fn Checker.complain(mut c: Checker, span: heme.syntax.Span, message: str, hi
 }
 
 /// Whether there's no use in going on.
-priv fn Checker.has_enough(c: Checker) -> bool { c.out.env.is_dead || c.out.problems.len() >= heme.syntax.MAX_PROBLEMS }
+priv fn Checker.has_enough(c: Checker) -> bool { c.out.env.is_dead || (c.out.problems.len() >= heme.syntax.MAX_PROBLEMS && !c.is_looking) }
 
 priv fn Checker.fresh(mut c: Checker) -> u32 { c.out.env.fresh(c.level, .Any) }
 
@@ -445,7 +470,7 @@ priv fn op_text(op: heme.syntax.Op) -> str {
     match op { .Pipe => "|>", .Or => "||", .And => "&&", .Eq => "=", .Ne => "<>", .Lt => "<", .Le => "<=", .Gt => ">", .Ge => ">=", .Cons => "::", .Add => "+", .Sub => "-", .Mul => "*", .Div => "/", .Rem => "%" }
 }
 
-priv fn class_text(class: Class) -> str {
+pub fn class_text(class: Class) -> str {
     match class {
         .Any => "anything"
         .Eq => "something without a function in it"
@@ -588,7 +613,7 @@ priv fn Checker.infer(mut c: Checker, s: heme.syntax.Script, e: u32) -> u32 {
         .Field { base, name, at } => {
             let t = c.infer(s, base)
             let out = c.fresh()
-            c.field(s, Want { base: t, name, out, span: at, place: .Field(e) })
+            if c.is_looking && s.names[name] == HERE { c.out.before_dot = .Some(t) } else { c.field(s, Want { base: t, name, out, span: at, place: .Field(e) }) }
             out
         }
         .Update { base, inits } => {
@@ -794,6 +819,12 @@ priv fn Checker.captured(mut c: Checker, s: heme.syntax.Script, span: heme.synta
 
 priv fn Checker.variable(mut c: Checker, s: heme.syntax.Script, e: u32, name: heme.syntax.Name) -> u32 {
     let span = s.expr_spans[e]
+    if c.is_looking && name.module == NONE && s.names[name.name] == HERE {
+        let all: Vec<u32> = []
+        for i in 0..c.scope.len() { if c.current[c.scope[i].name] == i.to_u32() { all.push(c.scope[i].binder) } }
+        c.out.in_reach = .Some(move all)
+        return c.fresh()
+    }
     if name.module == NONE && c.current[name.name] != NONE {
         let id = c.scope[c.current[name.name]].binder
         let b = c.out.binders[id]

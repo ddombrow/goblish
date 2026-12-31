@@ -16,8 +16,8 @@ pub struct Route { path: str, target: str, seconds: i64 }
 
 pub struct File { path: str, text: str }
 
-/// The settings in `file` for a machine, or everything that's wrong with them. `settings` is what `settings.heme` has.
-pub fn load(settings: str, file: File, machine: str, cores: i64) -> Result<Config, str> needs { heme.Natives } {
+/// A host for configurations. `settings` is what `settings.heme` has.
+pub fn new_host(settings: str) -> Result<heme.Host, str> {
     let host = heme.Host.new()
     for d in host.module("Settings", settings) { return .Err(d.render("settings.heme", settings)) }
     host.expect("config", "Machine -> Config") catch { d => return .Err(d.message.clone()) }
@@ -25,6 +25,12 @@ pub fn load(settings: str, file: File, machine: str, cores: i64) -> Result<Confi
     let driver = "let load machine =\n    let config = Script.config machine\n    match Settings.problems config with\n    | [] -> Ok config\n    | wrong -> Error (Str.join \"\\n\" wrong)"
     for d in host.driver(driver) { return .Err(d.render("driver", driver)) }
 
+    .Ok(move host)
+}
+
+/// The settings in `file` for a machine, or everything that's wrong with them. `settings` is what `settings.heme` has.
+pub fn load(settings: str, file: File, machine: str, cores: i64) -> Result<Config, str> needs { heme.Natives } {
+    let host = match new_host(settings) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     let program = match host.compile(file.text) {
         .Ok(p) => p.clone()
         .Err(problems) => {

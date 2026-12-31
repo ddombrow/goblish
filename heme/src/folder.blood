@@ -1,0 +1,611 @@
+/// The scripts of a folder, and what an editor asks about them. Everything goes by file names and bytes. Nothing is read here: whoever
+/// has the files says what's in them.
+namespace heme
+
+/// Where something is. `file` is `heme.api` for what the host has.
+pub struct Spot { pub file: str, pub span: heme.syntax.Span }
+
+pub struct Note { pub span: heme.syntax.Span, pub message: str, pub hint: str }
+
+/// What can come next.
+pub struct Offer { pub name: str, pub kind: Kind, pub detail: str = "", pub is_key: bool = false }
+
+/// The function that's being given arguments. `parts` is its type, cut into parameters and what it gives.
+pub struct Calling { pub name: str, pub parts: Vec<str>, pub active: u64, pub notes: str }
+
+/// A definition at the top of a file, with all of its text from `all.0` up to `all.1`.
+pub struct Symbol { pub name: str, pub kind: Kind, pub span: heme.syntax.Span, pub all: (u64, u64), pub detail: str, pub parts: Vec<Symbol> = [] }
+
+pub struct Hover { pub span: heme.syntax.Span, pub text: str, pub notes: str }
+
+pub struct Change { pub file: str, pub span: heme.syntax.Span, pub text: str }
+
+pub const API: str = "heme.api"
+
+pub struct Folder {
+    host: Host
+    /// The same, but scripts don't have to define anything.
+    lenient: Host
+    /// The outline that `host` is from.
+    api: str
+    files: Vec<(str, str)>
+    /// What's known about each of them as a script of its own, for as long as nothing changes.
+    looks: Vec<Option<Known>>
+}
+
+/// `env` has the types of the marks.
+struct Known { main: heme.check.Checked, marks: Vec<Mark>, env: heme.check.Env }
+
+pub fn Folder.new(host: Host, api: str) -> Folder {
+    Folder { host: host.clone(), lenient: host.without_expected(), api: api.clone(), files: [], looks: [] }
+}
+
+/// Says what's in a file, which can be a new one.
+pub fn Folder.set(mut f: Folder, name: str, src: str) {
+    let at = f.place_of(name)
+    if at is .Some(i) {
+        if f.files[i].1 == src { return }
+        f.files[i].1 = src.clone()
+    } else { f.files.push((name.clone(), src.clone())) }
+    f.forget()
+}
+
+pub fn Folder.remove(mut f: Folder, name: str) {
+    f.files.retain { one => one.0 != name }
+    f.forget()
+}
+
+priv fn Folder.forget(mut f: Folder) {
+    f.looks = []
+    for _i in 0..f.files.len() { f.looks.push(.None) }
+}
+
+pub fn Folder.names(f: Folder) -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, _) in f.files { out.push(name.clone()) }
+    out
+}
+
+pub fn Folder.text(f: Folder, name: str) -> str { if f.place_of(name) is .Some(i) { f.files[i].1.clone() } else { "" } }
+
+priv fn Folder.place_of(f: Folder, name: str) -> Option<u64> {
+    for i in 0..f.files.len() { if f.files[i].0 == name { return .Some(i) } }
+    .None
+}
+
+/// The module of a file, `UserPages` for `user_pages.heme`, or nothing if it can't be one.
+pub fn module_of(file: str) -> str {
+    if !file.ends_with(".heme") { return "" }
+    for i in 0..file.len() { if file.byte(i) >= 128 { return "" } }
+    let out = ""
+    let is_new = true
+    for i in 0..file.len() - 5 {
+        let b = file[i..i + 1].clone()
+        if b == "_" { is_new = true; continue }
+        out.push(if is_new { b.upper() } else { b })
+        is_new = false
+    }
+    if is_module_name(out) && file_of(out) == file { out } else { "" }
+}
+
+/// All the files that others can import.
+priv fn Folder.modules(f: Folder) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (name, src) in f.files {
+        let module = module_of(name)
+        if module != "" && !f.host.has_module(module) { out.push((module, src.clone())) }
+    }
+    out
+}
+
+/// Whether another file imports it. Such a file doesn't have to define what the host wants of a script.
+priv fn Folder.is_imported(f: Folder, name: str) -> bool {
+    let module = module_of(name)
+    for (other, src) in f.files { if other != name && module != "" && imports(src).contains(module) { return true } }
+    false
+}
+
+/// Everything that's wrong with a file.
+pub fn Folder.problems(mut f: Folder, name: str) -> Vec<Note> {
+    let i = f.place_of(name) ?? return []
+    let src = f.files[i].1.clone()
+    // Nor does one that the host makes a module of.
+    let host = if f.is_imported(name) || f.host.has_module(module_of(name)) { f.lenient.clone() } else { f.host.clone() }
+    let files = f.modules()
+    let out: Vec<Note> = []
+    let .Err(all) = host.compile_all(files.view_of(), src) else { return [] }
+    for p in all { if p.file == "" { out.push(Note { span: p.what.span, message: p.what.message.clone(), hint: p.what.hint.clone() }) } }
+    if out.len() > 0 { return out }
+    // Something is wrong with a file it needs, which is said there. This one can still have mistakes of its own.
+    let main = f.known(i).main
+    for d in main.problems { out.push(Note { span: d.span, message: d.message.clone(), hint: d.hint.clone() }) }
+    for n in main.script.imports {
+        let module = main.script.names[n.name].clone()
+        for p in all { if p.file == module && out.len() == 0 { out.push(Note { span: n.span, message: "there's something wrong in `${file_of(module)}`", hint: "line ${p.what.span.line}: ${p.what.message}" }) } }
+    }
+    out
+}
+
+priv fn Folder.known(mut f: Folder, i: u64) -> Known {
+    if f.looks[i] is .Some(one) { return one.clone() }
+    let files = f.modules()
+    let look = f.host.look(files.view_of(), f.files[i].1)
+    let (marks, env) = look.marks(look.files.len() - 1)
+    let out = Known { main: look.main().checked, marks: move marks, env: move env }
+    f.looks[i] = .Some(out.clone())
+    out
+}
+
+/// The name of the file that a mark's definition is in.
+priv fn def_file(name: str, def: Def) -> str { if def.file == "" { name.clone() } else { file_of(def.file) } }
+
+pub fn Folder.definition(mut f: Folder, name: str, at: u64) -> Option<Spot> {
+    let i = f.place_of(name) ?? return .None
+    let marks = f.known(i).marks
+    let .Some(m) = mark_at(marks, at) else { return .None }
+    if m.def is .Some(def) { return .Some(Spot { file: def_file(name, def), span: def.span }) }
+    let module = if m.kind is .Module { m.name.clone() } else { m.module.clone() }
+    // The host may have the module from a file that's here.
+    let file = file_of(module)
+    let own = f.text(file)
+    if own != "" && f.host.module_text(module) == own.trim_end() {
+        if m.kind is .Module { return .Some(Spot { file, span: heme.syntax.Span { from: 0, to: 0, line: 1, col: 1 } }) }
+        if defined_in(heme.syntax.parse(own).script, m.name) is .Some(span) { return .Some(Spot { file, span }) }
+    }
+    match m.kind {
+        .Module => if outline_place(f.api, m.name, "") is .Some(span) { .Some(Spot { file: API, span }) } else { .None }
+        _ => if outline_place(f.api, m.module, m.name) is .Some(span) { .Some(Spot { file: API, span }) } else { .None }
+    }
+}
+
+/// Everywhere that what's at this place is used, and where it's defined.
+pub fn Folder.uses(mut f: Folder, name: str, at: u64) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for (spot, _) in f.uses_with_marks(name, at) { out.push(spot.clone()) }
+    out
+}
+
+priv fn Folder.uses_with_marks(mut f: Folder, name: str, at: u64) -> Vec<(Spot, Mark)> {
+    let i = f.place_of(name) ?? return []
+    let marks = f.known(i).marks
+    let .Some(m) = mark_at(marks, at) else { return [] }
+    let want: Option<Spot> = if m.def is .Some(def) { .Some(Spot { file: def_file(name, def), span: def.span }) } else { .None }
+    let out: Vec<(Spot, Mark)> = []
+    for k in 0..f.files.len() {
+        let own = f.files[k].0.clone()
+        for other in f.known(k).marks {
+            let is_same = if want is .Some(w) {
+                if other.def is .Some(def) { def.span.from == w.span.from && def.span.to == w.span.to && def_file(own, def) == w.file } else { false }
+            } else { other.def is .None && other.name == m.name && other.module == m.module && kind_text(other.kind) == kind_text(m.kind) }
+            if is_same { out.push((Spot { file: own.clone(), span: other.span }, other.clone())) }
+        }
+    }
+    out
+}
+
+pub fn kind_text(k: Kind) -> str { match k { .Value => "value", .Type => "type", .Case => "case", .Field => "field", .Module => "module" } }
+
+/// What has to change so that what's here is called `new`, or why that's not possible. Afterwards everything has to mean the
+/// same, so it's tried first.
+pub fn Folder.rename(mut f: Folder, name: str, at: u64, new: str) -> Result<Vec<Change>, str> {
+    let all = f.uses_with_marks(name, at)
+    if all.len() == 0 { return .Err("there's no name here that can be changed") }
+    let m = all[0].1.clone()
+    if m.def is .None { return .Err("`${m.name}` isn't defined in these files") }
+    if m.kind is .Module { return .Err("a module is called like its file: rename that") }
+    let lexed = heme.syntax.lex(new)
+    let is_upper = m.kind is .Type | .Case
+    let is_name = lexed.problems.len() == 0 && lexed.tokens.len() == 2 && (if is_upper { lexed.tokens[0].kind is .Upper(_) } else { lexed.tokens[0].kind is .Lower(_) })
+    if !is_name { return .Err("`$new` can't be the name of a ${kind_text(m.kind)}") }
+    if new == m.name { return .Ok([]) }
+    let out: Vec<Change> = []
+    for (spot, mark) in all {
+        // `{ x }` stands for both, so the other one has to stay.
+        let text = if !mark.is_short { new.clone() } else if mark.kind is .Field { "$new = ${mark.name}" } else { "${mark.name} = $new" }
+        out.push(Change { file: spot.file.clone(), span: spot.span, text })
+    }
+    let g = f.clone()
+    for file in f.names() { g.set(file, changed(f.text(file), file, out)) }
+    // The same names in the same order, each defined by the same one as before.
+    for i in 0..f.files.len() {
+        let (before, after) = (f.known(i).marks, g.known(i).marks)
+        if shape_of(before) != shape_of(after) || f.problems(f.files[i].0.clone()).len() != g.problems(f.files[i].0.clone()).len() {
+            return .Err("something else is called `$new` here, so this would change what `${f.files[i].0}` means")
+        }
+    }
+    .Ok(move out)
+}
+
+/// The text with the changes for this file.
+pub fn changed(src: str, file: str, all: Vec<Change>) -> str {
+    let mine: Vec<Change> = []
+    for c in all { if c.file == file { mine.push(c.clone()) } }
+    mine.sort_by { a, b => a.span.from.cmp(b.span.from) }
+    let out = ""
+    let from = 0u64
+    for c in mine {
+        out.push(src[from..c.span.from.to_u64()])
+        out.push(c.text)
+        from = c.span.to.to_u64()
+    }
+    "$out${src[from..src.len()]}"
+}
+
+/// For each name, which one of the names here its definition is, or that it's elsewhere. Fields are counted for themselves, as a
+/// field and a new name can be one in `{ x }` before, and two after.
+priv fn shape_of(marks: Vec<Mark>) -> Vec<str> {
+    let out: Vec<str> = []
+    for is_field in [false, true] {
+        let places: Map<u32, u64> = Map.new()
+        for m in marks { if (m.kind is .Field) == is_field { places.insert(m.span.from, places.len()) } }
+        for m in marks {
+            if (m.kind is .Field) != is_field { continue }
+            let where = match m.def { .Some(d) if d.file == "" => "${places.get(d.span.from) ?? 0}", .Some(d) => d.file.clone(), .None => m.module.clone() }
+            out.push("${kind_text(m.kind)} $where")
+        }
+    }
+    out
+}
+
+pub fn Folder.hover(mut f: Folder, name: str, at: u64) -> Option<Hover> {
+    let i = f.place_of(name) ?? return .None
+    let one = f.known(i)
+    let .Some(m) = mark_at(one.marks, at) else { return .None }
+    let env = one.env.clone()
+    let (src, spot) = match f.definition(name, at) {
+        .Some(s) => (if s.file == API { f.api.clone() } else { f.text(s.file) }, Option<Spot>.Some(s.clone()))
+        .None => ("", Option<Spot>.None)
+    }
+    let notes = if spot is .Some(s) && !(m.kind is .Module) { notes_above(src, s.span.from.to_u64()) } else { "" }
+    let full = if m.module == "" || m.kind is .Module | .Field { m.name.clone() } else { "${m.module}.${m.name}" }
+    let text = match m.kind {
+        .Module => if spot is .Some(s) { "module ${m.name}  // ${s.file}" } else { "module ${m.name}" }
+        .Type => if spot is .Some(s) && s.file != API { definition_text(src, s.span.from.to_u64()) } else { "type $full" }
+        .Field => if m.ty == heme.check.NONE { full } else { "field $full : ${type_text(mut env, m.ty)}" }
+        _ => if m.ty == heme.check.NONE { full } else { "$full : ${type_text(mut env, m.ty)}" }
+    }
+    .Some(Hover { span: m.span, text, notes })
+}
+
+/// All of the definition that's at `at`, at most 20 lines of it.
+priv fn definition_text(src: str, at: u64) -> str {
+    let start = line_start(src, at)
+    let end = start
+    let lines = 0u64
+    while end < src.len() {
+        if src.byte(end) == '\n' {
+            lines += 1
+            if lines == 20 || end + 1 >= src.len() || !(src.byte(end + 1) == ' ' || src.byte(end + 1) == '\t' || src.byte(end + 1) == '|') { break }
+        }
+        end += 1
+    }
+    src[start..end].trim().clone()
+}
+
+pub fn Folder.symbols(mut f: Folder, name: str) -> Vec<Symbol> {
+    let i = f.place_of(name) ?? return []
+    let one = f.known(i)
+    let env = one.env.clone()
+    let s = one.main.script.clone()
+    let out: Vec<Symbol> = []
+    for item in s.items {
+        match item {
+            .Let { bindings, .. } => for b in bindings {
+                let span = s.pat_spans[b.pat]
+                let whole = (span.from.to_u64(), s.expr_spans[b.body].to.to_u64())
+                for m in one.marks {
+                    if m.span.from < span.from || !(m.kind is .Value) { continue }
+                    if m.span.to > span.to { break }
+                    out.push(Symbol { name: m.name.clone(), kind: .Value, span: m.span, all: whole, detail: type_text(mut env, m.ty) })
+                }
+            }
+            .Type(def) => {
+                let end = def.span.to.to_u64()
+                let parts: Vec<Symbol> = []
+                for p in def.parts {
+                    let to = if p.ty == heme.syntax.NONE { p.span.to.to_u64() } else { s.type_spans[p.ty].to.to_u64() }
+                    if to > end { end = to }
+                    parts.push(Symbol { name: s.names[p.name].clone(), kind: if def.is_record { .Field } else { .Case }, span: p.span, all: (p.span.from.to_u64(), to), detail: "" })
+                }
+                out.push(Symbol { name: s.names[def.name].clone(), kind: .Type, span: def.span, all: (def.span.from.to_u64(), end), detail: "", parts })
+            }
+        }
+    }
+    out
+}
+
+// What comes next
+
+priv fn is_word(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+/// Where the word starts that ends at or goes on after `at`, and where it ends.
+priv fn word_at(src: str, at: u64) -> (u64, u64) {
+    let from = std.num.min(at, src.len())
+    let to = from
+    while from > 0 && is_word(src.byte(from - 1)) { from -= 1 }
+    while to < src.len() && is_word(src.byte(to)) { to += 1 }
+    (from, to)
+}
+
+/// What a piece of a script still needs at its end, in the shortest way there is: what's open gets closed, and if the last thing in a
+/// function is a `let`, there's something on the line after it.
+priv fn closers(src: str) -> (str, str) {
+    let open: Vec<(str, u64)> = []
+    for t in heme.syntax.lex(src).tokens {
+        let at = t.span.from.to_u64()
+        match t.kind {
+            .Sym(.ParenL) => open.push((")", at))
+            .Sym(.SquareL) => open.push(("]", at))
+            .Sym(.BraceL) => open.push(("}", at))
+            .HoleStart => open.push(("}\"", at))
+            .Key(.If) => open.push((" then ()", at))
+            .Key(.Match) => open.push((" with _ -> ()", at))
+            .Key(.While | .For) => open.push((" do ()", at))
+            .Key(.When) => open.push((" -> ()", at))
+            .Sym(.Arrow) => close(mut open, " -> ()")
+            .Key(.Then) => close(mut open, " then ()")
+            .Key(.With) => close(mut open, " with _ -> ()")
+            .Key(.Do) => close(mut open, " do ()")
+            .Sym(.ParenR) => close_to(mut open, ")")
+            .Sym(.SquareR) => close_to(mut open, "]")
+            .Sym(.BraceR) => close_to(mut open, "}")
+            .HoleEnd => close_to(mut open, "}\"")
+            _ => {}
+        }
+    }
+    let plain = ""
+    let with_lines = ""
+    let lets = open_lets(src)
+    let n = 0u64
+    for i in 0..open.len() {
+        let (what, at) = open[open.len() - 1 - i].clone()
+        while n < lets.len() && at < lets[n].0 {
+            with_lines.push(lets[n].1)
+            n += 1
+        }
+        plain.push(what)
+        with_lines.push(what)
+    }
+    while n < lets.len() {
+        with_lines.push(lets[n].1)
+        n += 1
+    }
+    (move plain, move with_lines)
+}
+
+/// The lines with a `let` in a function that the end of this is a part of, from the inside out: where each starts, and what can be on
+/// the line after it.
+priv fn open_lets(src: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let end = src.len()
+    let least = std.u64.MAX
+    while true {
+        let start = line_start(src, end)
+        let line = src[start..end].clone()
+        let blanks = line.len() - line.trim_start().len()
+        if line.trim() != "" && blanks < least {
+            if blanks == 0 { break }
+            if line.trim_start().starts_with("let ") { out.push((start, "\n${line[0..blanks]}()")) }
+            least = blanks
+        }
+        if start == 0 { break }
+        end = start - 1
+    }
+    out
+}
+
+priv fn close(mut open: Vec<(str, u64)>, what: str) { if open.len() > 0 && open[open.len() - 1].0 == what { open.truncate(open.len() - 1) } }
+
+priv fn close_to(mut open: Vec<(str, u64)>, what: str) {
+    let i = open.len()
+    while i > 0 {
+        i -= 1
+        if open[i].0 == what { return open.truncate(i) }
+    }
+}
+
+/// Where the definition after the one at `at` starts.
+priv fn next_definition(src: str, at: u64) -> u64 {
+    let i = at
+    while i < src.len() {
+        if src.byte(i) == '\n' && (is_at(src, i + 1, "let ") || is_at(src, i + 1, "type ") || is_at(src, i + 1, "import ")) { return i }
+        i += 1
+    }
+    src.len()
+}
+
+/// Looks at a file with `name` in place of the word at `at`: as it is, or else with everything after that taken out and closed.
+priv fn Folder.try_here(f: Folder, i: u64, at: u64, name: str, is_found: fn(heme.check.Checked) -> bool) -> Option<heme.check.Checked> {
+    let src = f.files[i].1.clone()
+    let (from, to) = word_at(src, at)
+    let before = "${src[0..from]}$name"
+    let files = f.modules()
+    let end = next_definition(src, to)
+    let (plain, with_lines) = closers(before)
+    let rest = src[end..src.len()].clone()
+    for text in ["$before${src[to..src.len()]}", "$before$plain$rest", "$before$with_lines$rest"] {
+        let k = f.host.look(files.view_of(), text).main().checked
+        if is_found(k) { return .Some(k.clone()) }
+    }
+    .None
+}
+
+priv const KEYS: [str; 22] = ["let", "rec", "mut", "and", "fun", "if", "then", "else", "match", "with", "when", "type", "of", "true", "false", "while", "do", "for", "in", "import", "elif", "function"]
+
+/// What can come next at a byte of a file, for the word there or for a new one. It's for the editor to leave out what doesn't start
+/// with what's there already.
+pub fn Folder.complete(mut f: Folder, name: str, at: u64) -> Vec<Offer> {
+    let i = f.place_of(name) ?? return []
+    let src = f.files[i].1.clone()
+    let (from, _) = word_at(src, at)
+    let before = heme.syntax.lex(src[0..from].clone())
+    let tokens = before.tokens.clone()
+    let names = before.names.clone()
+    // Not in a text or a comment.
+    let probe = heme.syntax.lex("${src[0..from]}${heme.check.HERE}")
+    let is_code = false
+    for t in probe.tokens { if t.kind is .Lower(n) && probe.names[n] == heme.check.HERE { is_code = true } }
+    if !is_code { return [] }
+    let last: heme.syntax.Kind = if tokens.len() > 1 { tokens[tokens.len() - 2].kind } else { .End }
+    // What gets a name here is up to who writes it.
+    if last is .Key(.Let | .Rec | .Mut | .Type | .And) { return [] }
+    if last is .Key(.Import) {
+        let out: Vec<Offer> = []
+        for (module, _) in f.modules() { if module != module_of(name) { out.push(Offer { name: module.clone(), kind: .Module }) } }
+        return out
+    }
+    if last is .Sym(.Dot) && tokens.len() > 2 && tokens[tokens.len() - 3].kind is .Upper(n) {
+        return in_module(f.known(i).main, names[n])
+    }
+    if last is .Sym(.Dot) {
+        let .Some(k) = f.try_here(i, at, heme.check.HERE, { k => k.before_dot is .Some(_) }) else { return [] }
+        return fields(k, k.before_dot ?? heme.check.NONE)
+    }
+    // After `{ state` there's only one thing.
+    if last is .Lower(_) && tokens.len() > 2 && tokens[tokens.len() - 3].kind is .Sym(.BraceL) { return [Offer { name: "with", kind: .Value, is_key: true }] }
+    if f.try_here(i, at, heme.check.HERE, { k => k.in_reach is .Some(_) }) is .Some(k) {
+        let out: Vec<Offer> = []
+        let env = k.env.clone()
+        let list = k.in_reach ?? []
+        // The nearest first.
+        for n in 0..list.len() {
+            let b = k.binders[list[list.len() - 1 - n]]
+            let own = k.script.names[b.name].clone()
+            if !own.contains(" ") { out.push(Offer { name: own, kind: .Value, detail: type_text(mut env, b.ty) }) }
+        }
+        let known: Vec<Offer> = []
+        for (own, id) in env.value_ids.entries() { if !own.contains(".") && !has(out, own) { known.push(Offer { name: own.clone(), kind: .Value, detail: type_text(mut env, env.values[id].ty) }) } }
+        by_name(mut known)
+        for o in known { out.push(o.clone()) }
+        cases(k, mut out)
+        for m in env.modules { out.push(Offer { name: m.clone(), kind: .Module }) }
+        for word in KEYS { out.push(Offer { name: word.clone(), kind: .Value, is_key: true }) }
+        return out
+    }
+    // In a pattern, only cases have names that are there already.
+    if f.try_here(i, at, heme.check.HERE, { k => k.has_pattern_here() }) is .Some(k) {
+        let out: Vec<Offer> = []
+        if last is .Sym(.Bar) | .Key(.With) | .Sym(.ParenL) | .Sym(.Comma) | .Upper(_) | .Sym(.SquareL) { cases(k, mut out) }
+        return out
+    }
+    if f.try_here(i, at, HERE_TYPE, { k => k.has_type_here() }) is .Some(k) { return types(k) }
+    // Within the braces of a record.
+    if last is .Sym(.BraceL | .Comma) | .Key(.With) {
+        return all_fields(f.known(i).main)
+    }
+    []
+}
+
+priv const HERE_TYPE: str = "Zz_here_zz"
+
+fn heme.check.Checked.has_pattern_here(k: heme.check.Checked) -> bool {
+    for p in k.script.pats { if p is .Var(n) && k.script.names[n] == heme.check.HERE { return true } }
+    false
+}
+
+fn heme.check.Checked.has_type_here(k: heme.check.Checked) -> bool {
+    for t in k.script.types { if t is .Named { name, .. } && k.script.names[name.name] == HERE_TYPE { return true } }
+    false
+}
+
+priv fn has(list: Vec<Offer>, name: str) -> bool {
+    for o in list { if o.name == name { return true } }
+    false
+}
+
+/// The values, types and cases of a module.
+priv fn in_module(k: heme.check.Checked, module: str) -> Vec<Offer> {
+    let env = k.env.clone()
+    let out: Vec<Offer> = []
+    for (name, id) in env.value_ids.entries() {
+        if name.starts_with("$module.") { out.push(Offer { name: name[module.len() + 1..name.len()].clone(), kind: .Value, detail: type_text(mut env, env.values[id].ty) }) }
+    }
+    by_name(mut out)
+    if !env.modules.contains(module) { return out }
+    for t in env.types {
+        if t.module != module { continue }
+        out.push(Offer { name: t.name.clone(), kind: .Type })
+        if t.shape == .Union { for p in t.parts { out.push(Offer { name: p.name.clone(), kind: .Case, detail: t.name.clone() }) } }
+    }
+    out
+}
+
+/// The cases that can be written without a module.
+priv fn cases(k: heme.check.Checked, mut out: Vec<Offer>) {
+    let all: Vec<Offer> = []
+    for (name, list) in k.env.case_ids.entries() {
+        if name.contains(".") || list.len() == 0 { continue }
+        all.push(Offer { name: name.clone(), kind: .Case, detail: k.env.type_name(list[list.len() - 1].con) })
+    }
+    by_name(mut all)
+    for o in all { out.push(o.clone()) }
+}
+
+priv fn by_name(mut list: Vec<Offer>) { list.sort_by { a, b => std.bytes.cmp(a.name, b.name) } }
+
+priv fn types(k: heme.check.Checked) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    for (name, _) in k.env.type_ids.entries() { if !name.contains(".") { out.push(Offer { name: name.clone(), kind: .Type }) } }
+    by_name(mut out)
+    for m in k.env.modules { if !has(out, m) { out.push(Offer { name: m.clone(), kind: .Module }) } }
+    out
+}
+
+/// The fields of something of the type `base`, or all there are if that's not known.
+priv fn fields(k: heme.check.Checked, base: u32) -> Vec<Offer> {
+    let env = k.env.clone()
+    let out: Vec<Offer> = []
+    let .Con { con, first, count } = env.nodes[env.find(base)] else { return if env.is_var(base) || env.is_bad(base) { all_fields(k) } else { [] } }
+    if env.types[con].shape != .Record { return [] }
+    let args: Vec<u32> = []
+    for i in 0..count { args.push(env.args[first + i]) }
+    for p in env.types[con].parts.clone() {
+        let ty = env.fill(p.ty, args)
+        out.push(Offer { name: p.name.clone(), kind: .Field, detail: type_text(mut env, ty) })
+    }
+    out
+}
+
+priv fn all_fields(k: heme.check.Checked) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    for (name, list) in k.env.field_ids.entries() { if list.len() > 0 { out.push(Offer { name: name.clone(), kind: .Field, detail: k.env.type_name(list[list.len() - 1]) }) } }
+    by_name(mut out)
+    out
+}
+
+/// The function that's given what's at `at`, or what comes there next.
+pub fn Folder.calling(mut f: Folder, name: str, at: u64) -> Option<Calling> {
+    let i = f.place_of(name) ?? return .None
+    let .Some(k) = f.try_here(i, at, heme.check.HERE, { k => k.in_reach is .Some(_) }) else { return .None }
+    let s = k.script.clone()
+    for e in 0..s.exprs.len() {
+        let .Call { callee, args } = s.exprs[e] else { continue }
+        for n in 0..args.len() {
+            if !(s.exprs[args[n]] is .Var(v) && s.names[v.name] == heme.check.HERE) { continue }
+            let .Var(called) | .Ctor(called) = s.exprs[callee] else { return .None }
+            let env = k.env.clone()
+            env.refill()
+            let ty = match k.expr_refs[callee] { .Binder(id) => k.binders[id].ty, .Extern(id) => env.values[id].ty, _ => k.expr_types[callee] }
+            let vars: Vec<u32> = []
+            let parts: Vec<str> = []
+            while env.nodes[env.find(ty)] is .Fun { from, to, .. } {
+                parts.push(env.show_param(from, mut vars))
+                ty = to
+            }
+            parts.push(env.show(ty, mut vars))
+            if n + 1 >= parts.len() { return .None }
+            let module = if called.module == heme.syntax.NONE { "" } else { s.names[called.module].clone() }
+            return .Some(Calling { name: s.text_of(called), parts, active: n, notes: f.notes_of(name, k, callee, module, s.names[called.name]) })
+        }
+    }
+    .None
+}
+
+/// What's written above the definition of a function that's called.
+priv fn Folder.notes_of(f: Folder, name: str, k: heme.check.Checked, callee: u32, module: str, own: str) -> str {
+    if k.expr_refs[callee] is .Binder(id) { return notes_above(f.text(name), k.binders[id].span.from.to_u64()) }
+    if module == "" { return "" }
+    let src = f.text(file_of(module))
+    if src != "" { return if defined_in(heme.syntax.parse(src).script, own) is .Some(span) { notes_above(src, span.from.to_u64()) } else { "" } }
+    if outline_place(f.api, module, own) is .Some(span) { notes_above(f.api, span.from.to_u64()) } else { "" }
+}

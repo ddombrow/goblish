@@ -27,11 +27,16 @@ pub layer Server: heme_tasks.Effects needs { std.tasks.Tasks } {
     }
 }
 
-/// The script, ready to run, or what's wrong with it.
-pub fn started(src: str) -> Result<heme.Instance, str> {
+pub fn new_host() -> Result<heme.Host, str> {
     let host = heme.Host.new()
     host.effect("Http.get", "Str => Result<Str, Str>") catch { d => return .Err(d.message.clone()) }
     host.tasks()
+    .Ok(move host)
+}
+
+/// The script, ready to run, or what's wrong with it.
+pub fn started(src: str) -> Result<heme.Instance, str> {
+    let host = match new_host() { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     match host.compile(src) {
         .Ok(p) => .Ok(p.start(heme.Limits {}) catch { e => return .Err(e.fault.message.clone()) })
         .Err(problems) => .Err(problems[0].render("pages.heme", src))

@@ -282,3 +282,10 @@ test "pages of any size are loaded, a few at a time or many, and given up with w
         }
     }
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host(std.sys.Fs.read_text("web.heme")?, ["self"]) else { assert false; return }
+        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+    }
+}

@@ -1,0 +1,3 @@
+// What scripts can use here. The program that runs them writes this file.
+Http.get : Str => Result<Str, Str>
+tasks

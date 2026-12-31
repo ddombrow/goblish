@@ -31,3 +31,10 @@ test "CSV is read and written" {
     write_field(mut out, "say \"a, b\"")
     assert out == "\"say \"\"a, b\"\"\""
 }
+
+test "heme.api says what scripts can use here" {
+    provide { std.sys.Host } {
+        let .Ok(host) = new_host(std.sys.Fs.read_text("examples/filter/table.heme")?) else { assert false; return }
+        assert std.sys.Fs.read_text("examples/filter/heme.api")? == host.outline()
+    }
+}
