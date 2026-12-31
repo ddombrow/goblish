@@ -66,7 +66,10 @@ test "maps that are made at once" (seed: u64) {
         let .List { from, len, .. } = h.list(pairs)? else { assert false; return }
         let made = h.map_of(from, len)?
         assert listed(mut h, made)? == want
+        let before = h.vals.len()
         let taken = h.take_in(all, 1, .Map(move given), 0)?
+        // In order, nothing but the map itself is made.
+        if kind == 0 { assert h.vals.len() - before == size * 4 }
         assert listed(mut h, taken)? == want
         // One in another, so that both are being made at the same time.
         let text = h.add_str("{\"x\":{${std.text.join(parts, ",")}},\"w\":{${std.text.join(parts, ",")}},\"x\":{${std.text.join(parts, ",")}}}")?
@@ -79,14 +82,14 @@ test "maps that are made at once" (seed: u64) {
             let inner = h.part(h.vals[first + i], 0)
             let _ = checked(h, inner)
             let from = h.vals.len()
-            h.map_walk(inner, .Keys)?
-            let names = ""
-            for n in from..h.vals.len() { if h.vals[n] is .Str { at, len } { names = "$names ${std.text.from_utf8_lossy(h.view(at, len))}" } }
-            let from = h.vals.len()
-            h.map_walk(slow, .Keys)?
-            let others = ""
-            for n in from..h.vals.len() { if h.vals[n] is .Str { at, len } { others = "$others ${std.text.from_utf8_lossy(h.view(at, len))}" } }
-            assert names == others
+            h.map_walk(inner, .Both)?
+            let end = h.vals.len()
+            let got = ""
+            for n in from..end {
+                if h.vals[n] is .Str { at, len } { got = "$got ${std.text.from_utf8_lossy(h.view(at, len))}" }
+                if h.part(h.vals[n], 0) is .Float(x) { got = "$got=${x.to_i64()}" }
+            }
+            assert got == want
         }
         // What was there before is as it was.
         assert listed(mut h, copy)? == want
@@ -102,4 +105,36 @@ test "a script sees no difference" {
         assert quick("let x =\n    let m = Map.of_list [(\"a\", 1), (\"b\", 2), (\"c\", 3)]\n    let n = Map.map (fun k v -> v * 10) m\n    let o = Map.set \"b\" 5 n\n    (Map.values m, Map.values n, Map.values o, Map.len (Map.remove \"a\" n))") == "([1, 2, 3], [10, 20, 30], [10, 5, 30], 2)"
         assert quick("let x = (Map.of_list [], Map.len (Map.map (fun k v -> v) (Map.of_list [])))").ends_with(", 0)")
     }
+}
+
+test "the first thing that's wrong in a map is what's said" {
+    let h = Heap.new(Limits {})
+    let all: Vec<Layout> = [.Int, .Map(0)]
+    let said: Vec<str> = []
+    for keys in [["a", "b", "c", "d"], ["d", "c", "b", "a"]] {
+        let list: Vec<(str, Value)> = []
+        for i in 0..4u64 { list.push((keys[i].clone(), if i == 1 { .Kept("first") } else if i == 2 { .Kept("second") } else { .Int(1) })) }
+        let why = try { let _ = h.take_in(all, 1, .Map(move list), 0)?; "" } catch { f => f.message.clone() }
+        said.push(why)
+    }
+    assert said == ["nothing is kept as `first`", "nothing is kept as `first`"]
+}
+
+test "taking in a map counts as steps, whatever its keys are" {
+    let all: Vec<Layout> = [.Int, .Map(0)]
+    let long = "a".repeat(100000)
+    let list: Vec<(str, Value)> = [("${long}1", .Int(1)), ("${long}2", .Int(2)), ("${long}0", .Int(3))]
+    let h = Heap.new(Limits { max_steps: 10000 })
+    let why = try { let _ = h.take_in(all, 1, .Map(move list), 0)?; "" } catch { f => f.message.clone() }
+    // It hasn't even begun with the first one.
+    assert why == "this took too long" && h.bytes.len() == 0
+    // Small ones count too.
+    let many: Vec<Value> = []
+    for _i in 0..5000u64 { many.push(.Map([("a", .Int(1))])) }
+    let (few, enough) = (Heap.new(Limits { max_steps: 5000 }), Heap.new(Limits { max_steps: 20000 }))
+    let layouts: Vec<Layout> = [.Int, .Map(0), .List(1)]
+    let why = try { let _ = few.take_in(layouts, 2, .List(many.clone()), 0)?; "" } catch { f => f.message.clone() }
+    assert why == "this took too long"
+    let why = try { let _ = enough.take_in(layouts, 2, .List(move many), 0)?; "" } catch { f => f.message.clone() }
+    assert why == ""
 }

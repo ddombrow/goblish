@@ -490,7 +490,7 @@ priv fn Heap.compare(mut h: Heap, a: Val, b: Val, mut room: u64) -> bool fails {
 
 pub fn empty_map() -> Val { .Map { at: 0, count: 0, height: 0 } }
 
-priv fn Heap.node(mut h: Heap, key: Val, value: Val, less: Val, more: Val) -> Val fails { Fault } {
+fn Heap.node(mut h: Heap, key: Val, value: Val, less: Val, more: Val) -> Val fails { Fault } {
     let .Map { count, height, .. } = less else { return less }
     let .Map { count: other, height: high, .. } = more else { return more }
     h.room(4)?
@@ -590,7 +590,10 @@ pub fn Heap.map_of(mut h: Heap, at: u32, n: u32) -> Val fails { Fault } {
         let key = h.part(h.vals[at + i], 0)
         h.work(size_of(key))?
         if h.order(h.part(h.vals[at + i - 1], 0), key) >= 0 { break }
-    } else { return h.map_sorted(at, n, false)? }
+    } else {
+        h.room(n.to_u64() * 4)?
+        return h.map_between(at, n)?
+    }
     // Nothing else has what's made here, and if there's no room for all of it, it's gone.
     let own = h.vals.len().to_u32()
     let out = empty_map()
@@ -601,21 +604,14 @@ pub fn Heap.map_of(mut h: Heap, at: u32, n: u32) -> Val fails { Fault } {
     out
 }
 
-/// The same if they're in the order of their keys, each only once. If it `is_flat`, there are no pairs from `at` on, but each key and its
-/// value after it.
-pub fn Heap.map_sorted(mut h: Heap, at: u32, n: u32, is_flat: bool) -> Val fails { Fault } {
-    h.work(n.to_u64())?
-    h.room(n.to_u64() * 4)?
-    h.map_between(at, n, is_flat)?
-}
-
-/// The one in the middle, with a map of those on each side. So the sides never differ by more than one.
-priv fn Heap.map_between(mut h: Heap, at: u32, n: u32, is_flat: bool) -> Val fails { Fault } {
+/// The same if they're in the order of their keys, each only once: the one in the middle, with a map of those on each side. So the sides
+/// never differ by more than one.
+priv fn Heap.map_between(mut h: Heap, at: u32, n: u32) -> Val fails { Fault } {
     if n == 0 { return empty_map() }
+    h.work(1)?
     let half = n / 2
-    let less = h.map_between(at, half, is_flat)?
-    let more = h.map_between(at + (half + 1) * if is_flat { 2 } else { 1 }, n - half - 1, is_flat)?
-    if is_flat { return h.node(h.vals[at + half * 2], h.vals[at + half * 2 + 1], less, more)? }
+    let less = h.map_between(at, half)?
+    let more = h.map_between(at + half + 1, n - half - 1)?
     let pair = h.vals[at + half]
     h.node(h.part(pair, 0), h.part(pair, 1), less, more)?
 }
