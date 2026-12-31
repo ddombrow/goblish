@@ -26,7 +26,12 @@ test "Int and Float" {
 (Int.shift_left 4 1, 1 |> Int.shift_left 63, Int.shift_left 64 1, Int.shift_right 1 -8, Int.shift_right 100 -8, Int.shift_right 2 9) ==> (16, -9223372036854775808, 0, -4, -1, 2)
 Int.shift_left -1 1 ==> 1:9 this shifts by -1, which is less than nothing
 abs Int.min ==> 1:9 this number is too large for an Int
-(Float.to_str 1.0, Float.to_int 2.9, Float.to_int -2.9, Float.to_int 1e300, Float.to_int (0.0 / 0.0)) ==> ("1.0", 2, -2, 9223372036854775807, 0)
+(Float.to_str 1.0, Float.to_int 2.9, Float.to_int -2.9, Float.to_int -9223372036854775808.0) ==> ("1.0", 2, -2, -9223372036854775808)
+Float.to_int 9223372036854774784.0 ==> 9223372036854774784
+Float.to_int 9223372036854775808.0 ==> 1:9 this number is too large for an Int
+Float.to_int -9223372036854777856.0 ==> 1:9 this number is too large for an Int
+Float.to_int (1.0 / 0.0) ==> 1:9 this number is too large for an Int
+Float.to_int (0.0 / 0.0) ==> 1:9 this isn't a number, so it can't be an Int
 [Float.parse "1.5", Float.parse "-2", Float.parse "1e3", Float.parse "", Float.parse "x", Float.parse "nan", Float.parse "1.2.3"] ==> [Some(1.5), Some(-2.0), Some(1000.0), None, None, None, None]
 (Float.floor -1.5, Float.ceil -1.5, Float.round 2.5, Float.round -0.4, Float.sqrt 9.0) ==> (-2.0, -1.0, 3.0, -0.0, 3.0)
 failwith "no" ==> 1:9 no
@@ -50,8 +55,9 @@ Str.find "0123456789abcdefghiX" "0123456789abcdefghi0123456789abcdefghiX" ==> So
 (Str.drop_prefix "a" "ab", Str.drop_prefix "b" "ab", Str.drop_suffix "b" "ab", Str.drop_suffix "a" "ab") ==> ("b", "ab", "a", "ab")
 (Str.take 2 "abc", Str.take 9 "abc", Str.take -1 "abc", Str.drop 2 "abc", Str.drop 9 "abc", Str.drop -1 "abc") ==> ("ab", "abc", "", "c", "", "abc")
 (Str.slice 1 2 "abc", Str.slice 2 1 "abc", Str.slice -5 50 "abc", Str.slice 0 2 "éa") ==> ("b", "", "abc", "é")
-Str.take 1 "é" ==> 1:9 this cuts a character in two, at byte 1 of the text
-Str.drop 1 "é" ==> 1:9 this cuts a character in two, at byte 1 of the text
+List.map (fun i -> (Str.take i "aé😀", Str.drop i "aé😀")) [0..8] ==> [("", "aé😀"), ("a", "é😀"), ("a", "é😀"), ("aé", "😀"), ("aé", "😀"), ("aé", "😀"), ("aé", "😀"), ("aé😀", ""), ("aé😀", "")]
+(Str.slice 2 5 "aé😀", Str.slice 2 2 "aé😀", Str.slice 4 9 "aé😀", Str.slice 5 6 "aé😀") ==> ("é", "", "😀", "")
+(Str.take 1 "é", Str.drop 1 "é", Bytes.len (Bytes.take 1 (Str.bytes "é"))) ==> ("", "é", 1)
 (Str.split "," "a,b,,c", Str.split "," "", Str.split ", " "a, b", Str.split "" "aéb", Str.split "" "") ==> (["a", "b", "", "c"], [""], ["a", "b"], ["a", "é", "b"], [])
 (Str.lines "a\\nb\\r\\n\\nc", Str.lines "a\\n", Str.lines "", Str.lines "\\n") ==> (["a", "b", "", "c"], ["a"], [], [""])
 (Str.join ", " ["a", "b", "c"], Str.join "," [], Str.join "," ["a"], Str.concat ["a", "", "b"], Str.concat []) ==> ("a, b, c", "", "a", "ab", "")
@@ -159,7 +165,7 @@ test "Json" {
         for (src, want) in [
             ("null", "null"), (" [ ] ", "[]"), ("{ }", "{}"), ("[1, 2.50,-3e2, 0]", "[1,2.5,-300,0]"), ("{\"b\": 1, \"a\": [true, false, {\"x\": null}]}", "{\"a\":[true,false,{\"x\":null}],\"b\":1}")
             ("\"a\\n\\u00e9\\u20AC\\ud83d\\ude00\\\"\\\\\\/\\b\"", "\"a\\né€😀\\\"\\\\/\\u0008\""), ("\"\\ud83d x\"", "\"\u{FFFD} x\""), ("\"é\"", "\"é\"")
-            ("{\"a\":1,\"a\":2}", "{\"a\":2}"), ("1e400", "null"), ("123456789012", "123456789012"), ("1e20", "1e20"), ("-0.0", "0"), ("\"\\u001f\"", "\"\\u001f\"")
+            ("{\"a\":1,\"a\":2}", "{\"a\":2}"), ("123456789012", "123456789012"), ("1e20", "1e20"), ("-0.0", "0"), ("\"\\u001f\"", "\"\\u001f\"")
         ] {
             let p = compiled(host, "let f s = match Json.parse s with Ok j -> Json.write j | Error why -> why")?
             assert p.call("f", [.Str(src.clone())], Limits {})?.text() == .Some(want.clone())
@@ -168,7 +174,7 @@ test "Json" {
             ("", "it ends where there should be a value, at byte 0"), ("[1,]", "there should be a value, at byte 3"), ("[1 2]", "there should be `,` or `]`, at byte 3"), ("[1", "it ends where there should be `,` or `]`, at byte 2")
             ("{a:1}", "there should be text in double quotes, at byte 1"), ("{\"a\" 1}", "there should be `:`, at byte 5"), ("{\"a\":1,}", "there should be text in double quotes, at byte 7"), ("01", "there should be nothing more, at byte 1")
             ("-", "it ends where there should be a digit, at byte 1"), ("1.", "it ends where there should be a digit, at byte 2"), ("nul", "it ends where there should be a value, at byte 3"), ("\"a", "it ends where there should be a closing quote, at byte 2")
-            ("\"\\x\"", "there's no such escape, at byte 1"), ("\"\\", "it ends where there should be the rest of an escape, at byte 2"), ("\"\\u12\"", "there should be four hexadecimal digits, at byte 5"), ("\"a\nb\"", "a character like this has to be written as an escape, at byte 2"), ("+1", "there should be a value, at byte 0"), ("NaN", "there should be a value, at byte 0")
+            ("\"\\x\"", "there's no such escape, at byte 1"), ("\"\\", "it ends where there should be the rest of an escape, at byte 2"), ("\"\\u12\"", "there should be four hexadecimal digits, at byte 5"), ("\"a\nb\"", "a character like this has to be written as an escape, at byte 2"), ("+1", "there should be a value, at byte 0"), ("NaN", "there should be a value, at byte 0"), ("[1, -1e999]", "this number is too large for a Float, at byte 4"), ("[1e308, 1e-999]", "fine")
         ] {
             let p = compiled(host, "let f s = match Json.parse s with Ok _ -> \"fine\" | Error why -> why")?
             assert p.call("f", [.Str(src.clone())], Limits {})?.text() == .Some(want.clone())
@@ -189,7 +195,7 @@ Json.parse "\\"a\\"" |> Result.map (Json.get "a") ==> Ok(None)
         assert run("let x = [Int.min..Int.max]").contains("too much memory")
         let read = compiled(host, "let f s = match Json.parse s with Ok _ -> \"fine\" | Error why -> why")?
         assert read.call("f", [.Str("1".repeat(1000000))], Limits { max_steps: 63000 })?.text() == .Some("this number is too long, at byte 0")
-        assert read.call("f", [.Str("1".repeat(400))], Limits {})?.text() == .Some("fine")
+        assert read.call("f", [.Str("1".repeat(300))], Limits {})?.text() == .Some("fine")
         for long in [" ".repeat(1000000), "\"${"a".repeat(1000000)}\""] {
             let e = read.call("f", [.Str(long.clone())], Limits { max_steps: 63000 }) catch { e => { assert e.fault.kind == .Steps; continue } }
             assert e is .Unit

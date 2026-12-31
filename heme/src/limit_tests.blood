@@ -141,7 +141,7 @@ test "a failure says where in the script it was" {
         for e in ["Int.max + 1", "Int.min - 1", "Int.max * 2", "-Int.min", "Int.max + Int.max", "List.sum [Int.max, 1]"] { assert one(e) == "1:9 this number is too large for an Int" }
         // In a function that the library calls, and in one that calls the library.
         assert run("let x =\n    List.map (fun a -> 1 / a) [1, 0]") == "2:24 this divides by zero"
-        assert run("let x = [\"é\"] |>\n    List.map (Str.take 1)").starts_with("2:5 this cuts a character in two")
+        assert run("let x = [1.0] |>\n    List.map (Float.format 19)").starts_with("2:5 this can't show 19 digits")
         assert run("let f a =\n    match a with\n    | 1 -> 1\n    | _ -> failwith $$\"no {a}\"\nlet x = f 2") == "4:12 no 2"
         let long = run("let x = failwith (Str.repeat 1000 \"é\")")
         assert "${long.len()} ${long[0..12]}" == "1004 1:9 éééé"

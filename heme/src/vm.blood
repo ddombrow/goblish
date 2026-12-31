@@ -42,7 +42,21 @@ pub struct Vm {
 
 /// Why a call failed, and where in the script that was, unless it wasn't in it. If that's in another file, `file` is its module. `logs` has the lines of `Debug.log` until then.
 @derive(Eq, Show)
-pub struct RunError { pub fault: Fault, pub span: Option<heme.syntax.Span>, pub logs: Vec<str> = [], pub file: str = "" }
+pub struct RunError {
+    pub fault: Fault
+    pub span: Option<heme.syntax.Span>
+    pub logs: Vec<str> = []
+    pub file: str = ""
+    /// The calls that led there, the last one first, and no more than `MOST_CALLERS`. A function that's called as the last thing
+    /// another does takes its place, so only the last of such calls is there.
+    pub callers: Vec<Caller> = []
+}
+
+/// A call in the script, and the file it's in as for `RunError.file`.
+@derive(Eq, Show)
+pub struct Caller { pub span: heme.syntax.Span, pub file: str }
+
+pub const MOST_CALLERS: u64 = 5
 
 pub fn Vm.new(code: Code, limits: Limits) -> Vm fails { Fault } {
     let vm = Vm { heap: Heap.new(limits), crowd: Crowd { asked: Map.new() } }
@@ -98,38 +112,60 @@ pub fn Vm.go_on(mut vm: Vm, code: Code, ask: u64, given: Result<Value, str>) -> 
 
 /// The failure, with where it is. Nothing of the call goes on.
 priv fn Vm.failed_with(mut vm: Vm, code: Code, f: Fault) -> RunError {
-    let at = vm.place(code)
+    let t = vm.trace(code)
     vm.stop_all()
-    let at = at ?? return RunError { fault: f.clone(), span: .None }
-    let file = ""
-    for (from, name) in code.files { if from <= at { file = name.clone() } }
-    RunError { fault: f.clone(), span: .Some(code.spans[at]), file }
+    if t.out.len() == 0 { return RunError { fault: f.clone(), span: .None } }
+    RunError { fault: f.clone(), span: .Some(t.out[0].span), file: t.out[0].file.clone(), callers: t.out[1..].to_vec() }
 }
 
-/// The instruction of the script where it is. If that's in a function from elsewhere, where the script called it.
-pub fn Vm.place(vm: Vm, code: Code) -> Option<u64> {
-    if place_in(code, vm.pc, vm.frames) is .Some(s) { return .Some(s) }
+/// Where in the script it is, and then the calls that led there. `seen` are the instructions that it's been through.
+priv struct Trace { out: Vec<Caller> = [], seen: Vec<u64> = [] }
+
+/// How many calls to look at for `RunError.callers`, as there can be very many of the same ones.
+priv const MOST_FRAMES: u64 = 1000
+
+/// If it's in a function from elsewhere, it starts with where the script called that.
+priv fn Vm.trace(vm: Vm, code: Code) -> Trace {
+    let t = Trace {}
+    t.add_all(code, vm.pc, vm.frames)
     let group = vm.group
     while group != NOTHING {
         let f: view Fiber = vm.crowd.fibers[vm.crowd.groups[group].parent]
-        if place_in(code, f.pc, f.frames) is .Some(s) { return .Some(s) }
+        t.add_all(code, f.pc, f.frames)
         group = f.group
     }
-    .None
+    move t
 }
 
-priv fn place_in(code: Code, pc: u64, frames: Vec<Frame>) -> Option<u64> {
+priv fn Trace.add_all(mut t: Trace, code: Code, pc: u64, frames: Vec<Frame>) {
     let at = pc
     let i = frames.len()
-    while true {
+    let n: u64 = 0
+    while t.out.len() == 0 || (n < MOST_FRAMES && t.out.len() <= MOST_CALLERS) {
         // `pc` is already past the instruction.
-        if at > code.own && at <= code.ins.len() { return .Some(at - 1) }
-        if i == 0 { return .None }
+        if at > code.own && at <= code.ins.len() { t.add(code, at - 1) }
+        if i == 0 { return }
         i -= 1
-        if frames[i].left > 0 { return .Some(frames[i].left.to_u64() - 1) }
+        n += 1
+        if frames[i].left > 0 { t.add(code, frames[i].left.to_u64() - 1) }
         at = frames[i].pc.to_u64()
     }
-    .None
+}
+
+/// Adds an instruction, and if it's of a function that was put where it's called, those calls. What's there already isn't added again,
+/// so one that calls itself is there once.
+priv fn Trace.add(mut t: Trace, code: Code, at: u64) {
+    for x in t.seen { if x == at { return } }
+    t.seen.push(at)
+    let file = ""
+    for (from, name) in code.files { if from <= at { file = name.clone() } }
+    let spans: Vec<heme.syntax.Span> = [code.spans[at]]
+    for u in code.unfolded { if u.from.to_u64() <= at && at < u.to.to_u64() { spans.push(u.span) } }
+    for span in spans {
+        let is_new = true
+        for c in t.out { if c.span == span && c.file == file { is_new = false } }
+        if is_new && t.out.len() <= MOST_CALLERS { t.out.push(Caller { span, file: file.clone() }) }
+    }
 }
 
 /// Remembers where a call is that takes the place of what's running, if that's in the script.

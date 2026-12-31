@@ -93,11 +93,17 @@ pub enum Body {
 @derive(Copy)
 pub struct Native { pub body: Body, pub arity: u32 }
 
+@derive(Copy)
+pub struct Unfolded { pub from: u32, pub to: u32, pub span: heme.syntax.Span }
+
 /// All of it goes by places, so that a script's code can go after that of its host.
 pub struct Code {
     pub ins: Vec<Ins> = []
     /// Where each instruction is from.
     pub spans: Vec<heme.syntax.Span> = []
+    /// The functions of a script that were put where they're called: from where up to where, and the call. One that's in another
+    /// comes before it.
+    pub unfolded: Vec<Unfolded> = []
     pub protos: Vec<Proto> = []
     pub consts: Vec<Val> = []
     /// The texts in `consts`, which every heap starts with.

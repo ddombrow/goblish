@@ -197,7 +197,7 @@ test "an if on one line leaves the else below it to the if around it" {
 }
 
 test "a token starts where it starts, whatever is wrong inside it" {
-    assert dump("let x = \"ab\\qcd") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break, and text between `\"\"\"` can have several lines)\n1:12 there's no such escape (these are: \\n \\t \\r \\0 \\\\ \\\" \\')"
+    assert dump("let x = \"ab\\qcd") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break, and text between `\"\"\"` can have several lines)\n1:12 there's no such escape (these are: \\n \\t \\r \\0 \\\\ \\\" \\' \\u00e9)"
     for src in ["let x = \"ab\\qcd\" 1", "let x = '\\q' 1"] {
         let l = lex(src)
         assert l.problems.len() == 1
@@ -378,4 +378,15 @@ test "any text can be between three quotes" {
             }
         }
     }
+}
+
+test "characters by their numbers" {
+    assert dump("let x = \"\\u00e9\\u20AC\\U0001F600\\u0041\\u0000\\U0010ffff\"") == dump("let x = \"é€😀A\\0\u{10FFFF}\"")
+    assert dump("let x = '\\u0041'") == dump("let x = 65")
+    assert dump("let x = \"\"\"\\u00e9\"\"\"") == dump("let x = \"\\\\u00e9\"")
+    for (src, why) in [
+        ("\"\\u12\"", "1:10 this escape needs 4 hexadecimal digits"), ("\"\\u{e9}\"", "1:10 this escape needs 4 hexadecimal digits"), ("\"\\U0001F60\"", "1:10 this escape needs 8 hexadecimal digits")
+        ("\"\\ud83d\"", "1:10 there's no character with this number"), ("\"\\U00110000\"", "1:10 there's no character with this number"), ("\"\\Uffffffff\"", "1:10 there's no character with this number")
+        ("'\\u00e9'", "1:9 this isn't a character")
+    ] { assert dump("let x = $src").starts_with(why) }
 }

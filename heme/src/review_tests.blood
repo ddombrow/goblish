@@ -56,15 +56,15 @@ test "a vm can be used again" {
 test "a failure after a tail call is where that call was" {
     provide { heme.Natives.None } {
         let last = "\nlet unrelated a = a + 1"
-        assert run("let x = List.map (Str.take 1) [\"é\"]$last") == "1:9 this cuts a character in two, at byte 1 of the text"
-        assert run("let f l =\n    List.map (Str.take 1) l\nlet x = f [\"é\"]$last").starts_with("2:5 ")
+        assert run("let x = List.map (Float.format 19) [1.0]$last") == "1:9 this can't show 19 digits: it can be 0 to 18"
+        assert run("let f l =\n    List.map (Float.format 19) l\nlet x = f [1.0]$last").starts_with("2:5 ")
         // Its own functions, called by the library, don't count once they're done.
         assert run("let g n = Int.to_str n\nlet f l =\n    List.fold (fun _ n -> List.sum [n]) 0 l\nlet x = f [1] + (List.sort_with (fun a b -> 1 / 0) [1, 2] |> List.len)$last").starts_with("4:")
         let src = "let run a =\n    List.repeat 3 a |> List.fold (fun b c -> b / c) 1$last"
         assert call(src, "run", [.Int(0)]) == "2:46 this divides by zero"
-        let whole = "let run (a: Int) =\n    ignore a\n    Str.split \"\" \"é\" |> List.map (Str.take 1) |> List.len$last"
-        assert call(whole, "run", [.Int(0)]).starts_with("3:25 ")
-        assert call("let run (a: Int) = Option.map (Str.take 1) (Some \"é\") |> Option.default \"\"$last", "run", [.Int(0)]).starts_with("1:20 ")
+        let whole = "let run (a: Int) =\n    ignore a\n    [1.0] |> List.map (Float.format 19) |> List.len$last"
+        assert call(whole, "run", [.Int(0)]).starts_with("3:14 ")
+        assert call("let run (a: Int) = Option.map (Float.format 19) (Some 1.0) |> Option.default \"\"$last", "run", [.Int(0)]).starts_with("1:20 ")
         // Straight from the host, there's no place in the script.
         assert call("let run = Str.take 1$last", "run", [.Unit]) == "not an Int"
         assert call("let run = List.repeat$last", "run", [.Int(99999999999), .Int(1)]) == "nowhere: this needed too much memory"

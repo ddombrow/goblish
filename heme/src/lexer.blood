@@ -375,12 +375,45 @@ priv fn Lexer.number(mut l: Lexer, spaced: bool) {
     l.push(.Bad, span, spaced)
 }
 
+/// Adds a character by its number, which is one there can be.
+pub fn push_char(mut out: std.bytes.Bytes, code: u32) {
+    if code < 0x80 { return out.push_byte(code.to_u8()) }
+    if code < 0x800 { out.push_byte((0xC0 | (code >> 6)).to_u8()) } else {
+        if code < 0x10000 { out.push_byte((0xE0 | (code >> 12)).to_u8()) } else {
+            out.push_byte((0xF0 | (code >> 18)).to_u8())
+            out.push_byte((0x80 | ((code >> 12) & 63)).to_u8())
+        }
+        out.push_byte((0x80 | ((code >> 6) & 63)).to_u8())
+    }
+    out.push_byte((0x80 | (code & 63)).to_u8())
+}
+
+/// The character after `\u` or `\U`, by its number with `count` digits.
+priv fn Lexer.numbered(mut l: Lexer, from: u64, count: u64) -> u32 {
+    l.at += 1
+    let value: u64 = 0
+    let n: u64 = 0
+    while n < count {
+        let b = l.peek(0)
+        let worth = if is_digit(b) { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { break }
+        value = value * 16 + worth.to_u64()
+        l.at += 1
+        n += 1
+    }
+    if n == count && value <= 0x10FFFF && !(value >= 0xD800 && value < 0xE000) { return value.to_u32() }
+    let span = l.span_from(from)
+    if n < count { l.complain(span, "this escape needs $count hexadecimal digits", "as in `\\u00e9` or `\\U0001F600`") }
+    else { l.complain(span, "there's no character with this number", if count == 4 { "one that takes two of these is written as in `\\U0001F600`" } else { "they go up to `\\U0010FFFF`" }) }
+    '?'
+}
+
 /// What comes after a backslash, which is at `at`. Moves past both.
-priv fn Lexer.escape(mut l: Lexer) -> u8 {
+priv fn Lexer.escape(mut l: Lexer) -> u32 {
     let from = l.at
     let c = l.peek(1)
     l.at += 1
-    let value: Option<u8> = match c {
+    if c == 'u' || c == 'U' { return l.numbered(from, if c == 'u' { 4 } else { 8 }) }
+    let value: Option<u32> = match c {
         'n' => .Some('\n')
         't' => .Some('\t')
         'r' => .Some('\r')
@@ -398,9 +431,12 @@ priv fn Lexer.escape(mut l: Lexer) -> u8 {
     if l.at < l.src.len() && c != '\n' && c != '\r' { l.at += 1 }
     while l.at < l.src.len() && l.peek(0) & 0xC0 == 0x80 { l.at += 1 }
     let span = l.span_from(from)
-    l.complain(span, "there's no such escape", "these are: \\n \\t \\r \\0 \\\\ \\\" \\'")
+    l.complain(span, "there's no such escape", "these are: \\n \\t \\r \\0 \\\\ \\\" \\' \\u00e9")
     '?'
 }
+
+priv const ONE_CHAR: str = "this isn't a character"
+priv const ONE_CHAR_HOW: str = "between single quotes goes one ASCII character, and text goes between double quotes"
 
 /// `'a'` is the number of a character, and `'a` a type that can be anything.
 priv fn Lexer.quote(mut l: Lexer, spaced: bool) {
@@ -412,6 +448,10 @@ priv fn Lexer.quote(mut l: Lexer, spaced: bool) {
         let closed = l.peek(0) == '\''
         if closed { l.at += 1 }
         let span = l.reaching(start)
+        if closed && value > 127 {
+            l.complain(span, ONE_CHAR, ONE_CHAR_HOW)
+            return l.push(.Bad, span, spaced)
+        }
         if closed { return l.push(.Int(value.to_u64()), span, spaced) }
         l.complain(span, "this character has no closing quote", "")
         return l.push(.Bad, span, spaced)
@@ -435,7 +475,7 @@ priv fn Lexer.quote(mut l: Lexer, spaced: bool) {
     while l.at < l.src.len() && l.peek(0) >= 128 { l.at += 1 }
     if l.peek(0) == '\'' { l.at += 1 }
     let span = l.reaching(start)
-    l.complain(span, "this isn't a character", "between single quotes goes one ASCII character, and text goes between double quotes")
+    l.complain(span, ONE_CHAR, ONE_CHAR_HOW)
     l.push(.Bad, span, spaced)
 }
 
@@ -456,7 +496,7 @@ priv fn Lexer.in_text(l: Lexer, is_long: bool) -> bool {
 /// doesn't matter what git or an editor makes of them.
 priv fn Lexer.text_byte(mut l: Lexer, mut out: std.bytes.Bytes, is_long: bool) {
     let b = l.peek(0)
-    if b == '\\' && !is_long { return out.push_byte(l.escape()) }
+    if b == '\\' && !is_long { return push_char(mut out, l.escape()) }
     if b == '\n' { l.new_line() } else { l.at += 1 }
     if !(b == '\r' && l.peek(0) == '\n') { out.push_byte(b) }
 }

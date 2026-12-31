@@ -71,14 +71,18 @@ priv fn cut(v: Val, from: u32, to: u32) -> Val {
     }
 }
 
-/// The same for text, which can't be cut inside a character.
-priv fn Heap.cut_text(h: Heap, v: Val, from: i64, to: i64) -> Val fails { Fault } {
+/// Where the character that byte `i` is in starts, in the text at `at`.
+priv fn Heap.whole(h: Heap, at: u32, len: u32, i: u32) -> u32 {
+    let to = i
+    while to > 0 && to < len && h.bytes.byte(at.to_u64() + to.to_u64()) & 0xC0 == 0x80 { to -= 1 }
+    to
+}
+
+/// The same for text. Inside a character, it's cut before that one.
+priv fn Heap.cut_text(h: Heap, v: Val, from: i64, to: i64) -> Val {
     let (at, len) = range(v)
     let (a, b) = clamp(from, to, len)
-    for i in [a, b] {
-        if i < len && h.bytes.byte(at.to_u64() + i.to_u64()) & 0xC0 == 0x80 { fail failed("this cuts a character in two, at byte $i of the text") }
-    }
-    cut(v, a, b)
+    cut(v, h.whole(at, len, a), h.whole(at, len, b))
 }
 
 /// Where `what` first is in `v` from `from` on, or `NONE`.
@@ -403,6 +407,13 @@ priv fn shifted(x: i64, by: i64, is_left: bool) -> i64 fails { Fault } {
     x >> std.num.min(by, 63)
 }
 
+priv fn to_int(x: f64) -> i64 fails { Fault } {
+    if x != x { fail failed("this isn't a number, so it can't be an Int") }
+    // The largest Int isn't a Float, and one more than it is.
+    if x >= 9223372036854775808.0 || x < -9223372036854775808.0 { fail failed("this number is too large for an Int") }
+    x.to_i64()
+}
+
 pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
     let v = a[a.len() - 1]
     match which {
@@ -437,7 +448,7 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
         .BitXor => .Int(int(a[0]) ^ int(v))
         .ShiftLeft => .Int(shifted(int(v), int(a[0]), true)?)
         .ShiftRight => .Int(shifted(int(v), int(a[0]), false)?)
-        .FloatToInt => .Int(float(v).to_i64())
+        .FloatToInt => .Int(to_int(float(v))?)
         .FloatParse => h.parse(v, true)?
         .Floor => .Float(std.f64.floor(float(v)))
         .Ceil => .Float(std.f64.ceil(float(v)))
@@ -485,9 +496,9 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
             let (_, len) = range(v)
             if h.ends(v, a[0])? { cut(v, 0, len - size) } else { v }
         }
-        .StrTake => h.cut_text(v, 0, int(a[0]))?
-        .StrDrop => h.cut_text(v, int(a[0]), std.i64.MAX)?
-        .StrSlice => h.cut_text(v, int(a[0]), int(a[1]))?
+        .StrTake => h.cut_text(v, 0, int(a[0]))
+        .StrDrop => h.cut_text(v, int(a[0]), std.i64.MAX)
+        .StrSlice => h.cut_text(v, int(a[0]), int(a[1]))
         .Split => h.split(v, a[0])?
         .Lines => h.lines(v)?
         .Join => h.join_all(v, a[0])?

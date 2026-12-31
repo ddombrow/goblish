@@ -375,3 +375,15 @@ test "what's missing is said as it's written" {
     assert typed("let x a = match a with [] -> 1 | (_, []) :: _ -> 2").contains("doesn't cover `(_, _ :: _) :: _`")
     assert typed("let x a = match a with [] -> 1 | None :: _ -> 2").contains("doesn't cover `Some _ :: _`")
 }
+
+test "why something in a list doesn't fit" {
+    let key = "this is `Int`, but `Str` is needed here (the keys of a map are `Str`; `$$\"{x}\"` makes text of it)"
+    assert one("Map.of_list [(1, 2)]") == "1:23 $key"
+    assert one("Map.of_list [(\"a\", 1), (2, 3)]") == "1:33 $key"
+    assert one("Map.set 1 2 Map.empty") == "1:17 $key"
+    assert one("Map.of_list [(\"a\", 1), (\"b\", true)]").contains("everything in a list is of the same type")
+    assert one("Map.set \"a\" 1 (Map.of_list [(\"b\", \"\")])").contains("argument 3 of `Map.set`")
+    assert one("[Some 1, Some true]").ends_with("`Option<Bool>`, but `Option<Int>` is needed here (everything in a list is of the same type)")
+    assert one("List.sum [\"a\"]").contains("it's argument 1 of `List.sum`")
+    for e in ["[1, true]", "[[1], [true]]", "List.concat [[1], [true]]", "[(1, 2), (1, true)]", "List.len [1, true]"] { assert one(e).contains("`Bool`, but `Int` is needed here (everything in a list is of the same type)") }
+}

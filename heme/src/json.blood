@@ -72,7 +72,9 @@ priv fn Heap.json_number(mut h: Heap, mut r: Reader) -> Val fails { Fault, Wrong
     let len = r.at - from
     // One with more digits than a Float can hold takes much longer to round.
     h.work(if len > 17 { 300 + len.to_u64() } else { 5 })?
-    .Float(std.num.parse_f64_bytes(h.view(from, len)) ?? fail Wrong { why: "this isn't a number", at: from })
+    let x = std.num.parse_f64_bytes(h.view(from, len)) ?? fail Wrong { why: "this isn't a number", at: from }
+    if x - x != 0.0 { fail Wrong { why: "this number is too large for a Float", at: from } }
+    .Float(x)
 }
 
 /// The four digits after `\u`.
@@ -140,18 +142,7 @@ priv fn Heap.json_text(mut h: Heap, mut r: Reader) -> Val fails { Fault, Wrong }
                 }
                 // Half of one on its own is no character.
                 if code >= 0xD800 && code < 0xE000 { code = 0xFFFD }
-                if code < 0x80 { h.bytes.push_byte(code.to_u8()) }
-                else if code < 0x800 {
-                    h.bytes.push_byte((0xC0 | (code >> 6)).to_u8())
-                    h.bytes.push_byte((0x80 | (code & 63)).to_u8())
-                } else {
-                    if code < 0x10000 { h.bytes.push_byte((0xE0 | (code >> 12)).to_u8()) } else {
-                        h.bytes.push_byte((0xF0 | (code >> 18)).to_u8())
-                        h.bytes.push_byte((0x80 | ((code >> 12) & 63)).to_u8())
-                    }
-                    h.bytes.push_byte((0x80 | ((code >> 6) & 63)).to_u8())
-                    h.bytes.push_byte((0x80 | (code & 63)).to_u8())
-                }
+                heme.syntax.push_char(mut h.bytes, code)
             }
             _ => fail Wrong { why: "there's no such escape", at: r.at - 2 }
         }

@@ -256,7 +256,7 @@ and isn't imported. An import is a name and not a path, so where files are is up
 
 A program gives them to `host.compile_all([("Shapes", shapes)], main)`, and only those that are imported are compiled. It can find
 out with `heme.imports(src)` which modules a script imports, and with `heme.file_of(module)` what their files are called. A `Problem` says
-in which file it is, and so does `RunError.file`.
+in which file it is, and so does `RunError.file`. `RunError.callers` has the last calls that led to a failure, each with its file.
 
 ## Handles
 
@@ -291,7 +291,7 @@ let answer n = Json.write (Json.Object (Map.of_list [("count", Json.Number (Int.
 
 The cases are `Json.Null`, `Bool`, `Number`, `Text`, `List` and `Object`, always with `Json.` before them. All numbers are `Float`s,
 so whole ones are only exact up to 2^53: larger ids should be sent as text. Parsing counts for the limits like anything else, and
-stops at a depth of 200.
+stops at a depth of 200. A number that's too large for a `Float` is an error.
 
 ## Finding mistakes
 
@@ -328,10 +328,11 @@ Much is the same as in F#. This isn't:
 | `import Shapes` | For `#load "shapes.fsx"`. There's no `open`: functions always need the `Shapes.` |
 | `let x = 1` | Always on a line of its own: there's no `let … in` |
 | `List<Int>`, `Str`, `List.sort_by` | Types start with a capital letter, and other names are in snake case |
-| `Str.len "é"` is 2 | Lengths and places in a `Str` are in bytes. `Str.split ""` gives the characters |
+| `Str.len "é"` is 2 | Lengths and places in a `Str` are in bytes. `Str.take`, `drop` and `slice` never cut a character in two: they stop before it. `Str.split ""` gives the characters |
+| `Map<Str, 'a>` | The keys of a map are always `Str` |
 | `"a` | Text ends on its line, unless it's between `"""`, which works as in F#. Line ends in there are always `\n` |
 | `'a'` is 97 | There's no type for a character |
-| `9223372036854775807 + 1` is a failure | An `Int` has 64 bits and never wraps around |
+| `9223372036854775807 + 1` is a failure | An `Int` has 64 bits and never wraps around. So is `Float.to_int` of a number that's too large, or none |
 | `List.reduce` gives an `Option` | So does everything else that can have no answer, such as `List.find` and `Map.get` |
 | `a = b`, `a < b` | `=` is for everything without a function in it, and `<` only for `Int`, `Float` and `Str` |
 | `match` | Leaving out a case is an error, and so is a result that nothing is done with |

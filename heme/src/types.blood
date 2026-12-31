@@ -204,6 +204,19 @@ pub fn Env.root(mut v: Env, t: u32) -> u32 {
 }
 
 pub fn Env.is_var(v: Env, t: u32) -> bool { v.nodes[v.find(t)] is .Var { .. } }
+/// Whether nothing about it is open. Says no if it goes on for long.
+pub fn Env.is_settled(v: Env, t: u32, depth: u32) -> bool {
+    if depth == 8 { return false }
+    match v.nodes[v.find(t)] {
+        .Var { .. } => false
+        .Con { first, count, .. } | .Tuple { first, count } => {
+            for i in 0..std.num.min(count, 8) { if !v.is_settled(v.args[first + i], depth + 1) { return false } }
+            count <= 8
+        }
+        .Fun { from, to, .. } => v.is_settled(from, depth + 1) && v.is_settled(to, depth + 1)
+        _ => true
+    }
+}
 pub fn Env.is_bad(v: Env, t: u32) -> bool { v.nodes[v.find(t)] is .Bad }
 
 /// How what's given goes to where it's needed: as it is, the other way around for what a function gets, or both.

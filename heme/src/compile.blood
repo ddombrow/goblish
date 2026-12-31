@@ -28,6 +28,7 @@ priv struct Work {
     proto: u32
     ins: Vec<Ins> = []
     spans: Vec<heme.syntax.Span> = []
+    unfolded: Vec<Unfolded> = []
     /// The first register that's free, and the most that were in use.
     top: u32 = 0
     most: u32 = 0
@@ -102,6 +103,8 @@ priv fn Compiler.end(mut c: Compiler) -> Vec<u32> {
     let old = c.code.protos[w.proto]
     c.code.protos[w.proto] = Proto { start: c.code.ins.len().to_u32(), arity: old.arity, registers: w.most, held: w.held.len().to_u32(), looks: old.looks }
     if w.held.len() > MAX_REGISTERS.to_u64() { c.too_large = .Some(w.span) }
+    let start = c.code.ins.len().to_u32()
+    for u in w.unfolded { c.code.unfolded.push(Unfolded { from: start + u.from, to: start + u.to, span: u.span }) }
     for i in w.ins { c.code.ins.push(i) }
     for s in w.spans { c.code.spans.push(s) }
     w.held.clone()
@@ -300,6 +303,15 @@ priv fn Compiler.unfold(mut c: Compiler, k: heme.check.Checked, f: u32, args: Ve
     let owner = c.work[c.now()].proto
     for i in 0..at.len() { c.homes[name_in(k, short.params[i])] = .Register { owner, at: at[i] } }
     .Some(short.body)
+}
+
+priv fn Compiler.length(c: Compiler) -> u32 { c.work[c.now()].ins.len().to_u32() }
+
+/// Everything from `from` on is of a function that's called at `span`.
+priv fn Compiler.note_unfolded(mut c: Compiler, from: u32, span: heme.syntax.Span) {
+    let to = c.length()
+    let w = c.now()
+    if to > from { c.work[w].unfolded.push(Unfolded { from, to, span }) }
 }
 
 /// The names that a pattern gives something to, each once.
@@ -736,9 +748,11 @@ priv fn Compiler.branch(mut c: Compiler, k: heme.check.Checked, e: u32, wanted: 
             if args.len() == 1 && c.is_not(k, callee) { return c.branch(k, args[0], !wanted, mut from) }
             if k.expr_refs[plain(k.script, callee)] is .Binder(id) { c.note_looks(k, c.homes[id], args) }
             if c.unfold(k, plain(k.script, callee), args) is .Some(body) {
+                let start = c.length()
                 c.inside += 1
                 c.branch(k, body, wanted, mut from)
                 c.inside -= 1
+                c.note_unfolded(start, span)
                 return c.free_to(mark)
             }
         }
@@ -856,9 +870,11 @@ priv fn Compiler.call(mut c: Compiler, k: heme.check.Checked, span: heme.syntax.
     }
     c.note_looks(k, home, args)
     if c.unfold(k, f, args) is .Some(body) {
+        let start = c.length()
         c.inside += 1
         c.put(k, body, to, goal)
         c.inside -= 1
+        c.note_unfolded(start, span)
         return
     }
     if c.get_or(k, span, f, args, to) {

@@ -3,6 +3,21 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` only fixes things.
 
+## Unreleased
+
+To change:
+- `Str.take`, `Str.drop` and `Str.slice` stop before a character that they'd cut in two, instead of failing. So `Str.take 1 "é"` is
+  `""`, and a loop that takes a few bytes at a time has to look out for that.
+- `Float.to_int` fails for a number that's too large for an `Int`, and for one that's none. It gave the closest `Int`, or 0.
+- `Json.parse` gives an error for a number that's too large for a `Float`, such as `1e999`. It gave infinity.
+
+Added:
+- `RunError.callers` has the last calls that led to a failure, and `heme run` shows them.
+- `\u00e9` and `\U0001F600` in text, as in F#.
+
+Fixed:
+- Better hints for keys of a map that aren't `Str`, and for what's in a list.
+
 ## 0.3.0
 
 Added:

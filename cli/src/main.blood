@@ -102,6 +102,13 @@ priv fn show_problems(problems: Vec<heme.syntax.Diagnostic>, path: str, src: str
     for p in problems { std.sys.Stdio.eprintln(p.render(path, src)) }
 }
 
+/// What's at `span`, up to the end of the line.
+priv fn first_line(src: str, span: heme.syntax.Span) -> str {
+    let end = span.from.to_u64()
+    while end < std.num.min(src.len(), span.to.to_u64()) && src.byte(end) != '\n' && src.byte(end) != '\r' { end += 1 }
+    src[span.from.to_u64()..end].clone()
+}
+
 /// Whether nothing is wrong with any of them.
 pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let host = heme.Host.new()
@@ -140,8 +147,11 @@ pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool 
     let answer = program.answer("start", given, limits) catch { e => {
         for line in e.logs { std.sys.Stdio.eprintln(line) }
         // Where it failed is shown as for what's wrong with a script.
-        if e.span is .Some(span) { show_problems([heme.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }], s.path_of(e.file), s.source_of(e.file)) }
-        else { std.sys.Stdio.eprintln("$path: ${e.fault.message}") }
+        if e.span is .Some(span) {
+            let out = heme.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }.render(s.path_of(e.file), s.source_of(e.file))
+            for c in e.callers { out.push("called from ${s.path_of(c.file)}:${c.span.line}:${c.span.col}: ${first_line(s.source_of(c.file), c.span)}\n") }
+            std.sys.Stdio.eprintln(out)
+        } else { std.sys.Stdio.eprintln("$path: ${e.fault.message}") }
         return false
     } }
     for line in answer.logs { std.sys.Stdio.eprintln(line) }
