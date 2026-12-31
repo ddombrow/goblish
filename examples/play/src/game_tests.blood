@@ -20,9 +20,9 @@ let view (x, odd) =
 let game seed = Play.game { title = "Small", size = (30, 0), start = (seed, 0), update = fun ms (x, odd) -> (x + ms, odd), on_key = on_key, view = view }
 """
 
-priv struct Bad { why: str }
+struct Bad { why: str }
 
-priv fn small(src: str) -> Game needs { std.sys.Fs, heme.Natives } fails { Bad, std.sys.IoError, std.Malformed } {
+fn small(src: str) -> Game needs { std.sys.Fs, heme.Natives } fails { Bad, std.sys.IoError, std.Malformed } {
     let host = match new_host(std.sys.Fs.read_text("play.heme")?) { .Ok(h) => h.clone(), .Err(why) => fail Bad { why: why.clone() } }
     match Game.open(host, "small.heme", src, 100) { .Ok(g) => move g, .Err(why) => fail Bad { why: why.clone() } }
 }

@@ -227,11 +227,12 @@ tools/get-blood.sh                                 # the Blood compiler for this
 | [`panel`](examples/panel) | Panels in the terminal with state of their own, such as a test runner. They have programs run, and you're asked first | [Build it first](examples/panel/README.md), as it's for the folder you're in |
 | [`store`](examples/store) | Change a small Redis, each as one transaction: if a script fails, nothing of it stays | `cd examples/store && ./blood run --release store.main` |
 | [`migrate`](examples/migrate) | Change the tables and the data of an SQLite database, each as one transaction, after a trial run | [Build it first](examples/migrate/README.md), as it's for your own folder |
+| [`play`](examples/play) | Are whole games, such as falling blocks, in a window that knows none of them | [Build it first](examples/play/README.md), as windows need some packages |
 | [`tasks`](examples/tasks) | Load pages one by one, at the same time, and with a timeout | `./blood run tasks.main` |
 | [`exercism`](examples/exercism) | 39 exercises from [Exercism](https://github.com/exercism/fsharp)'s F# track, with their tests | `./blood test -k exercism` |
 | [`goblin`](examples/goblin) | Commands for a text editor. Only the scripts: the program is goblin | `./blood test -k goblin` |
 
-`web` and `server` need Blood's `http` package, `store` needs `kv` and `migrate` needs `bsqlite`, so they have a script of their own for `blood`, which downloads that the first time.
+`web` and `server` need Blood's `http` package, `store` needs `kv`, `migrate` needs `bsqlite` and `play` needs `ui`, so they have a script of their own for `blood`, which downloads that the first time.
 
 ## Several files
 
@@ -341,7 +342,7 @@ There's no `>>`, `<|`, `sprintf`, `as` in patterns, list comprehension, active p
 ## Working on it
 
 `tools/check.sh` does all of this: `./blood check`, `./blood test`, `./blood lint`, and the same for the examples with packages of
-Blood's: `web`, `server`, `panel`, `store` and `migrate`.
+Blood's: `web`, `server`, `panel`, `store`, `migrate` and `play`.
 
 For a new version, write its part of `CHANGELOG.md` and run `tools/release.sh 0.2.0`. That tries everything and pushes a tag,
 and GitHub makes the release after trying it as a project that pins it. A version doesn't change after that.

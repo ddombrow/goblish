@@ -1,4 +1,156 @@
-/// Games in a window that are scripts. The window isn't there yet: so far only the tests play.
+/// Games in a window that are scripts. The program knows none of them, and `play.heme` is what they're made of.
+///
+///     ./blood build --release play.main -o ~/.local/bin/heme-play
+///     heme-play blocks.heme                              F11 fills the screen, and C-q closes the window
+///     heme-play blocks.heme --picture out.png left up    a picture of what it's like after these keys, without a window
+///
+/// A game starts anew when its file changes, unless there's something wrong with that.
 namespace play
 
-pub fn main() -> u8 { 0 }
+/// A picture is made about 60 times a second.
+priv const EACH_NS: u64 = 16000000
+/// How often to look whether the script has changed.
+priv const LOOK_NS: u64 = 1000000000
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Clock.Live, ui.WindowHost, heme.Natives.None } {
+        let args = std.os.args()
+        let why = if args.len() == 0 { "which game? such as `heme-play blocks.heme`" }
+            else if args.len() >= 3 && args[1] == "--picture" { picture(args[0], args[2], args.view_of()[3..args.len()]) }
+            else if args.len() == 1 { show(args[0]) }
+            else { "that's `heme-play FILE` or `heme-play FILE --picture FILE KEYS...`" }
+        if why == "" { return 0 }
+        std.sys.Stdio.eprintln("heme-play: $why")
+        1
+    }
+}
+
+priv fn read(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    .Ok(std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .Err("$path can't be read")
+        std.Malformed { .. } => return .Err("$path isn't text in UTF-8")
+    })
+}
+
+/// What games are made of is beside the script.
+priv fn host_for(path: str) -> Result<heme.Host, str> needs { std.sys.Fs } {
+    let folder = path[0..(try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 })]
+    match read("${folder}play.heme") { .Ok(src) => new_host(src), .Err(why) => .Err(why.clone()) }
+}
+
+priv fn load(host: heme.Host, path: str, seed: i64) -> Result<Game, str> needs { std.sys.Fs, heme.Natives } {
+    match read(path) { .Ok(src) => Game.open(host, path, src, seed), .Err(why) => .Err(why.clone()) }
+}
+
+priv fn changed_at(path: str) -> i64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.modified.ns } catch { std.sys.IoError { .. } => 0 } }
+
+priv fn seed_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000 }
+
+priv const NO_WINDOW: str = "the window can't be opened. On Linux this needs wgpu-native and some packages: see the README"
+
+/// Shows a game until its window is closed, and gives what's wrong if it can't be.
+priv fn show(path: str) -> str needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, heme.Natives } {
+    let host = match host_for(path) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
+    let seen = changed_at(path)
+    let g = match load(host, path, seed_now()) { .Ok(g) => move g, .Err(why) => return why.clone() }
+    let sh = ui.Window.open(g.w.to_f32(), g.h.to_f32(), g.title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return NO_WINDOW }
+    defer sh.close()
+    let scene = ui.Scene.open<Never>(64, g.w.to_f32(), g.h.to_f32())
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let began = std.sys.Clock.now()
+    let next = began
+    let look = began + LOOK_NS
+    // The time that the game knows of.
+    let told = began
+    loop {
+        let now = std.sys.Clock.now()
+        let wait = if next > now { (next - now + 999999) / 1000000 } else { 0 }
+        let n = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 64u64)
+            sh.poll(wait, mut into)
+        }
+        for i in 0..n {
+            let e = ev.get(i)
+            if e.kind == ui.engine.EV_QUIT { return "" }
+            if e.kind == ui.engine.EV_RESIZE { scene.input_with(mut g, .Resize { width: e.a.to_f32() / 16.0, height: e.b.to_f32() / 16.0 }, draw, on) }
+            let name = key_name(e)
+            if name != "" { g.key(name, (e.mods & ui.engine.MOD_REPEAT) != 0) }
+        }
+        now = std.sys.Clock.now()
+        if now < next { continue }
+        next = now + EACH_NS
+        let ms = (now - told) / 1000000
+        told += ms * 1000000
+        if now >= look {
+            look = now + LOOK_NS
+            let at = changed_at(path)
+            if at != seen && at != 0 {
+                seen = at
+                match load(host, path, seed_now()) {
+                    .Ok(other) => { g = move other; let _ = sh.set_title(g.title) }
+                    .Err(why) => g.say(why.lines()[0].clone())
+                }
+            }
+        }
+        g.update(ms.to_i64())
+        g.look()
+        scene.invalidate()
+        let kind = scene.step_host_with(g, mut sh, draw)
+        let _ = sh.present(mut scene, kind, true)
+    }
+}
+
+priv fn on(mut g: Game, move msg: Never, move cmds: ui.Cmds<Never>) -> ui.Cmds<Never> {
+    let _ = msg
+    move cmds
+}
+
+/// Writes what a game looks like after some keys. It's always the same game.
+priv fn picture(path: str, out: str, keys: [str]) -> str needs { std.sys.Fs, ui.WindowHost, heme.Natives } {
+    let host = match host_for(path) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
+    let g = match load(host, path, 1) { .Ok(g) => move g, .Err(why) => return why.clone() }
+    for k in keys { g.key(k, false) }
+    g.look()
+    let sh = ui.Window.open(g.w.to_f32(), g.h.to_f32(), g.title, ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+    if !sh.is_open() { return NO_WINDOW }
+    defer sh.close()
+    let scene = ui.Scene.open<Never>(64, g.w.to_f32(), g.h.to_f32())
+    let kind = scene.step_host_with(g, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    if !sh.screenshot(out) { return "$out can't be written" }
+    ""
+}
+
+/// What a key is called, such as `a`, `ret` or `C-a`, or nothing if this isn't one.
+pub fn key_name(e: ui.engine.HostEvent) -> str {
+    let is_text = e.kind == ui.engine.EV_TEXT
+    if !is_text && e.kind != ui.engine.EV_KEY { return "" }
+    let code = if is_text { e.b } else { e.a }
+    let name = match code {
+        ui.engine.HOST_KEY_TAB => "tab"
+        ui.engine.HOST_KEY_ENTER => "ret"
+        ui.engine.HOST_KEY_ESCAPE => "esc"
+        ui.engine.HOST_KEY_SPACE => "space"
+        ui.engine.HOST_KEY_BACKSPACE => "backspace"
+        ui.engine.HOST_KEY_DELETE => "del"
+        ui.engine.HOST_KEY_LEFT => "left"
+        ui.engine.HOST_KEY_RIGHT => "right"
+        ui.engine.HOST_KEY_UP => "up"
+        ui.engine.HOST_KEY_DOWN => "down"
+        ui.engine.HOST_KEY_PAGE_UP => "pageup"
+        ui.engine.HOST_KEY_PAGE_DOWN => "pagedown"
+        ui.engine.HOST_KEY_HOME => "home"
+        ui.engine.HOST_KEY_END => "end"
+        _ => ""
+    }
+    let out = name.clone()
+    if out == "" {
+        if code <= 32 || (code >= 0xD800 && code < 0xF900) || code > 0x10FFFF { return "" }
+        out.push_char(std.text.Char(code.to_u32()))
+    }
+    // Shift is in the letter already.
+    if is_text { return out }
+    let m = ui.engine.mac_mods(e.mods)
+    "${if m.cmd { "C-" } else { "" }}${if m.opt { "A-" } else { "" }}$out"
+}

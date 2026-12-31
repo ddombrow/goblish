@@ -1,0 +1,84 @@
+/// Puts a game's picture into the window, as large as it fits and in the middle.
+namespace play
+
+/// Nothing in a window sends anything: keys come from `main`, as only there it's known if they're held.
+@derive(Copy, Eq)
+pub enum Never { Never }
+
+/// How much larger the picture is than the game says, and where its top left corner is.
+@derive(Copy, Eq, Show)
+pub struct Fit { scale: f64, x: f64, y: f64 }
+
+pub fn fit(w: f64, h: f64, into_w: f64, into_h: f64) -> Fit {
+    let scale = std.num.max(std.num.min(into_w / w, into_h / h), 0.0)
+    Fit { scale, x: (into_w - w * scale) / 2.0, y: (into_h - h * scale) / 2.0 }
+}
+
+/// Text is drawn over all rectangles of its layer, so a rectangle after a text starts another. That's enough layers for any
+/// sensible picture, and the rest goes into the last.
+priv const LAYERS: u64 = 64
+
+priv const EDGE: Color = Color { r: 8, g: 8, b: 11 }
+
+pub fn draw(g: Game, mut v: ui.View<Never>) {
+    let size = v.vp()
+    let (w, h) = (size.w.to_f64(), size.h.to_f64())
+    let f = fit(g.w, g.h, w, h)
+    let all = ui.Box { w: .Fill, h: .Fill }
+    v.stack("root", all) { mut v =>
+        let from = 0u64
+        let layer = 0u64
+        while from < g.shapes.len() {
+            let to = if layer + 1 == LAYERS { g.shapes.len() } else { layer_end(g.shapes, from) }
+            v.stack("layer$layer", all) { mut v => for i in from..to { shape(mut v, g.shapes[i], f, w, h) } }
+            from = to
+            layer += 1
+        }
+        // What's outside of the picture isn't seen.
+        v.stack("edge", all) { mut v =>
+            rect(mut v, 0.0, 0.0, f.x, h, EDGE)
+            rect(mut v, w - f.x, 0.0, f.x, h, EDGE)
+            rect(mut v, 0.0, 0.0, w, f.y, EDGE)
+            rect(mut v, 0.0, h - f.y, w, f.y, EDGE)
+            if g.trouble != "" {
+                rect(mut v, 0.0, h - 30.0, w, 30.0, Color { r: 120, g: 30, b: 30 })
+                text(mut v, 10.0, h - 24.0, 13.0, w, Color { r: 255, g: 255, b: 255 }, g.trouble)
+            }
+        }
+    }
+}
+
+/// Where the layer ends that starts at `from`.
+pub fn layer_end(shapes: [Shape], from: u64) -> u64 {
+    let has_text = false
+    for i in from..shapes.len() {
+        if shapes[i] is .Text { .. } { has_text = true } else if has_text { return i }
+    }
+    shapes.len()
+}
+
+priv fn shape(mut v: ui.View<Never>, s: Shape, f: Fit, w: f64, h: f64) {
+    match s {
+        // Only what can be seen, so that no number is too large for what's below.
+        .Rect { x, y, w: wide, h: high, color } => {
+            let (x0, y0) = (std.num.max(f.x + x * f.scale, 0.0), std.num.max(f.y + y * f.scale, 0.0))
+            let (x1, y1) = (std.num.min(f.x + (x + wide) * f.scale, w), std.num.min(f.y + (y + high) * f.scale, h))
+            if x1 > x0 && y1 > y0 { rect(mut v, x0, y0, x1 - x0, y1 - y0, color) }
+        }
+        .Text { x, y, size, color, text: what } => {
+            let (at_x, at_y, points) = (f.x + x * f.scale, f.y + y * f.scale, size * f.scale)
+            if points >= 1.0 && points <= 1000.0 && at_x.abs() < 100000.0 && at_y.abs() < 100000.0 { text(mut v, at_x, at_y, points, w, color, what) }
+        }
+    }
+}
+
+priv fn paint(c: Color) -> ui.Color { ui.Color.srgb(c.r, c.g, c.b, 1.0) }
+
+priv fn rect(mut v: ui.View<Never>, x: f64, y: f64, w: f64, h: f64, color: Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()), fill: paint(color) })
+}
+
+priv fn text(mut v: ui.View<Never>, x: f64, y: f64, size: f64, w: f64, color: Color, what: str) {
+    let at = ui.Rect.new(x.to_f32(), y.to_f32(), std.num.max(w, 1.0).to_f32(), (size * 1.4).to_f32())
+    let _ = v.paint_text(what, ui.PaintText { at, color: paint(color), font: ui.Font { size_pt: size.to_f32() } })
+}
