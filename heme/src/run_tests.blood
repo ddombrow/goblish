@@ -275,3 +275,38 @@ test "a function can be too large" {
         assert run(src) == "refused: there's too much in this function"
     }
 }
+
+test "the short form for fields in a pattern" {
+    provide { heme.Natives.None } {
+        let types = "type P = { x: Int, y: Int }\ntype Q = { at: P, name: Str }\ntype S = Dot of P | No\nlet p = { x = 1, y = 2 }\nlet q = { at = p, name = \"q\" }\n"
+        let wrong = ""
+        for (src, want) in [
+            ("let x =\n    let { x, y } = p\n    (x, y)", "(1, 2)")
+            ("let x =\n    let { y } = p\n    y", "2")
+            // Mixed with the long form, inside others, over several lines, and with a comma at the end.
+            ("let x =\n    let { at = { x, y = other }, name } = q\n    (x, other, name)", "(1, 2, \"q\")")
+            ("let x =\n    let {\n        x\n        y\n    } = p\n    (x, y)", "(1, 2)")
+            ("let x =\n    let {\n        x,\n        y = z,\n    } = p\n    (x, z)", "(1, 2)")
+            ("let x =\n    let {\n        x\n            = z\n        y\n    } = p\n    (z, y)", "(1, 2)")
+            // Wherever there's a pattern.
+            ("let f { x, y } = x * 10 + y\nlet x = (f p, List.map (fun { y, x } -> y - x) [p])", "(12, [1])")
+            ("let x = match Dot p with Dot { x, y = 2 } when x > 0 -> x | Dot { y } -> y | No -> 0", "1")
+            ("let x =\n    let mut n = 0\n    for { x, y } in [p, p] do n <- n + x + y\n    n", "6")
+        ] {
+            let said = run("$types$src")
+            if said != want { wrong = "$wrong$src\n$said\n" }
+        }
+        for (src, want) in [
+            ("let x =\n    let { z } = p\n    z", "refused: ")
+            ("let x =\n    let { x, x } = p\n    x", "refused: ")
+            ("let x =\n    let mut { x, y } = p\n    x", "refused: expected a name, but found `{`")
+            ("let x =\n    let { x: Int } = p\n    x", "refused: expected `=` after the field's name, but found `:`")
+            ("let x =\n    let { x y } = p\n    x", "refused: expected `=` after the field's name")
+            ("let x =\n    let y = 1\n    let x = 2\n    { x, y }", "refused: expected `=` after the field's name, but found `,`")
+        ] {
+            let said = run("$types$src")
+            if !said.starts_with(want) { wrong = "$wrong$src\n$said\n" }
+        }
+        assert wrong == ""
+    }
+}

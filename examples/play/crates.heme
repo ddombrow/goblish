@@ -90,7 +90,7 @@ let begin number =
 let is_solved state = state.now.crates |> List.all (fun at -> List.contains at state.level.marks)
 
 let walk step state =
-    let (me, crates) = (state.now.me, state.now.crates)
+    let { me, crates } = state.now
     let to = me + step
     let is_free at = not (List.contains at state.level.walls || List.contains at crates)
     let go spot = { state with now = spot, before = state.now :: state.before }
@@ -140,14 +140,13 @@ let rect x y w h color = Play.Rect (Int.to_float x, Int.to_float y, Int.to_float
 let text x y size color what = Play.Text (Int.to_float x, Int.to_float y, Int.to_float size, color, what)
 
 let view state =
-    let level = state.level
-    let (width, height) = (level.width, level.height)
+    let { width, height, walls, floor, marks } = state.level
     let cell = min 52 (min ((across - 40) / width) ((down - top - 40) / height))
     let left = (across - width * cell) / 2
     let over = top + (down - top - 30 - height * cell) / 2
     // A square in the middle of a place, with so much room around it.
     let square gap color at = rect (left + at % width * cell + gap) (over + at / width * cell + gap) (cell - 2 * gap) (cell - 2 * gap) color
-    let is_done at = List.contains at level.marks
+    let is_done at = List.contains at marks
     let eye dx = rect (left + state.now.me % width * cell + dx) (over + state.now.me / width * cell + cell * 2 / 5) (cell / 10) (cell / 6) black
     // The last line, which leaves all of the level to be seen.
     let line = if is_solved state then [
@@ -160,9 +159,9 @@ let view state =
             text 20 16 18 white $"Level {state.number + 1} of {List.len levels}",
             text (across - 130) 16 18 grey $"Moves {List.len state.before}"
         ],
-        level.floor |> List.map (square 0 ground),
-        level.walls |> List.map (square 1 wall),
-        level.marks |> List.map (square (cell * 2 / 5) mark),
+        floor |> List.map (square 0 ground),
+        walls |> List.map (square 1 wall),
+        marks |> List.map (square (cell * 2 / 5) mark),
         state.now.crates |> List.map (fun at -> [
             square 3 (if is_done at then done_edge else wood_edge) at,
             square 7 (if is_done at then done_wood else wood) at

@@ -1053,8 +1053,10 @@ priv fn Parser.pattern_atom(mut p: Parser) -> u32 fails { Stop } {
                 p.edge = Edge { col: p.raw().span.col, start: p.at }
                 let at = p.raw().span
                 let name = p.lower("a field's name")?
-                p.need_sym(.Eq, "after the field's name")?
-                inits.push(Init { name, span: at, value: p.pattern()? })
+                // `{ x }` is short for `{ x = x }`.
+                let is_short = p.raw().kind is .Sym(.Comma | .BraceR) || (p.raw().first && !p.at_sym(.Eq))
+                if !is_short { p.need_sym(.Eq, "after the field's name")? }
+                inits.push(Init { name, span: at, value: if is_short { p.pat_at(at, .Var(name)) } else { p.pattern()? } })
                 if !p.separator(.BraceR, "or `}` after this field")? { break }
             }
             p.edge = old

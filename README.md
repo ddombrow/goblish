@@ -310,7 +310,8 @@ These lines are memory of the call, so a script can't fill up a log without limi
 - With `program.call`, values at the top level are worked out again in every call that uses them. In an instance that happens once, and the first call that uses one pays for it.
 - Lists and maps never change, but `x <- List.set i v x` and `m <- Map.set k v m` don't make a new one if nothing else has the old
   one. So in a loop they're fast for any size. Once `x` is put somewhere, given back or looped over, the next change makes a copy. Functions that
-  only look at it, such as `let at i list = List.get i list`, don't count. This is for names made with `let mut`, and not for fields of records.
+  only look at it, such as `let at i list = List.get i list`, don't count. This is for names made with `let mut` and for what a
+  `List.fold` collects, if its function is written right there, but not for fields of records.
 - Numbers don't become others by themselves, and an `Int` that gets too large is a failure.
 - `a + b` of unknown types is for `Int`s. Say `(a: Float)` or `(a: Str)` for others.
 - Not in the language: classes, exceptions to catch, operators of your own, type classes, macros, and input or output.
@@ -322,6 +323,7 @@ Much is the same as in F#. This isn't:
 | | |
 |---|---|
 | `[1, 2, 3]` and `{ x = 1, y = 2 }` | With `,` and not `;`, or each on its own line. `[1..3]` is as in F# |
+| `let { x, y } = point` | Short for `{ x = x, y = y }`, in every pattern. Making a record needs all of it |
 | `let mut x = 1` | `let mutable x = 1` is the same thing. Unlike in F#, a function inside can't use `x` |
 | `fun x -> x` | `fn x -> x` is the same thing. `fun \| A -> 1 \| B -> 2` works like `function` |
 | `else if` | `elif` is the same thing |
