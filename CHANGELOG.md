@@ -12,6 +12,8 @@ To change:
 - `Json.parse` gives an error for a number that's too large for a `Float`, such as `1e999`. It gave infinity.
 
 Added:
+- `max_bytes` is for what a call holds, and not for all it ever makes: when there's no more room, what isn't used any more goes. That
+  counts as steps, so near its limit a call can take more of them. Calls that don't get there are as before.
 - `RunError.callers` has the last calls that led to a failure, and `heme run` shows them.
 - `\u00e9` and `\U0001F600` in text, as in F#.
 

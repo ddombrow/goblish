@@ -17,7 +17,7 @@ let total shapes = shapes |> List.map area |> List.sum
 
 - **Checked before it runs.** Types are found out, not written down, and `match` has to think of every case. A mistake gets an error with its line and column.
 - **Harmless.** A script can only work something out. It has no files, network, clock or randomness, and can't change anything outside of it.
-- **Bounded.** Every call has a limit for steps and for memory. A script that never ends is a failure like any other.
+- **Bounded.** Every call has a limit for steps and for memory. A script that never ends is a failure like any other. Only what a script still uses counts as memory: when a call has no more room, what it doesn't need any more goes.
 - **Small.** All of it is Blood, with no C and no dependencies other than Blood's `std`.
 
 ## Pin a version

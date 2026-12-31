@@ -14,6 +14,10 @@ priv struct Frame {
     left: u32 = 0
 }
 
+/// What `enter` is given.
+@derive(Copy)
+priv struct Redo { at: u64, count: u64, is_last: bool }
+
 priv const NO_GLOBAL: u32 = 4294967295
 /// Where the first function returns to. It's no place in the code, so that nothing in it is blamed.
 priv const STOP: u64 = 4294967295
@@ -37,6 +41,8 @@ pub struct Vm {
     priv index: u64 = 0
     /// Why it has stopped, if it isn't done and nothing went wrong.
     priv stop: Stop = .None
+    /// The call that `enter` was in the middle of when there was no more room. See `Vm.advance`.
+    priv redo: Option<Redo> = .None
     priv crowd: Crowd
 }
 
@@ -77,12 +83,15 @@ pub fn Vm.run(mut vm: Vm, code: Code, home: Home, args: [Val], may_wait: bool) -
     vm.frames.truncate(0)
     vm.waiting.truncate(0)
     try {
+        // They're there from the start, so that they're kept if it has to make room.
         vm.registers(args.len() + 1)?
+        vm.regs[0] = .Unit
+        for i in 0..args.len() { vm.regs[i + 1] = args[i] }
         match home {
             .Global(g) => {
                 if vm.global(g) is .None {
-                    vm.open(code, g, 1)?
-                    vm.go(code)?
+                    vm.open(code, g, args.len() + 1)?
+                    if !vm.advance(code, .None)? { fail misuse("a definition can't wait") }
                 }
                 vm.regs[0] = vm.globals[g] ?? .Unit
             }
@@ -90,7 +99,6 @@ pub fn Vm.run(mut vm: Vm, code: Code, home: Home, args: [Val], may_wait: bool) -
             .Native(n) => vm.regs[0] = .Native(n)
             _ => fail Fault { kind: .Misuse, message: "there's no such definition" }
         }
-        for i in 0..args.len() { vm.regs[i + 1] = args[i] }
         vm.play(code, args.len(), may_wait)?
     } catch { f => fail vm.failed_with(code, f) }
 }
@@ -207,9 +215,17 @@ priv fn Vm.open(mut vm: Vm, code: Code, g: u32, at: u64) fails { Fault } {
 }
 
 /// Calls whatever is in register `at`, counted from the first of all, with the `n` arguments after it. What isn't written in
-/// Heme is done after this, and for the rest it has only begun.
+/// Heme is done after this, and for the rest it has only begun. If there's no room for it, `redo` is what's left to do.
 pub fn Vm.enter(mut vm: Vm, code: Code, at: u64, n: u64, is_last: bool) needs { heme.Natives } fails { Fault } {
     let count = n
+    vm.enter_with(code, at, mut count, is_last) catch { f => {
+        if f.kind == .Memory { vm.redo = .Some(Redo { at, count, is_last }) }
+        fail f.clone()
+    } }
+}
+
+/// `count` is how many arguments there still are, whatever happens. Each round makes sure of its room before it changes anything.
+priv fn Vm.enter_with(mut vm: Vm, code: Code, at: u64, mut count: u64, is_last: bool) needs { heme.Natives } fails { Fault } {
     while true {
         vm.heap.work(1)?
         match vm.regs[at] {
@@ -218,10 +234,10 @@ pub fn Vm.enter(mut vm: Vm, code: Code, at: u64, n: u64, is_last: bool) needs { 
                 let arity = p.arity.to_u64()
                 if count < arity { return vm.keep(at, count)? }
                 if is_last && count == arity {
+                    vm.registers(vm.base + p.registers.to_u64())?
                     // For `tidy`.
                     vm.regs[vm.base - 1] = vm.regs[at]
                     for i in 0..arity { vm.regs[vm.base + i] = vm.regs[at + 1 + i] }
-                    vm.registers(vm.base + p.registers.to_u64())?
                 } else {
                     let more = count - arity
                     if more > 0 {
@@ -230,10 +246,10 @@ pub fn Vm.enter(mut vm: Vm, code: Code, at: u64, n: u64, is_last: bool) needs { 
                             vm.waiting_room = vm.heap.pay_from(vm.least_room(), vm.waiting_room, need, 16)?
                             vm.waiting.reserve(vm.waiting_room - vm.waiting.len())
                         }
-                        for i in 0..more { vm.waiting.push(vm.regs[at + count - i]) }
                     }
                     vm.registers(at + 1 + p.registers.to_u64())?
                     vm.save(NO_GLOBAL, more.to_u32())?
+                    for i in 0..more { vm.waiting.push(vm.regs[at + count - i]) }
                     vm.base = at + 1
                 }
                 vm.pc = p.start.to_u64()
@@ -343,8 +359,11 @@ priv fn overflow() -> Fault { failed("this number is too large for an Int") }
 @overflow(wrap)
 priv fn reg_at(base: u64, n: u16) -> u64 { base + n.to_u64() }
 
-/// Runs until the first function returns.
-pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
+/// Runs until the first function returns, or `is_once` just one instruction.
+///
+/// If there's no room for an instruction, it can be done again as if it had never begun: it makes sure of its room before it changes
+/// anything, and `pc` is right after it. What it has put in the heap by then is nobody's.
+pub fn Vm.go(mut vm: Vm, code: Code, is_once: bool) needs { heme.Natives } fails { Fault } {
     while true {
         if vm.heap.steps == 0 {
             // For `place`, which wants to be past it: what's before it can be anywhere, after a jump.
@@ -385,7 +404,10 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
                 if i.k().to_u64() < vm.globals.len() && vm.globals[i.k()] is .Some(v) { vm.regs[a] = v } else {
                     // Works it out in the registers after `a`, which are free, and then comes back to this.
                     vm.pc -= 1
-                    vm.open(code, i.k(), a + 1)?
+                    vm.open(code, i.k(), a + 1) catch { f => {
+                        vm.pc += 1
+                        fail f.clone()
+                    } }
                 }
             }
             .AddInt => if vm.regs[b] is .Int(x) && vm.regs[c] is .Int(y) { vm.regs[a] = .Int(x.checked_add(y) ?? fail overflow()) }
@@ -440,7 +462,11 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
             .JumpUnless => if vm.regs[a] is .Bool(x) && !x { vm.jump(i) }
             .Data => vm.regs[a] = vm.heap.data(0, vm.regs.view_of()[b..b + i.c.to_u64()])?
             .List => vm.regs[a] = vm.heap.list(vm.regs.view_of()[b..b + i.c.to_u64()])?
-            .More => for k in 0..i.c.to_u64() { vm.regs[a] = vm.heap.push(vm.regs[a], vm.regs[b + k])? }
+            .More => {
+                let l = vm.regs[a]
+                for k in 0..i.c.to_u64() { l = vm.heap.push(l, vm.regs[b + k])? }
+                vm.regs[a] = l
+            }
             .Text => {
                 let at = vm.heap.bytes.len()
                 for k in 0..i.c.to_u64() { vm.heap.write(vm.regs[b + k])? }
@@ -462,6 +488,7 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
             .Push => vm.regs[a] = vm.heap.push(vm.regs[b], vm.regs[c])?
             .Share => vm.regs[a] = .Int(vm.heap.vals.len().to_i64())
             .SetItem => if vm.regs[c] is .Int(from) {
+                if vm.regs[a] is .Map { .. } { vm.heap.room_to_change(vm.regs[a])? }
                 let own = from
                 // It can only end before that if it's been tidied up since, and then nothing there is its own.
                 let end = vm.heap.vals.len().to_i64()
@@ -505,14 +532,15 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
             .TailFun => {
                 vm.leave(code)
                 let p = code.protos[i.k()]
-                for k in 0..p.arity.to_u64() { vm.regs[base + k] = vm.regs[a + 1 + k] }
                 vm.registers(base + p.registers.to_u64())?
+                for k in 0..p.arity.to_u64() { vm.regs[base + k] = vm.regs[a + 1 + k] }
                 vm.pc = p.start.to_u64()
             }
             .Return => {
                 let v = vm.regs[a]
                 let last = vm.frames.len() - 1
                 let f = vm.frames[last]
+                if f.more > 0 { vm.registers(base + f.more.to_u64())? }
                 vm.frames.truncate(last)
                 vm.pc = f.pc.to_u64()
                 vm.base = f.base.to_u64()
@@ -521,7 +549,6 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
                     vm.regs[base - 1] = v
                     if f.more > 0 {
                         let n = f.more.to_u64()
-                        vm.registers(base + n)?
                         for k in 0..n { vm.regs[base + k] = vm.waiting[vm.waiting.len() - 1 - k] }
                         vm.waiting.truncate(vm.waiting.len() - n)
                         vm.enter(code, base - 1, n, false)?
@@ -530,6 +557,7 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
                 if vm.pc == STOP { return }
             }
         }
+        if is_once { return }
     }
 }
 

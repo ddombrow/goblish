@@ -130,10 +130,12 @@ priv fn Coins.lines(mut d: Coins, margin: str, depth: u64) -> str {
 /// `None` if a limit is reached, as the two take different amounts. Otherwise both ways are compared, with a waiting call that's tidied up in between if there's an effect.
 priv fn differs(host: Host, src: str) -> Option<str> needs { heme.Natives } {
     let answers: Vec<str> = []
-    for text in [src.clone(), "$SLOW${src.replace("List.set", "put").replace("Map.set", "swap")}"] {
+    // As it is, without changing anything in place, and with everything moving in the middle of it.
+    for (text, shake) in [(src.clone(), 0u64), ("$SLOW${src.replace("List.set", "put").replace("Map.set", "swap")}", 0u64), (src.clone(), src.len() * 2 + 1)] {
         let p = match host.compile(text) { .Ok(p) => p.clone(), .Err(problems) => return .Some("$text\n${problems[0].render("x", text)}") }
         let said = ""
         let one = p.start(Limits { max_steps: 300000, max_bytes: 20000000 }) catch { e => return .Some(e.fault.message) }
+        one.run.vm.heap.shake = shake
         // More than once, as what's at the top of a script stays.
         for n in 0..3i64 {
             try {
@@ -150,7 +152,7 @@ priv fn differs(host: Host, src: str) -> Option<str> needs { heme.Natives } {
         }
         answers.push(move said)
     }
-    .Some(if answers[0] == answers[1] { "" } else { "$src\n${answers[0]}\n${answers[1]}" })
+    .Some(if answers[0] == answers[1] && answers[0] == answers[2] { "" } else { "$src\n${answers[0]}\n${answers[1]}\n${answers[2]}" })
 }
 
 test "nobody sees a list or map that's changed in place" {

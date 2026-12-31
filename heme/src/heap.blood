@@ -1,8 +1,7 @@
 /// The values of one call, and what they may take.
 ///
-/// Values never change once a script can see them, and nothing is freed before the call is over: see `Heap.tidy` for what
-/// goes on after that. So parts of texts and
-/// lists can be shared, and what's at the very end of the heap can be made longer in place.
+/// Values never change once a script can see them, and nothing is freed until there's no more room: see `Vm.make_room`. So parts
+/// of texts and lists can be shared, and what's at the very end of the heap can be made longer in place.
 namespace heme
 
 /// The most that one call can do and hold.
@@ -73,6 +72,12 @@ pub struct Heap {
     priv log_cost: u64 = 0
     /// What an `Instance` keeps, in the order of the names.
     pub kept: Vec<Kept> = []
+    /// How many steps of this call went into making room, and the least there was left when it did that.
+    pub tidied: u64 = 0
+    pub lowest: u64 = 4294967295
+    /// Only for tests: if it isn't 0, there's little more room than what's needed, and by chance there's none, unless it's `calm`.
+    pub shake: u64 = 0
+    pub calm: bool = true
 }
 
 pub fn Heap.new(limits: Limits) -> Heap {
@@ -124,17 +129,33 @@ pub fn Heap.forget(mut h: Heap, name: str) {
     h.kept = move left
 }
 
-/// Puts these in place of all there is. What there was room for is given back.
-pub fn Heap.refill(mut h: Heap, move vals: Vec<Val>, move bytes: std.bytes.Bytes) {
-    h.settle_debts()
-    h.left += h.val_room * 16 + h.byte_room + h.block_room * 16
+/// What `room(n)` pays at least.
+pub fn Heap.cost_of(h: Heap, n: u64) -> u64 { if h.vals.len() + n > h.val_room { (h.vals.len() + n) * 16 } else { 0 } }
+
+/// How much there's room for, in bytes.
+pub fn Heap.rooms(h: Heap) -> u64 { h.val_room * 16 + h.byte_room + h.block_room * 16 }
+
+/// Puts these in place of all values there are, and gives back what there was room for.
+pub fn Heap.take_vals(mut h: Heap, move vals: Vec<Val>) {
+    h.left += h.val_room * 16
     h.val_room = vals.len()
-    h.byte_room = bytes.len()
-    h.block_room = 0
     // They were all there before, so they fit.
-    h.left -= h.val_room * 16 + h.byte_room
+    h.left -= h.val_room * 16
     h.vals = move vals
+}
+
+/// The same for bytes.
+pub fn Heap.take_bytes(mut h: Heap, move bytes: std.bytes.Bytes) {
+    h.left += h.byte_room
+    h.byte_room = bytes.len()
+    h.left -= h.byte_room
     h.bytes = move bytes
+}
+
+/// No list has room next to it any more.
+pub fn Heap.drop_blocks(mut h: Heap) {
+    h.left += h.block_room * 16
+    h.block_room = 0
     h.blocks = []
 }
 
@@ -147,6 +168,13 @@ pub fn Heap.pay(mut h: Heap, room: u64, need: u64, size: u64) -> u64 fails { Fau
 pub fn Heap.pay_from(mut h: Heap, least: u64, room: u64, need: u64, size: u64) -> u64 fails { Fault } {
     let most = h.left / size
     if need > most { fail out_of_memory() }
+    if h.shake != 0 {
+        h.shake = h.shake.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) | 1
+        if !h.calm && (h.shake >> 40) % 16 == 0 { fail out_of_memory() }
+        let some = std.num.min(need + need / 8, most)
+        h.left -= (some - room) * size
+        return some
+    }
     let want = std.num.min(std.num.max(std.num.max(room * 2, need), least), most)
     h.left -= (want - room) * size
     want
@@ -238,7 +266,10 @@ pub fn Heap.join(mut h: Heap, a: Val, b: Val) -> Val fails { Fault } {
     if len == 0 { return b }
     if at + len == next { return .Str { at, len: len + more } }
     let start = at.to_u64()
-    if start + len.to_u64() != h.bytes.len() {
+    let is_last = start + len.to_u64() == h.bytes.len()
+    // For both, before the first is copied for nothing.
+    h.byte_room(more.to_u64() + if is_last { 0 } else { len.to_u64() })?
+    if !is_last {
         start = h.bytes.len()
         h.copy_bytes(at, len)?
     }
@@ -529,7 +560,8 @@ pub fn Heap.map_set(mut h: Heap, m: Val, key: Val, value: Val) -> Val fails { Fa
     h.balanced(k, v, less, side)?
 }
 
-/// The same, but what's in the heap from `own` on is changed right there, as nothing else has it.
+/// The same, but what's in the heap from `own` on is changed right there, as nothing else has it. There has to be room for it, see
+/// `room_to_change`: without that, only some of it would be changed.
 pub fn Heap.map_change(mut h: Heap, m: Val, key: Val, value: Val, own: u32) -> Val fails { Fault } {
     let .Map { at, height, .. } = m else { return m }
     if height == 0 { return h.node(key, value, m, m)? }
@@ -551,6 +583,9 @@ pub fn Heap.map_change(mut h: Heap, m: Val, key: Val, value: Val, own: u32) -> V
     let .Map { count: after, .. } = more else { return m }
     .Map { at, count: before + after + 1, height: std.num.max(a, b) + 1 }
 }
+
+/// Makes room for whatever `map_change` may need, which is up to three nodes for each it goes through.
+pub fn Heap.room_to_change(mut h: Heap, m: Val) fails { Fault } { h.room(height_of(m).to_u64() * 12 + 4)? }
 
 pub fn Heap.map_remove(mut h: Heap, m: Val, key: Val) -> Val fails { Fault } {
     if height_of(m) == 0 { return m }

@@ -343,6 +343,7 @@ test "waiting changes nothing else" (seed: u64) {
                     let got: Vec<str> = []
                     for is_tidy in [false, true] {
                         let it = one.start(limits) catch { e => fail e.fault.clone() }
+                        if is_tidy { it.run.vm.heap.shake = seed * 2 + 1 }
                         let asked: u64 = 0
                         let step = it.begin(name, [.Int(n)]) catch { e => { got.push("'${e.fault.message}'"); continue } }
                         while step is .Asks { new: list, .. } {

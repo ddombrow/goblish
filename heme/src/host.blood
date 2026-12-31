@@ -329,12 +329,12 @@ pub fn Program.answer(p: Program, name: str, args: [Value], limits: Limits) -> A
     let vm = Vm.new(p.code, limits) catch { f => fail nowhere(f) }
     let value = try {
         let (v, layout) = vm.work_out(p, name, args, false)?
-        vm.heap.give_out(p.code.layouts, layout, v ?? .Unit, 0) catch { f => fail nowhere(f) }
+        vm.hand_out(p.code, layout, v ?? .Unit) catch { f => fail nowhere(f) }
     } catch { e => fail RunError { logs: vm.heap.take_logs(), ..e } }
     let logs = vm.heap.take_logs()
     // What it was given to start with, as `Heap.new` has it.
     let most = std.num.min(limits.max_bytes, 4294967295)
-    Answer { value: move value, steps: limits.max_steps - vm.heap.steps, bytes: most - vm.heap.left, logs: move logs }
+    Answer { value: move value, steps: limits.max_steps - vm.heap.steps, bytes: most - std.num.min(vm.heap.lowest, vm.heap.left), logs: move logs }
 }
 
 /// A failure that isn't anywhere in the script.

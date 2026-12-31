@@ -1,4 +1,7 @@
-/// Makes room in a heap that outlives a call: what can't be reached any more goes, and the rest moves together.
+/// Makes room in a heap: what can't be reached any more goes, and the rest moves together.
+///
+/// This is a garbage collector of the kind called sliding mark-compact, with the marks in a bitmap. One that copies would be simpler, but
+/// needs room for all of it twice, and couldn't keep parts of lists and texts shared as easily.
 ///
 /// Lists and texts can be parts of others, so what's marked is places and not whole values. Everything stays in its order,
 /// so what's next to each other still is. This takes time for how large the heap is, however its values overlap.
@@ -115,9 +118,20 @@ priv fn moved(v: Val, vals: Marks, bytes: Marks) -> Val {
 
 priv fn Marks.has(m: Marks, at: u32) -> bool { m.bits[at.to_u64() / 64] >> (at.to_u64() % 64) & 1 == 1 }
 
+/// What `Heap.tidy` needs besides the heap, for so many roots.
+pub fn Heap.tidy_cost(h: Heap, roots: u64) -> u64 { (h.vals.len() + h.bytes.len()) / 64 * 12 + 24 + roots * 17 }
+
 /// Keeps what `roots` are made of, and the first `fixed` bytes, which are those of the code. The roots are changed to what
-/// they are now, and nothing else that was in the heap can be used. While it moves there can be two of what's kept.
-pub fn Heap.tidy(mut h: Heap, protos: Vec<Proto>, fixed: u64, mut roots: Vec<Val>) {
+/// they are now, and nothing else that was in the heap can be used.
+///
+/// If it's `strict`, this takes no more memory than there's left, and only does it if that gives back at least an eighth. So over many
+/// times it takes no longer than what the script does itself. If it's `false`, nothing has changed.
+pub fn Heap.tidy(mut h: Heap, protos: Vec<Proto>, fixed: u64, mut roots: Vec<Val>, strict: bool) -> bool {
+    h.settle_debts()
+    let cost = h.tidy_cost(roots.len())
+    if strict && cost > h.left { return false }
+    // For `todo`, which can take twice of what's in it.
+    let most = if strict { (h.left - cost) / 16 } else { 4294967295 }
     let vals = Marks.new(h.vals.len())
     let bytes = Marks.new(h.bytes.len())
     bytes.add(0, fixed)
@@ -129,7 +143,10 @@ pub fn Heap.tidy(mut h: Heap, protos: Vec<Proto>, fixed: u64, mut roots: Vec<Val
         while true {
             if v is .Str { at, len } | .Bytes { at, len } { bytes.add(at.to_u64(), at.to_u64() + len.to_u64()) }
             let (from, count) = parts_of(v, protos)
-            if count > 0 { todo.push((from, from + count)) }
+            if count > 0 {
+                if todo.len() >= most { return false }
+                todo.push((from, from + count))
+            }
             // The next one that hasn't been seen. A range goes as soon as nothing is left in it, so this doesn't grow with
             // how deep something goes at its end, such as a long chain.
             let found = false
@@ -147,28 +164,54 @@ pub fn Heap.tidy(mut h: Heap, protos: Vec<Proto>, fixed: u64, mut roots: Vec<Val
 
     let count = vals.count()
     let size = bytes.count()
-    let new_vals: Vec<Val> = Vec.with_capacity<Val>(count)
-    for w in 0..vals.bits.len() {
-        let left = vals.bits[w]
-        while left != 0 {
-            let i = left.trailing_zeros()
-            left &= left - 1
-            new_vals.push(moved(h.vals[w * 64 + i], vals, bytes))
+    let rooms = h.rooms()
+    if strict && h.shake == 0 && (rooms - count * 16 - size) * 8 < rooms { return false }
+    // What takes no more than what's left goes to a new place, so that the old one can be given back. If it doesn't fit, it
+    // moves within the old one: it only ever goes down, in its order.
+    let left = if strict { h.left - cost } else { std.u64.MAX }
+    if count * 16 <= left {
+        let new: Vec<Val> = Vec.with_capacity<Val>(count)
+        for w in 0..vals.bits.len() {
+            let bits = vals.bits[w]
+            while bits != 0 {
+                let i = bits.trailing_zeros()
+                bits &= bits - 1
+                new.push(moved(h.vals[w * 64 + i], vals, bytes))
+            }
         }
+        h.take_vals(move new)
+    } else {
+        let to: u64 = 0
+        for w in 0..vals.bits.len() {
+            let bits = vals.bits[w]
+            while bits != 0 {
+                let i = bits.trailing_zeros()
+                bits &= bits - 1
+                h.vals[to] = moved(h.vals[w * 64 + i], vals, bytes)
+                to += 1
+            }
+        }
+        h.vals.truncate(count)
     }
-    let new_bytes = std.bytes.Bytes.with_capacity(size)
+    if strict { left = h.left - cost }
+    let is_new = size <= left
+    let new_bytes = std.bytes.Bytes.with_capacity(if is_new { size } else { 0 })
+    let to: u64 = 0
     let at: u64 = 0
     let end = h.bytes.len()
     while at < end {
         // A piece that's kept, and then one that isn't.
         let from = at
         while at < end && bytes.has(at.to_u32()) { at += if at % 64 == 0 && bytes.bits[at / 64] == ALL { 64 } else { 1 } }
-        new_bytes.push_bytes(h.bytes.view_of()[from..at])
+        if is_new { new_bytes.push_bytes(h.bytes.view_of()[from..at]) } else if to < from && at > from { h.bytes.copy_within(to, from, at - from) }
+        to += at - from
         while at < end && !bytes.has(at.to_u32()) { at += if at % 64 == 0 && bytes.bits[at / 64] == 0 { 64 } else { 1 } }
         at = std.num.min(at, end)
     }
+    if is_new { h.take_bytes(move new_bytes) } else { h.bytes.truncate(size) }
+    h.drop_blocks()
     for i in 0..roots.len() { roots[i] = moved(roots[i], vals, bytes) }
-    h.refill(move new_vals, move new_bytes)
+    true
 }
 
 test "marks are those places that were marked" (seed: u64) {

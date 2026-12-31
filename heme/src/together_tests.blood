@@ -382,6 +382,7 @@ test "tasks do what a simple model does" (seed: u64) {
                 let one = p.start(Limits { max_bytes: most }) catch { e => fail e.fault.clone() }
                 one.tidy()
                 let empty = one.used()
+                if way == 1 { one.run.vm.heap.shake = seed * 2 + 1 }
                 d.next = 0
                 let live = plan.start(mut d)
                 let want = live.says(0, [], 0)

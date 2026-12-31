@@ -177,7 +177,9 @@ priv fn Run.attempt(mut one: Run, p: Program, name: str, args: [Value], slot: Op
     one.once(p, name, args, slot, may_wait) catch { e => {
         // If it's done again, it says it all again.
         let logs = one.vm.heap.take_logs()
-        if e.fault.kind != .Memory || was_tidy {
+        // Making room takes steps, which with less to let go of may not be needed.
+        let is_full = e.fault.kind == .Memory || (e.fault.kind == .Steps && one.vm.heap.tidied > 0)
+        if !is_full || was_tidy {
             one.settle(p)
             fail RunError { logs: move logs, ..e }
         }
@@ -193,6 +195,7 @@ priv fn Run.attempt(mut one: Run, p: Program, name: str, args: [Value], slot: Op
 priv fn Run.once(mut one: Run, p: Program, name: str, args: [Value], slot: Option<str>, may_wait: bool) -> Step needs { heme.Natives } fails { RunError } {
     one.is_tidy = false
     one.vm.heap.steps = one.limits.max_steps
+    one.vm.heap.tidied = 0
     // Before it does anything.
     if slot is .Some(_) && p.entries.get_view(name) is .Some(e) && args.len() < e.types.len() && !p.code.is_exact[e.types[args.len()]] {
         fail nowhere(misuse("what `$name` gives can't be kept: its type isn't fixed, or it has a function that isn't in a record or union that says its type"))
@@ -231,13 +234,7 @@ priv fn Run.finish(mut one: Run, p: Program, v: Val, layout: u32, slot: Option<s
 
 /// A copy for outside, which isn't there any more as far as the heap is concerned.
 priv fn Vm.give(mut vm: Vm, p: Program, v: Val, layout: u32) -> Value fails { RunError } {
-    let before = vm.heap.given
-    let value = vm.heap.give_out(p.code.layouts, layout, v, 0) catch { f => {
-        vm.heap.take_back(before)
-        fail nowhere(f)
-    } }
-    vm.heap.take_back(before)
-    move value
+    vm.hand_out(p.code, layout, v) catch { f => fail nowhere(f) }
 }
 
 /// Tidies up when there's as much to let go of as there is to keep, or half of the room that was left is gone. So over many

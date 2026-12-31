@@ -160,25 +160,78 @@ pub fn Vm.least_room(vm: Vm) -> u64 { if vm.group == NOTHING { 64 } else { 8 } }
 /// Goes on until the call is done or everything in it waits for the host, which is `None`. If `count` isn't 0, that begins with
 /// calling what's in the first register with as many arguments.
 pub fn Vm.play(mut vm: Vm, code: Code, count: u64, may_wait: bool) -> Option<Val> needs { heme.Natives } fails { Fault } {
-    let args = count
+    let call: Option<Redo> = if count > 0 { .Some(Redo { at: 0, count, is_last: false }) } else { .None }
     while true {
-        let is_done = try {
-            if args > 0 { vm.enter(code, 0, args, false)? }
-            if vm.pc != STOP { vm.go(code)? }
-            true
-        } catch { f => {
-            if vm.stop is .None { fail f.clone() }
-            false
-        } }
-        args = 0
+        let is_done = vm.advance(code, call)?
+        call = .None
         if is_done {
             if vm.group == NOTHING { return .Some(vm.regs[0]) }
+            vm.make_sure(code)
             if vm.arrive(vm.regs[0])? { continue }
-        } else { vm.wait(code, may_wait)? }
+        } else {
+            vm.make_sure(code)
+            vm.wait(code, may_wait)?
+        }
         if !vm.start_next()? { return .None }
-        args = 1
+        call = .Some(Redo { at: 0, count: 1, is_last: false })
     }
     .None
+}
+
+/// Runs what there is until it's done, or `false` if it has stopped to wait. That begins with the call `first`, if there's one.
+///
+/// If there's no more room, this makes some and does what it was doing again. If there still isn't enough for that, it fails.
+pub fn Vm.advance(mut vm: Vm, code: Code, first: Option<Redo>) -> bool needs { heme.Natives } fails { Fault } {
+    let call = first
+    let is_again = false
+    vm.heap.calm = false
+    while true {
+        try {
+            if call is .Some(r) { vm.enter(code, r.at, r.count, r.is_last)? } else if is_again && vm.pc != STOP { vm.go(code, true)? }
+            call = .None
+            is_again = false
+            vm.heap.calm = false
+            if vm.pc != STOP { vm.go(code, false)? }
+            vm.heap.calm = true
+            return true
+        } catch { f => {
+            vm.heap.calm = true
+            if !(vm.stop is .None) { return false }
+            if f.kind != .Memory { fail f.clone() }
+            let redo = vm.redo
+            vm.redo = .None
+            if is_again { fail f.clone() }
+            if redo is .None { vm.pc -= 1 }
+            let extra: Vec<Val> = []
+            if !vm.make_room(code, vm.top(code, redo, false), mut extra) {
+                // For `trace`, which wants to be past it.
+                if redo is .None { vm.pc += 1 }
+                fail f.clone()
+            }
+            call = redo
+            is_again = true
+        } }
+    }
+    false
+}
+
+/// Makes room for what `arrive` or `wait` needs, as these can't be done again. They fail if there isn't any.
+priv fn Vm.make_sure(mut vm: Vm, code: Code) {
+    let need: u64 = 256
+    if vm.crowd.free_fibers.len() == 0 && vm.crowd.fibers.len() == vm.crowd.fiber_room { need += (vm.crowd.fiber_room + 1) * FIBER_SIZE }
+    if vm.crowd.free_groups.len() == 0 && vm.crowd.groups.len() == vm.crowd.group_room { need += (vm.crowd.group_room + 1) * GROUP_SIZE }
+    let extra: Vec<Val> = []
+    match vm.stop {
+        .Group { tasks, .. } => {
+            if tasks is .List { len, .. } { need += len.to_u64() * 20 }
+            extra.push(tasks)
+        }
+        // The list of what all of them gave.
+        .None => if vm.group != NOTHING && vm.crowd.groups[vm.group].left == 1 { need += vm.heap.cost_of(vm.crowd.groups[vm.group].results.len() + 1) }
+        _ => {}
+    }
+    if vm.heap.left >= need || !vm.make_room(code, if vm.stop is .None { 1 } else { vm.top(code, .None, true) }, mut extra) { return }
+    if vm.stop is .Group { how, most, to, .. } { vm.stop = .Group { how, most, tasks: extra[0], to } }
 }
 
 /// Puts aside what has stopped, with what it waits for.
@@ -386,19 +439,91 @@ priv fn Fiber.take_roots(mut f: Fiber, roots: Vec<Val>, mut at: u64, is_own: Vec
 }
 
 /// Lets go of everything but the top-level values that are there, what's kept, and what a call that waits still has. For
-/// between calls, or while one waits. All registers count, also those that aren't used any more.
+/// between calls, or while one waits.
 pub fn Vm.tidy(mut vm: Vm, code: Code) {
     vm.drop_running()
+    let extra: Vec<Val> = []
+    let _ = vm.tidy_with(code, mut extra, false)
+}
+
+/// The same in the middle of a call, when it has no more room. Whether there's some now. What runs still uses the registers up to `top`,
+/// and `extra` are values that aren't in any. It counts as steps, so a script can't spend its time on this for free.
+pub fn Vm.make_room(mut vm: Vm, code: Code, top: u64, mut extra: Vec<Val>) -> bool {
+    vm.heap.settle_debts()
+    vm.heap.lowest = std.num.min(vm.heap.lowest, vm.heap.left)
+    for i in std.num.min(top, vm.regs.len())..vm.regs.len() { vm.regs[i] = .Unit }
+    let before = (vm.heap.vals.len() + vm.heap.bytes.len()) / 64 + vm.regs.len() / 4
+    if !vm.tidy_with(code, mut extra, true) { return false }
+    if vm.heap.shake != 0 { return true }
+    // Most of it is for what stays. What goes takes hardly any time.
+    let work = before + vm.heap.vals.len() + vm.heap.bytes.len() / 16 + 16
+    vm.heap.tidied += std.num.min(work, vm.heap.steps)
+    vm.heap.steps -= std.num.min(work, vm.heap.steps)
+    true
+}
+
+/// A copy for outside of what a call gave, once that's over. If there's no more room, nothing else of the call has to stay for it.
+pub fn Vm.hand_out(mut vm: Vm, code: Code, layout: u32, v: Val) -> Value fails { Fault } {
+    let before = vm.heap.given
+    let value = vm.heap.give_out(code.layouts, layout, v, 0) catch { f => {
+        vm.heap.take_back(before)
+        let extra: Vec<Val> = [v]
+        if f.kind != .Memory { fail f.clone() }
+        vm.drop_running()
+        if !vm.make_room(code, 0, mut extra) { fail f.clone() }
+        vm.heap.give_out(code.layouts, layout, extra[0], 0) catch { f => {
+            vm.heap.take_back(before)
+            fail f.clone()
+        } }
+    } }
+    vm.heap.take_back(before)
+    move value
+}
+
+/// The registers that what runs still uses, counted from the first of all. `pc` is the instruction that it's at, or if it `is_past` that or
+/// there's a call to `redo`, right after it.
+pub fn Vm.top(vm: Vm, code: Code, redo: Option<Redo>, is_past: bool) -> u64 {
+    let top = if redo is .Some(r) { r.at + r.count + 1 } else { 1 }
+    if vm.pc == STOP { return top }
+    let at = if is_past || redo is .Some(_) { vm.pc - 1 } else { vm.pc }
+    let best: u64 = 0
+    let n: u64 = 0
+    for p in code.protos {
+        let start = p.start.to_u64()
+        if start <= at && start >= best {
+            best = start
+            n = p.registers.to_u64()
+        }
+    }
+    std.num.max(top, vm.base + n)
+}
+
+priv fn Vm.tidy_with(mut vm: Vm, code: Code, mut extra: Vec<Val>, strict: bool) -> bool {
+    let me = Fiber {}
+    vm.swap(mut me)
+    let count = vm.globals.len() + vm.heap.kept.len() + extra.len() + me.regs.len() + me.waiting.len()
+    for g in vm.crowd.groups { count += 1 + g.results.len() }
+    for f in vm.crowd.fibers { count += f.regs.len() + f.waiting.len() }
+    if strict && vm.heap.tidy_cost(count) > vm.heap.left {
+        vm.swap(mut me)
+        return false
+    }
     let roots: Vec<Val> = []
     let is_own: Vec<bool> = []
+    roots.reserve(count)
     for g in vm.globals { if g is .Some(v) { roots.push(v) } }
     for one in vm.heap.kept { roots.push(one.v) }
+    for v in extra { roots.push(v) }
     for g in vm.crowd.groups {
         roots.push(g.tasks)
         for v in g.results { roots.push(v) }
     }
     for f in vm.crowd.fibers { f.add_roots(code, mut roots, mut is_own) }
-    vm.heap.tidy(code.protos, code.bytes.len(), mut roots)
+    me.add_roots(code, mut roots, mut is_own)
+    if !vm.heap.tidy(code.protos, code.bytes.len(), mut roots, strict) {
+        vm.swap(mut me)
+        return false
+    }
     let at: u64 = 0
     for i in 0..vm.globals.len() {
         if vm.globals[i] is .None { continue }
@@ -407,6 +532,8 @@ pub fn Vm.tidy(mut vm: Vm, code: Code) {
     }
     for i in 0..vm.heap.kept.len() { vm.heap.kept[i].v = roots[at + i] }
     at += vm.heap.kept.len()
+    for i in 0..extra.len() { extra[i] = roots[at + i] }
+    at += extra.len()
     for i in 0..vm.crowd.groups.len() {
         vm.crowd.groups[i].tasks = roots[at]
         at += 1
@@ -415,4 +542,7 @@ pub fn Vm.tidy(mut vm: Vm, code: Code) {
     }
     let own: u64 = 0
     for i in 0..vm.crowd.fibers.len() { vm.crowd.fibers[i].take_roots(roots, mut at, is_own, mut own) }
+    me.take_roots(roots, mut at, is_own, mut own)
+    vm.swap(mut me)
+    true
 }
