@@ -196,6 +196,12 @@ priv fn Heap.places(mut h: Heap, n: u64) -> u32 fails { Fault } {
     at
 }
 
+/// Whether each key comes after the one before, as in every map that a script gives.
+priv fn is_sorted(list: [(str, Value)]) -> bool {
+    for i in 1..list.len() { if std.bytes.cmp(list[i - 1].0, list[i].0) != .Less { return false } }
+    true
+}
+
 /// Puts a value from outside in the heap.
 pub fn Heap.take_in(mut h: Heap, all: Vec<Layout>, id: u32, v: Value, depth: u32) -> Val fails { Fault } {
     if depth > MAX_NESTING { fail misuse("this is nested too deeply") }
@@ -221,11 +227,22 @@ pub fn Heap.take_in(mut h: Heap, all: Vec<Layout>, id: u32, v: Value, depth: u32
             return .List { block: NO_BLOCK, from: at, len: list.len().to_u32() }
         }
         .Map(item) => if v is .Map(list) {
+            if is_sorted(list) {
+                let at = h.places(list.len() * 2)?
+                for i in 0..list.len() {
+                    let place = at.to_u64() + i * 2
+                    h.vals[place] = h.add_str(list[i].0)?
+                    h.vals[place + 1] = h.take_in(all, item, list[i].1, depth + 1)?
+                }
+                return h.map_sorted(at, list.len().to_u32(), true)?
+            }
+            // Nothing else has what's made here.
+            let own = h.vals.len().to_u32()
             let out = empty_map()
             for (key, one) in list {
                 let k = h.add_str(key)?
                 let x = h.take_in(all, item, one, depth + 1)?
-                out = h.map_set(out, k, x)?
+                out = h.map_change(out, k, x, own)?
             }
             return out
         }

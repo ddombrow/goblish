@@ -684,12 +684,7 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
         }
         .MapOfList => {
             let (from, len) = items(v)
-            let out = empty_map()
-            for i in 0..len {
-                let pair = h.vals[from + i]
-                out = h.map_set(out, h.part(pair, 0), h.part(pair, 1))?
-            }
-            out
+            h.map_of(from, len)?
         }
     }
 }

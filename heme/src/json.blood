@@ -159,6 +159,8 @@ priv fn Heap.json_value(mut h: Heap, mut r: Reader, depth: u32) -> Val fails { F
             r.at += 1
             h.skip_blanks(mut r)?
             let map = empty_map()
+            // Nothing else has what's made here.
+            let own = h.vals.len().to_u32()
             if h.next(r) == '}' { r.at += 1 } else {
                 while true {
                     h.skip_blanks(mut r)?
@@ -167,7 +169,7 @@ priv fn Heap.json_value(mut h: Heap, mut r: Reader, depth: u32) -> Val fails { F
                     if h.next(r) != ':' { unexpected<()>(h, r, "`:`")? }
                     r.at += 1
                     let v = h.json_value(mut r, depth + 1)?
-                    map = h.map_set(map, key, v)?
+                    map = h.map_change(map, key, v, own)?
                     let b = h.next(r)
                     if b != ',' && b != '}' { unexpected<()>(h, r, "`,` or `}`")? }
                     r.at += 1

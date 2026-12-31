@@ -561,7 +561,7 @@ pub fn Heap.map_set(mut h: Heap, m: Val, key: Val, value: Val) -> Val fails { Fa
 }
 
 /// The same, but what's in the heap from `own` on is changed right there, as nothing else has it. There has to be room for it, see
-/// `room_to_change`: without that, only some of it would be changed.
+/// `room_to_change`: without that, only some of it would be changed. That's all right for a map that's still being made.
 pub fn Heap.map_change(mut h: Heap, m: Val, key: Val, value: Val, own: u32) -> Val fails { Fault } {
     let .Map { at, height, .. } = m else { return m }
     if height == 0 { return h.node(key, value, m, m)? }
@@ -582,6 +582,42 @@ pub fn Heap.map_change(mut h: Heap, m: Val, key: Val, value: Val, own: u32) -> V
     let .Map { count: before, .. } = less else { return m }
     let .Map { count: after, .. } = more else { return m }
     .Map { at, count: before + after + 1, height: std.num.max(a, b) + 1 }
+}
+
+/// The map of `n` pairs that are in the heap from `at` on. If a key is there more than once, the last one counts.
+pub fn Heap.map_of(mut h: Heap, at: u32, n: u32) -> Val fails { Fault } {
+    for i in 1..n {
+        let key = h.part(h.vals[at + i], 0)
+        h.work(size_of(key))?
+        if h.order(h.part(h.vals[at + i - 1], 0), key) >= 0 { break }
+    } else { return h.map_sorted(at, n, false)? }
+    // Nothing else has what's made here, and if there's no room for all of it, it's gone.
+    let own = h.vals.len().to_u32()
+    let out = empty_map()
+    for i in 0..n {
+        let pair = h.vals[at + i]
+        out = h.map_change(out, h.part(pair, 0), h.part(pair, 1), own)?
+    }
+    out
+}
+
+/// The same if they're in the order of their keys, each only once. If it `is_flat`, there are no pairs from `at` on, but each key and its
+/// value after it.
+pub fn Heap.map_sorted(mut h: Heap, at: u32, n: u32, is_flat: bool) -> Val fails { Fault } {
+    h.work(n.to_u64())?
+    h.room(n.to_u64() * 4)?
+    h.map_between(at, n, is_flat)?
+}
+
+/// The one in the middle, with a map of those on each side. So the sides never differ by more than one.
+priv fn Heap.map_between(mut h: Heap, at: u32, n: u32, is_flat: bool) -> Val fails { Fault } {
+    if n == 0 { return empty_map() }
+    let half = n / 2
+    let less = h.map_between(at, half, is_flat)?
+    let more = h.map_between(at + (half + 1) * if is_flat { 2 } else { 1 }, n - half - 1, is_flat)?
+    if is_flat { return h.node(h.vals[at + half * 2], h.vals[at + half * 2 + 1], less, more)? }
+    let pair = h.vals[at + half]
+    h.node(h.part(pair, 0), h.part(pair, 1), less, more)?
 }
 
 /// Makes room for whatever `map_change` may need, which is up to three nodes for each it goes through.

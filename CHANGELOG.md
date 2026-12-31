@@ -3,6 +3,12 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` only fixes things.
 
+## Unreleased
+
+Added:
+- `Map.of_list`, `Map.map` and maps from a program take less time and memory, above all if their keys are in order. Then they also take
+  fewer steps. `Json.parse` takes less memory for large objects.
+
 ## 0.4.0
 
 To change:
