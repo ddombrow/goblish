@@ -107,3 +107,17 @@ test "blocks, from the first picture to the end" {
         assert g.shapes.len() == first
     }
 }
+
+test "many squares stay in the picture" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let g = small(std.sys.Fs.read_text("many.heme")?)?
+        for (key, want, moves) in [("up", 252u64, true), ("up", 502, true), ("down", 252, true), ("space", 252, false), ("space", 252, true)] {
+            g.key(key, false)
+            for _i in 0..50u64 { g.update(100) }
+            let before = g.shapes.clone()
+            g.look()
+            assert g.trouble == "" && g.shapes.len() == want && (g.shapes != before) == moves
+            for s in g.shapes { if s is .Rect { x, y, w, h, .. } { assert x >= 0.0 && y >= 0.0 && x + w <= g.w && y + h <= g.h } }
+        }
+    }
+}

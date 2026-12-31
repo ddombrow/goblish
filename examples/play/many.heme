@@ -1,0 +1,55 @@
+// Many squares that fly about, to see how many there can be. `up` doubles them, `down` halves them, and `space` stops them.
+
+type Thing = { x: Float, y: Float, dx: Float, dy: Float, color: Play.Color }
+
+type State = { things: List<Thing>, seed: Int, is_still: Bool }
+
+let width = 800
+let height = 600
+let side = 6.0
+
+let new_thing seed =
+    let (x, seed) = Play.random (width - 6) seed
+    let (y, seed) = Play.random (height - 6) seed
+    let (dx, seed) = Play.random 200 seed
+    let (dy, seed) = Play.random 200 seed
+    let (red, seed) = Play.random 200 seed
+    let color = Play.Rgb (red + 55, 255 - red / 2, 120 + dx / 2)
+    ({ x = Int.to_float x, y = Int.to_float y, dx = Int.to_float (dx - 100) / 1000.0, dy = Int.to_float (dy - 100) / 1000.0, color = color }, seed)
+
+let rec more n state =
+    if n = 0 then state else
+        let (thing, seed) = new_thing state.seed
+        more (n - 1) { state with things = thing :: state.things, seed = seed }
+
+// Where it is after a step, and how fast it goes then. At an edge it turns round.
+let along at speed ms last =
+    let to = at + speed * ms
+    if to < 0.0 then (0.0, 0.0 - speed) else if to > last then (last, 0.0 - speed) else (to, speed)
+
+let move ms thing =
+    let (x, dx) = along thing.x thing.dx ms (Int.to_float width - side)
+    let (y, dy) = along thing.y thing.dy ms (Int.to_float height - side)
+    { x = x, y = y, dx = dx, dy = dy, color = thing.color }
+
+let update ms state = if state.is_still then state else { state with things = List.map (move (Int.to_float ms)) state.things }
+
+let on_key (key: Play.Key) state =
+    let count = List.len state.things
+    match key.name with
+    | "up" when count < 100000 -> more count state
+    | "down" when count > 1 -> { state with things = List.take (count / 2) state.things }
+    | "space" when not key.is_repeat -> { state with is_still = not state.is_still }
+    | _ -> state
+
+let black = Play.Rgb (18, 18, 24)
+let white = Play.Rgb (240, 240, 245)
+
+let view state =
+    let squares = state.things |> List.map (fun thing -> Play.Rect (thing.x, thing.y, side, side, thing.color))
+    let back = Play.Rect (0.0, 0.0, Int.to_float width, Int.to_float height, black)
+    back :: List.push (Play.Text (10.0, 10.0, 18.0, white, $"{List.len state.things}")) squares
+
+let game seed = Play.game {
+    title = "Many", size = (width, height), start = more 125 { things = [], seed = seed, is_still = false },
+    update = update, on_key = on_key, view = view }

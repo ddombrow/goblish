@@ -11,6 +11,7 @@ heme-play blocks.heme
 |---|---|
 | [`blocks.heme`](blocks.heme), falling blocks | `left` `right` `down` move, `up` and `z` turn, `space` drops, `p` pauses, `r` starts again |
 | [`crates.heme`](crates.heme), pushing crates to their marks | arrows walk and push, `u` undoes, `r` starts the level again, `space` goes on once it's solved, `n` `p` other levels |
+| [`many.heme`](many.heme), no game, but many squares that fly about | `up` doubles them, `down` halves them, `space` stops them |
 
 `F11` fills the screen, and `Ctrl+Q` closes the window. When you save a script, its game starts anew.
 
@@ -35,6 +36,21 @@ let game seed = Play.game { title = "Square", size = (400, 300), start = 0, upda
 - If a script fails or takes too long, only that event is lost, and the window says why at the bottom.
 
 `heme-play FILE --picture out.png KEYS...` writes what a game looks like after these keys, without opening a window.
+
+## How much fits
+
+`heme-play FILE --time KEYS...` says how long each part of a picture takes after these keys, without opening a window. For `many.heme` on a
+laptop with Intel graphics, in ms, and 60 pictures a second leave 16 for all of it:
+
+| Squares | `update` | `view` | Drawing | All |
+|---|---|---|---|---|
+| 500 | 0.2 | 0.6 | 2.9 | 3.9 |
+| 2,000 | 0.8 | 2.7 | 5.2 | 8.9 |
+| 4,000 | 1.5 | 7.1 | 5.9 | 14.7 |
+| 8,000 | 3.5 | 15.3 | 8.9 | 27.7 |
+
+These are from the middle of 200 pictures, and one in 20 takes half as long again or more. Most of `view` goes into handing the shapes to the program, so fewer shapes help
+more than a faster script.
 
 ## What it needs
 

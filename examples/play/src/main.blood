@@ -4,6 +4,8 @@
 ///     heme-play blocks.heme                              F11 fills the screen, and C-q closes the window
 ///     heme-play blocks.heme --picture out.png left up    a picture of what it's like after these keys, without a window
 ///
+///     heme-play blocks.heme --time left up               how long a picture takes after these keys, without a window
+///
 /// A game starts anew when its file changes, unless there's something wrong with that.
 namespace play
 
@@ -17,8 +19,9 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let why = if args.len() == 0 { "which game? such as `heme-play blocks.heme`" }
             else if args.len() >= 3 && args[1] == "--picture" { picture(args[0], args[2], args.view_of()[3..args.len()]) }
+            else if args.len() >= 2 && args[1] == "--time" { measure(args[0], args.view_of()[2..args.len()]) }
             else if args.len() == 1 { show(args[0]) }
-            else { "that's `heme-play FILE` or `heme-play FILE --picture FILE KEYS...`" }
+            else { "that's `heme-play FILE` or `heme-play FILE --picture FILE KEYS...` or `heme-play FILE --time KEYS...`" }
         if why == "" { return 0 }
         std.sys.Stdio.eprintln("heme-play: $why")
         1
@@ -120,6 +123,54 @@ priv fn picture(path: str, out: str, keys: [str]) -> str needs { std.sys.Fs, ui.
     let _ = sh.present_offscreen(mut scene, kind, false)
     if !sh.screenshot(out) { return "$out can't be written" }
     ""
+}
+
+/// How many pictures `measure` makes, of which the first few don't count.
+priv const TIMED: u64 = 210
+priv const FIRST: u64 = 10
+
+/// Says how long each part of a picture takes after some keys: the one in the middle, and one that's slower than 19 of 20.
+priv fn measure(path: str, keys: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, heme.Natives } {
+    let host = match host_for(path) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
+    let g = match load(host, path, 1) { .Ok(g) => move g, .Err(why) => return why.clone() }
+    for k in keys { g.key(k, false) }
+    let sh = ui.Window.open(g.w.to_f32(), g.h.to_f32(), g.title, ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+    if !sh.is_open() { return NO_WINDOW }
+    defer sh.close()
+    let scene = ui.Scene.open<Never>(64, g.w.to_f32(), g.h.to_f32())
+    let took: Vec<Vec<u64>> = [[], [], [], [], []]
+    for i in 0..TIMED {
+        let at: Vec<u64> = [std.sys.Clock.now()]
+        g.update(16)
+        at.push(std.sys.Clock.now())
+        g.look()
+        at.push(std.sys.Clock.now())
+        if g.trouble != "" { return g.trouble.clone() }
+        scene.invalidate()
+        let kind = scene.step_host_with(g, mut sh, draw)
+        at.push(std.sys.Clock.now())
+        let _ = sh.present_offscreen(mut scene, kind, false)
+        at.push(std.sys.Clock.now())
+        if i >= FIRST {
+            for n in 0..4u64 { took[n].push(at[n + 1] - at[n]) }
+            took[4].push(at[4] - at[0])
+        }
+    }
+    let out = "${g.shapes.len()} shapes, in ms        middle   slow\n"
+    for n in 0..5u64 {
+        took[n].sort()
+        let count = took[n].len()
+        out = "$out${["script: update       ", "script: view         ", "program: puts it up  ", "graphics             ", "all                  "][n]}${ms_of(took[n][count / 2])}${ms_of(took[n][count * 19 / 20])}\n"
+    }
+    std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => return "that can't be written" }
+    ""
+}
+
+priv fn ms_of(ns: u64) -> str {
+    let text = std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 2)
+    let out = ""
+    for _i in text.len()..9 { out = "$out " }
+    "$out$text"
 }
 
 /// What a key is called, such as `a`, `ret` or `C-a`, or nothing if this isn't one.
