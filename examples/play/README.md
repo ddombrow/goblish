@@ -44,10 +44,10 @@ laptop with Intel graphics, in ms, and 60 pictures a second leave 16 for all of 
 
 | Squares | `update` | `view` | Drawing | All |
 |---|---|---|---|---|
-| 500 | 0.2 | 0.6 | 2.9 | 3.9 |
-| 2,000 | 0.8 | 2.7 | 5.2 | 8.9 |
-| 4,000 | 1.5 | 7.1 | 5.9 | 14.7 |
-| 8,000 | 3.5 | 15.3 | 8.9 | 27.7 |
+| 500 | 0.2 | 0.5 | 2.8 | 3.7 |
+| 2,000 | 0.8 | 2.4 | 6.1 | 9.5 |
+| 4,000 | 1.6 | 4.7 | 5.2 | 12.2 |
+| 8,000 | 3.4 | 12.5 | 7.4 | 24.3 |
 
 These are from the middle of 200 pictures, and one in 20 takes half as long again or more. Most of `view` goes into handing the shapes to the program, so fewer shapes help
 more than a faster script.

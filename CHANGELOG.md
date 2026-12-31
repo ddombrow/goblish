@@ -19,6 +19,8 @@ Added:
 - `RunError.callers` has the last calls that led to a failure, and `heme run` shows them.
 - `\u00e9` and `\U0001F600` in text, as in F#.
 
+- What a script gives gets to the program faster if there are many tuples or cases in it.
+
 Fixed:
 - Better hints for keys of a map that aren't `Str`, and for what's in a list.
 

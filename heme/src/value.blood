@@ -330,6 +330,7 @@ pub fn Heap.give_out(mut h: Heap, all: Vec<Layout>, id: u32, v: Val, depth: u32)
         }
         .Tuple(parts) => {
             let out: Vec<Value> = []
+            out.reserve(parts.len())
             for i in 0..parts.len() { out.push(h.give_out(all, parts[i], h.part(v, i), depth + 1)?) }
             return .Tuple(move out)
         }
@@ -345,7 +346,10 @@ pub fn Heap.give_out(mut h: Heap, all: Vec<Layout>, id: u32, v: Val, depth: u32)
         .Union { cases, .. } => if v is .Data { case, count, .. } {
             let held: Vec<Value> = []
             h.charge(cases[case].0.len())?
-            if count > 0 { held.push(h.give_out(all, cases[case].1, h.part(v, 0), depth + 1)?) }
+            if count > 0 {
+                held.reserve(1)
+                held.push(h.give_out(all, cases[case].1, h.part(v, 0), depth + 1)?)
+            }
             return .Case { name: cases[case].0.clone(), held: move held }
         }
         _ => {}
