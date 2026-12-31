@@ -227,7 +227,7 @@ tools/get-blood.sh                                 # the Blood compiler for this
 | [`panel`](examples/panel) | Panels in the terminal with state of their own, such as a test runner. They have programs run, and you're asked first | [Build it first](examples/panel/README.md), as it's for the folder you're in |
 | [`store`](examples/store) | Change a small Redis, each as one transaction: if a script fails, nothing of it stays | `cd examples/store && ./blood run --release store.main` |
 | [`migrate`](examples/migrate) | Change the tables and the data of an SQLite database, each as one transaction, after a trial run | [Build it first](examples/migrate/README.md), as it's for your own folder |
-| [`play`](examples/play) | Are whole games, such as falling blocks, in a window that knows none of them | [Build it first](examples/play/README.md), as windows need some packages |
+| [`play`](examples/play) | Are whole games, falling blocks and pushing crates, in a window that knows none of them | [Build it first](examples/play/README.md), as windows need some packages |
 | [`tasks`](examples/tasks) | Load pages one by one, at the same time, and with a timeout | `./blood run tasks.main` |
 | [`exercism`](examples/exercism) | 39 exercises from [Exercism](https://github.com/exercism/fsharp)'s F# track, with their tests | `./blood test -k exercism` |
 | [`goblin`](examples/goblin) | Commands for a text editor. Only the scripts: the program is goblin | `./blood test -k goblin` |

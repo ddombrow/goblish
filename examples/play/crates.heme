@@ -1,0 +1,174 @@
+// Pushing crates. All of them have to get to the marks, one at a time, and they can't be pulled.
+//
+//     arrows   walk and push          u   undo, as far back as you like
+//     space    on, once it's solved   r   start the level again
+//     n p      next, previous level
+
+// Levels ---------------------------------------------------------------------------------------------------------------
+
+// `#` wall, `@` you, `$` crate, `.` mark, `*` crate on a mark, `+` you on a mark.
+let levels = [
+"""
+#######
+#     #
+# $   #
+#@$#..#
+#     #
+#######
+""",
+"""
+  #####
+###  @#
+# $ $ #
+#  #  #
+#  #  ##
+# ..   #
+########
+""",
+"""
+ #######
+ #     #
+##  # $##
+# .   $@#
+# .# #$ #
+##.    ##
+ #######
+""",
+"""
+######
+#    ####
+# $ $@$ #
+###  #  #
+  #  #  #
+  #  ...#
+  #######
+""",
+"""
+   ######
+   #..  #
+####..#$###
+# $   $   #
+#  #  #$  #
+#@ #    ###
+####  # #
+   #    #
+   ######
+"""
+]
+
+// A place is a number: they're counted row by row. `floor` is all that can be walked to if there were no crates.
+type Level = { width: Int, height: Int, walls: List<Int>, floor: List<Int>, marks: List<Int> }
+
+// Where all that moves is.
+type Spot = { me: Int, crates: List<Int> }
+
+// `before` has all that was before, the last first.
+type State = { number: Int, level: Level, now: Spot, before: List<Spot> }
+
+let read text =
+    let rows = Str.lines text |> List.filter (fun row -> Str.trim row <> "")
+    let width = rows |> List.map Str.len |> List.fold max 0
+    let cells = rows |> List.mapi (fun y row -> Str.bytes row |> Bytes.to_list |> List.mapi (fun x sign -> (y * width + x, sign))) |> List.concat
+    let all signs = cells |> List.filter (fun (_, sign) -> List.contains sign signs) |> List.map (fun (at, _) -> at)
+    let walls = all ['#']
+    let me = all ['@', '+'] |> List.first |> Option.default 0
+    let rec reached seen todo = match todo with
+        | [] -> seen
+        | at :: rest when List.contains at seen || List.contains at walls -> reached seen rest
+        | at :: rest -> reached (at :: seen) (at - 1 :: at + 1 :: at - width :: at + width :: rest)
+    let level = { width = width, height = List.len rows, walls = walls, floor = reached [] [me], marks = all ['.', '*', '+'] }
+    (level, { me = me, crates = all ['$', '*'] })
+
+// The first one comes after the last, and the other way round.
+let begin number =
+    let number = (number + List.len levels) % List.len levels
+    let (level, spot) = List.get number levels |> Option.default "@" |> read
+    { number = number, level = level, now = spot, before = [] }
+
+// The game -------------------------------------------------------------------------------------------------------------
+
+let is_solved state = state.now.crates |> List.all (fun at -> List.contains at state.level.marks)
+
+let walk step state =
+    let (me, crates) = (state.now.me, state.now.crates)
+    let to = me + step
+    let is_free at = not (List.contains at state.level.walls || List.contains at crates)
+    let go spot = { state with now = spot, before = state.now :: state.before }
+    if is_free to then go { me = to, crates = crates }
+    else if List.contains to crates && is_free (to + step) then
+        go { me = to, crates = crates |> List.map (fun at -> if at = to then at + step else at) }
+    else state
+
+let undo state = match state.before with
+    | last :: rest -> { state with now = last, before = rest }
+    | [] -> state
+
+let on_key (key: Play.Key) state =
+    let width = state.level.width
+    match key.name with
+    | "u" -> undo state
+    | "r" when not key.is_repeat -> begin state.number
+    | "n" when not key.is_repeat -> begin (state.number + 1)
+    | "p" when not key.is_repeat -> begin (state.number - 1)
+    | "space" when is_solved state && not key.is_repeat -> begin (state.number + 1)
+    | _ when is_solved state -> state
+    | "left" -> walk -1 state
+    | "right" -> walk 1 state
+    | "up" -> walk -width state
+    | "down" -> walk width state
+    | _ -> state
+
+// What it looks like ---------------------------------------------------------------------------------------------------
+
+let across = 520
+let down = 440
+let top = 50
+
+let black = Play.Rgb (18, 18, 24)
+let ground = Play.Rgb (44, 44, 56)
+let wall = Play.Rgb (92, 98, 120)
+let grey = Play.Rgb (150, 150, 165)
+let white = Play.Rgb (240, 240, 245)
+let mark = Play.Rgb (225, 95, 85)
+let wood = Play.Rgb (200, 145, 75)
+let wood_edge = Play.Rgb (140, 95, 45)
+let done_wood = Play.Rgb (110, 190, 100)
+let done_edge = Play.Rgb (65, 125, 60)
+let blue = Play.Rgb (95, 155, 235)
+
+let rect x y w h color = Play.Rect (Int.to_float x, Int.to_float y, Int.to_float w, Int.to_float h, color)
+let text x y size color what = Play.Text (Int.to_float x, Int.to_float y, Int.to_float size, color, what)
+
+let view state =
+    let level = state.level
+    let (width, height) = (level.width, level.height)
+    let cell = min 52 (min ((across - 40) / width) ((down - top - 40) / height))
+    let left = (across - width * cell) / 2
+    let over = top + (down - top - 30 - height * cell) / 2
+    // A square in the middle of a place, with so much room around it.
+    let square gap color at = rect (left + at % width * cell + gap) (over + at / width * cell + gap) (cell - 2 * gap) (cell - 2 * gap) color
+    let is_done at = List.contains at level.marks
+    let eye dx = rect (left + state.now.me % width * cell + dx) (over + state.now.me / width * cell + cell * 2 / 5) (cell / 10) (cell / 6) black
+    // The last line, which leaves all of the level to be seen.
+    let line = if is_solved state then [
+            text 20 (down - 34) 20 done_wood "Solved!",
+            text 105 (down - 29) 14 white (if state.number + 1 = List.len levels then "space: from the first" else "space: the next one")
+        ] else [text 20 (down - 26) 13 grey "u undo    r again    n p other levels"]
+    List.concat [
+        [
+            rect 0 0 across down black,
+            text 20 16 18 white $"Level {state.number + 1} of {List.len levels}",
+            text (across - 130) 16 18 grey $"Moves {List.len state.before}"
+        ],
+        level.floor |> List.map (square 0 ground),
+        level.walls |> List.map (square 1 wall),
+        level.marks |> List.map (square (cell * 2 / 5) mark),
+        state.now.crates |> List.map (fun at -> [
+            square 3 (if is_done at then done_edge else wood_edge) at,
+            square 7 (if is_done at then done_wood else wood) at
+        ]) |> List.concat,
+        [square (cell / 6) blue state.now.me, eye (cell * 3 / 10), eye (cell * 6 / 10)],
+        line
+    ]
+
+let game (seed: Int) = Play.game { title = "Crates", size = (across, down), start = begin 0, update = fun _ state -> state, on_key = on_key, view = view }

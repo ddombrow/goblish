@@ -1,0 +1,162 @@
+/// The rules of `crates.heme`, and that its levels can be solved. What's added to the script looks at its state.
+namespace play
+
+priv const LOOK_IN: str = """
+
+// Where one is, the crates in order, and how many states there are to go back to.
+let told state = (state.number, state.now.me, List.sort state.now.crates, List.len state.before, is_solved state)
+
+let run (number: Int) (keys: List<Str>) =
+    List.scan (fun state (key: Str) -> on_key { name = key, is_repeat = false } state) (begin number) keys |> List.map told
+
+let about (number: Int) =
+    let level = (begin number).level
+    (level.width, level.walls, level.marks, level.floor)
+
+let count = List.len levels
+"""
+
+@derive(Eq, Show)
+priv struct Seen { number: i64, me: i64, crates: Vec<i64>, before: i64, is_solved: bool }
+
+priv fn all_of(v: heme.Value) -> Vec<i64> {
+    let out: Vec<i64> = []
+    if v is .List(all) { for x in all { out.push(x.int() ?? -99) } }
+    out
+}
+
+priv fn crates() -> heme.Program needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
+    let host = heme.Host.new()
+    for d in host.module("Play", std.sys.Fs.read_text("play.heme")?) { fail Bad { why: d.message.clone() } }
+    let src = "${std.sys.Fs.read_text("crates.heme")?}$LOOK_IN"
+    match host.compile(src) { .Ok(p) => p.clone(), .Err(problems) => fail Bad { why: problems[0].render("crates.heme", src) } }
+}
+
+priv fn seen(p: heme.Program, number: i64, keys: [str]) -> Vec<Seen> needs { heme.Natives } fails { heme.RunError } {
+    let names: Vec<heme.Value> = []
+    for k in keys { names.push(.Str(k.clone())) }
+    let out: Vec<Seen> = []
+    if p.call("run", [.Int(number), .List(move names)], heme.Limits { max_steps: 2000000000, max_bytes: 1000000000 })? is .List(all) {
+        for x in all { if x is .Tuple(t) { out.push(Seen { number: t[0].int() ?? -1, me: t[1].int() ?? -1, crates: all_of(t[2]), before: t[3].int() ?? -1, is_solved: t[4] is .Bool(true) }) } }
+    }
+    out
+}
+
+/// One for each level. A capital letter pushes a crate.
+priv fn solutions() -> Vec<str> {
+    [
+        "uRRRurDlddllUluRRurD"
+        "ddlddllluuuRdddrrruuuulDDrddllluuuRurrddlDruuulDrdddLLrruuulDDrdL"
+        "LLuulllddddrrrrUdlllluuruurrddLddrruruLddlluuLrddrruuLuurDlullldDDuruurrddLddrruruLddlluuLrddrruuLLruullldDururrddlL"
+        "LdddrrruuuLdddlluuuulDulldRRurDDDldRRRllluUruulldRurDDlddrrruuuLrdddllluurDldRRlluuuurDDDldR"
+        "uuRRRdrURRDrruLLdDllluuuurrrDDLLUdrruulLddddrrUruLLrddllddrrUUUruLddllluUdrUUdddrruuLrddlluU"
+    ]
+}
+
+priv fn keys_of(way: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in way.chars() { out.push(match c { 'l' | 'L' => "left", 'r' | 'R' => "right", 'u' | 'U' => "up", _ => "down" }) }
+    out
+}
+
+test "each level can be solved" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let p = crates()?
+        let ways = solutions()
+        assert p.call("count", [], heme.Limits {})?.int() == .Some(ways.len().to_i64())
+        for i in 0..ways.len() {
+            let keys = keys_of(ways[i])
+            let all = seen(p, i.to_i64(), keys)?
+            for n in 0..all.len() {
+                assert all[n].is_solved == (n == keys.len())
+                // Every key of these does something, and only capital letters push.
+                assert all[n].before == n.to_i64()
+                if n > 0 { assert (all[n].crates != all[n - 1].crates) == (ways[i].byte(n - 1) < 'a') }
+            }
+            // After that nothing moves, and `space` goes on. After the last one it's the first again.
+            for k in ["left", "right", "up", "down", "space"] { keys.push(k.clone()) }
+            let all = seen(p, i.to_i64(), keys)?
+            let end = all.len() - 1
+            assert all[end - 1] == all[end - 5]
+            assert all[end] == seen(p, ((i + 1) % ways.len()).to_i64(), [])?[0]
+        }
+    }
+}
+
+test "random walks" (seed: u64) {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let p = crates()?
+        let s = seed
+        for level in 0..5i64 {
+            let .Tuple(about) = p.call("about", [.Int(level)], heme.Limits {})? else { assert false; return }
+            let (width, walls, marks, floor) = (about[0].int() ?? 0, all_of(about[1]), all_of(about[2]), all_of(about[3]))
+            let keys: Vec<str> = []
+            for _i in 0..300u64 {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                keys.push(["left", "right", "up", "down", "left", "right", "up", "down", "u", "space", "x"][(s >> 33) % 11].clone())
+            }
+            let all = seen(p, level, keys)?
+            assert all.len() == 301 && all[0].crates.len() == marks.len() && marks.len() > 0
+            let stack: Vec<Seen> = [all[0].clone()]
+            for i in 1..all.len() {
+                let (b, t) = (all[i - 1].clone(), all[i].clone())
+                if t.number != level { break }
+                assert t.crates.len() == marks.len() && !t.crates.contains(t.me) && floor.contains(t.me) && !walls.contains(t.me)
+                for c in t.crates { assert floor.contains(c) && !walls.contains(c) }
+                for n in 1..t.crates.len() { assert t.crates[n - 1] != t.crates[n] }
+                let solved = true
+                for c in t.crates { if !marks.contains(c) { solved = false } }
+                assert solved == t.is_solved
+                match keys[i - 1] {
+                    "u" => if stack.len() > 1 { let _ = stack.pop()? }
+                    "left" | "right" | "up" | "down" if t.before > b.before => {
+                        let step = match keys[i - 1] { "left" => -1i64, "right" => 1, "up" => -width, _ => width }
+                        assert t.me == b.me + step
+                        // Only a crate that was there moves, and by one place in the same direction.
+                        if b.crates.contains(t.me) {
+                            assert t.crates.contains(t.me + step) && !b.crates.contains(t.me + step)
+                            for c in b.crates { assert c == t.me || t.crates.contains(c) }
+                        } else { assert t.crates == b.crates }
+                        stack.push(t.clone())
+                    }
+                    _ => assert t == b
+                }
+                assert t == stack[stack.len() - 1]
+            }
+            // All the way back is exactly the start, and one more does nothing.
+            for _i in 0..301u64 { keys.push("u") }
+            let all = seen(p, level, keys)?
+            if all[all.len() - 1].number == level { assert all[all.len() - 1] == all[0] }
+        }
+    }
+}
+
+test "crates, played to the end" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let g = small(std.sys.Fs.read_text("crates.heme")?)?
+        assert g.title == "Crates"
+        let first = g.shapes.clone()
+        for way in solutions() {
+            for k in keys_of(way) {
+                assert !g.shapes.any(|s| s is .Text { text, .. } && text == "Solved!")
+                g.key(k, false)
+                g.update(16)
+                g.look()
+                assert g.trouble == ""
+                for s in g.shapes { if s is .Rect { x, y, w, h, .. } { assert x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= g.w && y + h <= g.h } }
+            }
+            assert g.shapes.any(|s| s is .Text { text, .. } && text == "Solved!")
+            g.key("space", true)
+            g.look()
+            assert g.shapes.any(|s| s is .Text { text, .. } && text == "Solved!")
+            g.key("space", false)
+            g.look()
+        }
+        assert g.shapes == first
+        for (key, want) in [("p", "Level 5 of 5"), ("n", "Level 1 of 5"), ("n", "Level 2 of 5"), ("r", "Level 2 of 5")] {
+            g.key(key, false)
+            g.look()
+            assert g.trouble == "" && g.shapes.any(|s| s is .Text { text, .. } && text == want)
+        }
+    }
+}

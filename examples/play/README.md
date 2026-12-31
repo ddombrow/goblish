@@ -10,6 +10,7 @@ heme-play blocks.heme
 | Game | Keys |
 |---|---|
 | [`blocks.heme`](blocks.heme), falling blocks | `left` `right` `down` move, `up` and `z` turn, `space` drops, `p` pauses, `r` starts again |
+| [`crates.heme`](crates.heme), pushing crates to their marks | arrows walk and push, `u` undoes, `r` starts the level again, `space` goes on once it's solved, `n` `p` other levels |
 
 `F11` fills the screen, and `Ctrl+Q` closes the window. When you save a script, its game starts anew.
 
