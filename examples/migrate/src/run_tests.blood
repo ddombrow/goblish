@@ -1,0 +1,222 @@
+namespace migrate
+
+/// Runs these on a database and gives what was wrong, or how many were run.
+priv fn try_run(mut db: bsqlite.Database, files: [(str, str)], bounds: Bounds, is_trial: bool) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    provide { heme.Natives.None } {
+        match compile_all(files) {
+            .Err(why) => why.clone()
+            .Ok(all) => match run(mut db, all, bounds, is_trial) { .Ok(n) => "$n", .Err(why) => why.clone() }
+        }
+    }
+}
+
+/// One more migration after `BASE`.
+priv fn after_base(mut db: bsqlite.Database, body: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    try_run(mut db, [("1_base.heme", BASE), ("2_next.heme", "let up () =\n    $body\n")], Bounds {}, false)
+}
+
+priv const OK: str = "let up () = ()"
+
+priv const BASE: str = """
+let up () =
+    Db.exec "CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)" []
+    Db.exec "CREATE TABLE c (id INTEGER PRIMARY KEY, p INTEGER REFERENCES p(id))" []
+    Db.exec "INSERT INTO p VALUES (1, 'a'), (2, 'b')" []
+    Db.exec "INSERT INTO c VALUES (1, 1), (2, 2)" []
+"""
+
+priv fn shown(mut db: bsqlite.Database, sql: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out = ""
+    for row in db.query(sql)?.rows {
+        for v in row.vals { out = match v { .Null => "$out-,", .Int(n) => "$out$n,", .Real(x) => "$out$x,", .Text(t) => "$out${std.text.from_utf8_lossy(t)},", .Blob(_) => "${out}blob," } }
+        out = "$out;"
+    }
+    out
+}
+
+priv fn opened() -> bsqlite.Database needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory_rw()?
+    errdefer bsqlite.Database.close(move db)
+    prepare(mut db)?
+    db
+}
+
+test "names, order and mistakes, without a database" {
+    let all = match compile_all([("010_c.heme", "let up () = ()"), ("2_b.heme", "let up () = ()\r\n"), ("001_a.heme", "let up () = ()\n")]) { .Ok(all) => move all, .Err(_) => fail std.NotFound {} }
+    assert all.len() == 3
+    assert all[0].name == "001_a" && all[1].name == "2_b" && all[2].name == "010_c"
+    // The ends of lines don't matter, but everything else does.
+    assert all[0].hash == all[1].hash && all[0].hash != all[2].hash
+    let cases: Vec<(Vec<(str, str)>, str)> = [
+        ([("a.heme", "")], "a.heme: the name has to start with a number")
+        ([("_a.heme", "")], "a.heme: the name has to start with a number")
+        ([("1x_a.heme", "")], "1x_a.heme: the name has to start with a number")
+        ([("1234567890123456789_a.heme", "")], "the name has to start with a number")
+        ([("1_a.heme", "let up () = ()"), ("001_b.heme", "let up () = ()")], "there's another one with the number 1")
+        ([("1_a.heme", "let up () = Db.exec 1 []")], "1_a.heme:1:21")
+        ([("1_a.heme", "let up () = Db.query \"SELECT 1\" []")], "1_a.heme:1")
+        ([("1_a.heme", "let x = 1")], "up")
+        ([("1_a.heme", "let up () = x"), ("2_b.heme", "let up () = y")], "2_b.heme:1:13")
+    ]
+    for (files, want) in cases {
+        let why = match compile_all(files) { .Ok(_) => "", .Err(why) => why.clone() }
+        assert why.contains(want)
+    }
+}
+
+test "the migrations of this folder" {
+    provide { std.sys.SystemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        let all = match read("migrations") { .Ok(all) => move all, .Err(why) => { std.sys.Stdio.eprintln(why); fail std.NotFound {} } }
+        let db = opened()?
+        defer bsqlite.Database.close(move db)
+        // A trial changes nothing at all.
+        let before = db.export_bytes()?
+        assert run(mut db, all, Bounds {}, true) == .Ok(all.len())
+        assert !db.is_in_transaction() && db.export_bytes()? == before
+        assert run(mut db, all, Bounds {}, false) == .Ok(all.len())
+        assert shown(mut db, "SELECT id, first, last, phone FROM people ORDER BY id")? == "1,Ada,Lovelace,+442079460123,;2,Grace Brewster,Hopper,5550100,;3,Plato,-,-,;"
+        assert shown(mut db, "SELECT person, item FROM orders ORDER BY id")? == "1,tea,;2,tea,;3,tea,;"
+        assert history(mut db)?.len() == all.len()
+        let after = db.export_bytes()?
+        assert run(mut db, all, Bounds {}, false) == .Ok(0)
+        assert run(mut db, all, Bounds {}, true) == .Ok(0)
+        assert db.export_bytes()? == after
+    }
+}
+
+test "nothing stays of one that fails" {
+    provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio } {
+        for (body, want) in [
+            ("failwith \"not like this\"", "2_next.heme:3: not like this")
+            ("Db.exec \"INSERT INTO p VALUES (3, 'a')\" []", "2_next.heme:3: a value is there already that has to be unique")
+            ("Db.exec \"INSERT INTO p VALUES (3, NULL)\" []", "a value is missing")
+            // This ends the transaction by itself.
+            ("Db.exec \"INSERT OR ROLLBACK INTO p VALUES (3, 'a')\" []", "2_next.heme:3")
+            ("Db.exec \"INSERT INTO nothing VALUES (1)\" []", "there's no such table")
+            ("Db.exec \"DELETE FROM p WHERE\" []", "isn't right in SQL")
+            ("Db.exec \"DELETE FROM p WHERE id = ?\" []", "as many values")
+            ("Db.exec \"DELETE FROM p; DELETE FROM c\" []", "one statement")
+            ("Db.exec \"DELETE FROM p WHERE id = 2\" []", "row 2 of `c` refers to a row of `p`")
+            ("Db.exec \"DELETE FROM p\" []", "and so do 1 others")
+            ("while true do ()", "2_next.heme:3")
+            ("let mut x = \"x\"\n    while true do x <- x + x", "2_next.heme:4")
+        ] {
+            let db = opened()?
+            defer bsqlite.Database.close(move db)
+            let src = "let up () =\n    Db.exec \"CREATE TABLE new (x)\" []\n    $body\n"
+            let files = [("1_base.heme", BASE), ("2_next.heme", src), ("3_last.heme", "let up () = Db.exec \"CREATE TABLE last (x)\" []")]
+            let small = Bounds { steps: 1000000, bytes: 16777216 }
+            for is_trial in [true, false] {
+                let why = try_run(mut db, files, small, is_trial)
+                if !why.contains(want) { std.sys.Stdio.eprintln("$body: $why") }
+                assert why.contains(want) && why.starts_with("2_next.heme")
+                assert !db.is_in_transaction()
+                // The first one stays, unless this was a trial, and the last one isn't begun.
+                assert shown(mut db, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")? == (if is_trial { "" } else { "c,;heme_migrations,;p,;" })
+            }
+            assert shown(mut db, "SELECT * FROM p")? == "1,a,;2,b,;"
+            assert shown(mut db, "SELECT * FROM c")? == "1,1,;2,2,;"
+            // One that has failed can be made right.
+            assert after_base(mut db, "Db.exec \"DELETE FROM c\" []") == "1"
+        }
+    }
+}
+
+test "references that were broken before" {
+    provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio } {
+        let db = opened()?
+        defer bsqlite.Database.close(move db)
+        assert try_run(mut db, [("1_base.heme", BASE)], Bounds {}, false) == "1"
+        let _ = db.exec("INSERT INTO c VALUES (3, 99)")?
+        assert after_base(mut db, "Db.exec \"INSERT INTO c VALUES (4, 98)\" []").contains("refers to a row of `p`")
+        assert after_base(mut db, "Db.exec \"INSERT INTO c VALUES (4, 2)\" []") == "1"
+    }
+}
+
+test "what a migration can't use" {
+    for (sql, is_query, want) in [
+        ("COMMIT", false, "one transaction already")
+        ("  /* x */ -- y\n\tcommit", false, "one transaction already")
+        ("/**/ROLLBACK", false, "one transaction already")
+        ("/*/ DELETE */ END", true, "one transaction already")
+        ("savepoint a", false, "one transaction already")
+        ("VACUUM", false, "can't use `VACUUM`")
+        ("PRAGMA foreign_keys = ON", true, "can't use `PRAGMA foreign_keys`")
+        ("PRAGMA foreign_keys = ON", false, "`Db.query`")
+        ("PRAGMA /* x */ journal_mode", true, "journal_mode")
+        ("SELECT 1", false, "use `Db.query`")
+        ("DROP TABLE p", true, "use `Db.exec`")
+        (";COMMIT", false, "isn't an SQL statement")
+        ("", false, "isn't an SQL statement")
+        ("-- nothing", true, "isn't an SQL statement")
+        ("/* never ends", true, "isn't an SQL statement")
+        ("é", true, "isn't an SQL statement")
+    ] { assert (refusal(sql, is_query) ?? "").contains(want) }
+    for (sql, is_query) in [("insert into p values (1)", false), ("INSERT INTO p VALUES (1) RETURNING id", true), ("--x\nSELECT 1", true), ("PRAGMA table_info(p)", true), ("/* a * / b **/ VALUES(1)", true)] {
+        assert refusal(sql, is_query) is .None
+    }
+}
+
+test "values" {
+    provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio } {
+        let db = opened()?
+        defer bsqlite.Database.close(move db)
+        let src = """
+let up () =
+    Db.exec "CREATE TABLE t (a, b)" []
+    let all = [Null, Int (-9223372036854775807), Real 1.5, Text "é'); DROP TABLE t; --", Text ""]
+    for v in all do Db.exec "INSERT INTO t VALUES (?1, ?1)" [v]
+    if Db.last_id () <> 5 then failwith "last_id"
+    if Db.query "SELECT a, b FROM t ORDER BY rowid" [] <> List.map (fun v -> [v, v]) all then failwith "not the same"
+    if Db.query "SELECT 1 WHERE 0" [] <> [] then failwith "nothing"
+    Db.exec "UPDATE t SET b = 1 WHERE a IS NOT NULL" []
+    if Db.changed () <> 4 then failwith "changed"
+    if Db.query "DELETE FROM t WHERE a = ? RETURNING b" [Real 1.5] <> [[Int 1]] then failwith "returning"
+"""
+        assert try_run(mut db, [("1_values.heme", src.clone())], Bounds {}, false) == "1"
+        let _ = db.exec("CREATE TABLE p (x)")?
+        for (sql, want) in [("SELECT 1, x'00ff'", "column 2 is a BLOB"), ("SELECT CAST(x'ff' AS TEXT)", "column 1 has text that isn't UTF-8")] {
+            let next = "let up () = match Db.query \"$sql\" [] with _ -> ()"
+            assert try_run(mut db, [("1_values.heme", src.clone()), ("2_read.heme", next)], Bounds {}, false).contains(want)
+        }
+    }
+}
+
+test "files that don't belong to the database" {
+    provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio } {
+        let db = opened()?
+        defer bsqlite.Database.close(move db)
+        assert try_run(mut db, [("1_a.heme", OK), ("3_c.heme", OK)], Bounds {}, false) == "2"
+        let cases: Vec<(Vec<(str, str)>, str)> = [
+            ([("1_a.heme", OK), ("3_c.heme", "let up () = ( )")], "3_c has changed since it was run on 20")
+            ([("1_a.heme", OK)], "3_c was run on 20")
+            ([("1_a.heme", OK), ("4_d.heme", OK)], "3_c was run on 20")
+            ([("1_a.heme", OK), ("2_b.heme", OK), ("3_c.heme", OK)], "2_b is new, but comes before 3_c")
+        ]
+        for (files, want) in cases {
+            assert try_run(mut db, files, Bounds {}, false).contains(want)
+        }
+        // Another name is fine, as the number says which it is.
+        assert try_run(mut db, [("001_first.heme", OK), ("3_c.heme", OK), ("4_d.heme", OK)], Bounds {}, false) == "1"
+        assert history(mut db)?.len() == 3
+    }
+}
+
+test "from the command line" {
+    provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+        std.sys.Fs.make_dir_all("m")?
+        assert work(["up", "a.db", "m"]).contains("there are no migrations here")
+        std.sys.Fs.write("m/1_a.heme", b"let up () = Db.exec \"CREATE TABLE t (x)\" []")?
+        std.sys.Fs.write("m/README.md", b"not one")?
+        assert work([]) == USAGE && work(["check", "m", "x"]) == USAGE && work(["up"]) == USAGE
+        assert work(["check", "m"]) == "" && work(["status", "a.db", "m"]) == "" && work(["try", "a.db", "m"]) == ""
+        assert !std.sys.Fs.exists("a.db")?
+        assert work(["up", "a.db", "m"]) == "" && work(["up", "a.db", "m"]) == "" && work(["status", "a.db", "m"]) == ""
+        // With a mistake in a new one, the database isn't even opened.
+        std.sys.Fs.write("m/2_b.heme", b"let up () = 1")?
+        let before = std.sys.Fs.read("a.db")?
+        assert work(["up", "a.db", "m"]).contains("2_b.heme:1")
+        assert std.sys.Fs.read("a.db")? == before
+        assert work(["check", "nowhere"]) != ""
+    }
+}

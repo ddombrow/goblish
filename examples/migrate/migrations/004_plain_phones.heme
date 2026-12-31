@@ -1,0 +1,16 @@
+// Phone numbers without spaces and signs.
+
+let plain phone = Str.split "" phone |> List.filter (fun c -> Str.contains c "+0123456789") |> Str.concat
+
+let change row = match row with
+    | [Int id, Text phone] -> Db.exec "UPDATE people SET phone = ? WHERE id = ?" [Text (plain phone), Int id]
+    | _ -> failwith "this isn't a phone number"
+
+let rec all after =
+    let rows = Db.query "SELECT id, phone FROM people WHERE id > ? AND phone IS NOT NULL ORDER BY id LIMIT 500" [Int after]
+    for row in rows do change row
+    match List.last rows with
+    | Some [Int id, _] -> all id
+    | _ -> ()
+
+let up () = all 0

@@ -1,0 +1,7 @@
+// Some rows to start with.
+let people = [("Ada Lovelace", "+44 20 7946-0123"), ("Grace Brewster Hopper", "555 0100"), ("Plato", "")]
+
+let up () =
+    for (name, phone) in people do
+        Db.exec "INSERT INTO people (name, phone) VALUES (?, ?)" [Text name, if phone = "" then Null else Text phone]
+        Db.exec "INSERT INTO orders (person, item) VALUES (?, 'tea')" [Int (Db.last_id ())]

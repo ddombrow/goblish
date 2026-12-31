@@ -1,0 +1,4 @@
+// A migration only for the tables.
+let up () =
+    Db.exec "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT)" []
+    Db.exec "CREATE TABLE orders (id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id), item TEXT NOT NULL)" []

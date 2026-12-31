@@ -310,7 +310,11 @@ priv fn reg_at(base: u64, n: u16) -> u64 { base + n.to_u64() }
 /// Runs until the first function returns.
 pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
     while true {
-        if vm.heap.steps == 0 { fail out_of_steps() }
+        if vm.heap.steps == 0 {
+            // For `place`, which wants to be past it: what's before it can be anywhere, after a jump.
+            vm.pc += 1
+            fail out_of_steps()
+        }
         vm.heap.steps -= 1
         let i = code.ins[vm.pc]
         vm.pc += 1

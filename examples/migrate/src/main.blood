@@ -1,0 +1,72 @@
+/// Migrations for SQLite that are Heme scripts, so they can change data as well as tables.
+///
+///     migrate check [folder]              compiles all of them, without a database
+///     migrate status database [folder]    what has been run and what hasn't
+///     migrate try database [folder]       runs what's new and takes it all back
+///     migrate up database [folder]        runs what's new
+namespace migrate
+
+priv const USAGE: str = "migrate check [folder]\nmigrate status|try|up database [folder]"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, heme.Natives.None } {
+        let why = work(std.os.args())
+        if why == "" { return 0 }
+        std.sys.Stdio.eprintln(std.text.trim_end(why))
+        1
+    }
+}
+
+/// Does what's asked, and says what went wrong.
+priv fn work(args: [str]) -> str needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let what = if args.len() > 0 { args[0].clone() } else { "" }
+    let needed = match what { "check" => 1u64, "status" | "try" | "up" => 2u64, _ => return USAGE }
+    if args.len() < needed || args.len() > needed + 1 { return USAGE }
+    let folder = if args.len() > needed { args[needed].clone() } else { "migrations" }
+    // Before the database is even opened.
+    let all = match read(folder) { .Ok(all) => move all, .Err(why) => return why.clone() }
+    if what == "check" {
+        std.sys.Stdio.eprintln("${all.len()} migrations, and nothing wrong with them")
+        return ""
+    }
+    let path = args[1]
+    let is_there = std.sys.Fs.exists(path) catch { e => return "$path: $e" }
+    // Only `up` makes a new one.
+    let db = try { if is_there || what == "up" { bsqlite.Database.open_rw(path)? } else { bsqlite.Database.open_memory_rw()? } } catch { e => return "$path: ${bsqlite.error_text(e)}" }
+    defer bsqlite.Database.close(move db)
+    prepare(mut db) catch { e => return "$path: ${bsqlite.error_text(e)}" }
+    if !is_there { std.sys.Stdio.eprintln("$path: ${if what == "up" { "this is a new one" } else { "there's no such file, so this is for a new one" }}") }
+    if what == "status" { return show_status(mut db, all) }
+    match run(mut db, all, Bounds {}, what == "try") {
+        .Err(why) => why.clone()
+        .Ok(n) => {
+            std.sys.Stdio.eprintln(if n == 0 { "there's nothing new" } else if what == "try" { "$n can be run, and nothing has changed" } else { "$n run" })
+            ""
+        }
+    }
+}
+
+priv fn read(folder: str) -> Result<Vec<Migration>, str> needs { std.sys.Fs } {
+    let files: Vec<(str, str)> = []
+    let entries = std.sys.Fs.list(folder) catch { e => return .Err("$folder: $e") }
+    for entry in entries {
+        if !entry.name.ends_with(".heme") { continue }
+        let src = std.sys.Fs.read_text("$folder/${entry.name}") catch { std.sys.IoError { .. } | std.Malformed { .. } => return .Err("$folder/${entry.name} can't be read") }
+        files.push((entry.name.clone(), move src))
+    }
+    if files.len() == 0 { return .Err("$folder: there are no migrations here") }
+    compile_all(files)
+}
+
+priv fn show_status(mut db: bsqlite.Database, all: [Migration]) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let ran = history(mut db) catch { e => return "the database: ${bsqlite.error_text(e)}" }
+    let out = ""
+    let numbers: Map<i64, bool> = Map.new()
+    for r in ran {
+        out = "$out${r.name}: run on ${r.at}\n"
+        let _ = numbers.put(r.number, true)
+    }
+    for m in all { if !numbers.contains(m.number) { out = "$out${m.name}: new\n" } }
+    std.sys.Stdio.write_out(out) catch { e => return "the output: $e" }
+    if count_run(all, ran) is .Err(why) { why.clone() } else { "" }
+}

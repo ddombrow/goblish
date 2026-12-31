@@ -1,0 +1,66 @@
+/// The migrations of a folder, compiled. Nothing here needs a database.
+namespace migrate
+
+/// What a migration can use besides Heme itself.
+pub const SQL: str = """
+type Value = Null | Int of Int | Real of Float | Text of Str
+"""
+
+priv const EFFECTS: [(str, str); 4] = [
+    ("Db.exec", "Str -> List<Value> => Unit")
+    ("Db.query", "Str -> List<Value> => List<List<Value>>")
+    ("Db.changed", "Unit => Int")
+    ("Db.last_id", "Unit => Int")
+]
+
+/// `name` is that of the file, without its ending, and `hash` is of what's in it.
+pub struct Migration { pub number: i64, pub name: str, pub hash: str, priv program: heme.Program }
+
+/// Compiles all of them and puts them in order, or gives everything that's wrong. `files` has names like `001_people.heme`.
+pub fn compile_all(files: [(str, str)]) -> Result<Vec<Migration>, str> {
+    let host = match new_host() { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
+    let found: std.BTreeMap<i64, Migration> = std.BTreeMap.new()
+    let wrong = ""
+    for (file, src) in files {
+        let name = file.strip_suffix(".heme") ?? file
+        let number = number_of(name) ?? {
+            wrong = "$wrong$file: the name has to start with a number and `_`, such as `012_split_names.heme`\n"
+            continue
+        }
+        if found.contains(number) {
+            wrong = "$wrong$file: there's another one with the number $number\n"
+            continue
+        }
+        match host.compile(src) {
+            .Ok(program) => found.insert(number, Migration { number, name: name.clone(), hash: hash_of(src), program: program.clone() })
+            .Err(problems) => { for d in problems { wrong = "$wrong${d.render(file, src)}\n" } }
+        }
+    }
+    if wrong != "" { return .Err(wrong) }
+    let out: Vec<Migration> = []
+    while found.pop_first() is .Some((_, m)) { out.push(move m) }
+    .Ok(move out)
+}
+
+priv fn new_host() -> Result<heme.Host, str> {
+    let host = heme.Host.new()
+    for d in host.module("Sql", SQL) { return .Err(d.render("Sql", SQL)) }
+    for (name, signature) in EFFECTS { host.effect(name, signature) catch { d => return .Err("$name: ${d.message}") } }
+    host.expect("up", "Unit => Unit") catch { d => return .Err(d.message.clone()) }
+    .Ok(move host)
+}
+
+/// The number before the first `_`.
+priv fn number_of(name: str) -> Option<i64> {
+    let end = name.find("_") ?? 0
+    if end == 0 || end > 18 { return .None }
+    let n = 0i64
+    for b in std.bytes.of_str(name[0..end]) {
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_i64()
+    }
+    .Some(n)
+}
+
+/// The same for both kinds of line ends, as git can change those.
+priv fn hash_of(src: str) -> str { std.enc.hex_32(std.crypto.sha256(std.text.replace(src, "\r\n", "\n"))) }

@@ -1,0 +1,209 @@
+/// Running migrations: each is one transaction, together with the note that it has been run.
+namespace migrate
+
+/// What one migration can do and hold.
+@derive(Copy)
+pub struct Bounds { pub steps: u64 = 5000000000, pub bytes: u64 = 1073741824 }
+
+/// One that has been run on a database, as its table `heme_migrations` says.
+pub struct Ran { pub number: i64, pub name: str, pub hash: str, pub at: str }
+
+/// Gets a connection ready for `run`.
+pub fn prepare(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    db.set_busy_timeout(std.time.seconds(5))
+    db.seed_random()?
+    // They're checked at the end of each migration instead. Otherwise a table that others refer to couldn't be made anew.
+    let _ = db.exec("PRAGMA foreign_keys = OFF")?
+}
+
+/// What has been run, in order.
+pub fn history(mut db: bsqlite.Database) -> Vec<Ran> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out: Vec<Ran> = []
+    if db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'heme_migrations'")?.is_empty() { return out }
+    for row in db.query("SELECT number, name, hash, at FROM heme_migrations ORDER BY number")?.rows {
+        out.push(Ran { number: if row.vals[0] is .Int(n) { n } else { 0 }, name: text_of(row.vals[1]), hash: text_of(row.vals[2]), at: text_of(row.vals[3]) })
+    }
+    out
+}
+
+priv fn text_of(v: bsqlite.OwnedVal) -> str { if v is .Text(bytes) { std.text.from_utf8_lossy(bytes) } else { "" } }
+
+/// How many of `all` have been run, which are always the first ones. An `.Err` says why these two don't belong together.
+pub fn count_run(all: [Migration], ran: [Ran]) -> Result<u64, str> {
+    for i in 0..ran.len() {
+        let r = ran[i]
+        if i >= all.len() || all[i].number > r.number { return .Err("${r.name} was run on ${r.at}, but the file isn't there") }
+        let m = all[i]
+        if m.number < r.number { return .Err("${m.name} is new, but comes before ${r.name}, which has been run: give it a higher number") }
+        if m.hash != r.hash { return .Err("${m.name} has changed since it was run on ${r.at}: put it back as it was, and make the change in a new one") }
+    }
+    .Ok(ran.len())
+}
+
+/// Runs those that haven't been run, and says how many that were. If one fails, nothing of it stays, and those before it do.
+/// A trial does the same in one transaction, and takes that back at the end.
+pub fn run(mut db: bsqlite.Database, all: [Migration], bounds: Bounds, is_trial: bool) -> Result<u64, str> needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    // Also when `COMMIT` has failed.
+    defer { if db.is_in_transaction() { let _was_ended = (try db.exec("ROLLBACK")) is .Ok(_) } }
+    try {
+        let count = 0u64
+        if is_trial { let _ = db.exec("BEGIN IMMEDIATE")? }
+        while true {
+            if !is_trial { let _ = db.exec("BEGIN IMMEDIATE")? }
+            // Looked up each time, as somebody else may be doing the same.
+            let done = match count_run(all, history(mut db)?) { .Ok(n) => n, .Err(why) => return .Err(why.clone()) }
+            if done == all.len() { return .Ok(count) }
+            let m = all[done]
+            if run_one(mut db, m, bounds)? is .Some(why) { return .Err(why.clone()) }
+            if !is_trial {
+                let _ = db.exec("COMMIT") catch { e => return .Err("${m.name} couldn't be written: ${bsqlite.error_text(e)}. `status` says whether it's there") }
+            }
+            count += 1
+        }
+        .Ok(count)
+    } catch { e => .Err("the database: ${bsqlite.error_text(e)}") }
+}
+
+/// Runs one in the transaction there is, and notes that. If something is wrong, that's returned and the transaction is of no use.
+priv fn run_one(mut db: bsqlite.Database, m: Migration, bounds: Bounds) -> Option<str> needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let start = std.sys.Clock.wall().ns
+    db.set_clock_wall_ns(start)
+    let before = db.total_changes()
+    let broken = db.query("PRAGMA foreign_key_check")?.len()
+    let logs: Vec<str> = []
+    let why = ""
+    try {
+        let one = m.program.start(heme.Limits { max_steps: bounds.steps, max_bytes: bounds.bytes })?
+        let step = one.begin("up", [.Unit])?
+        while step is .Asks { new, .. } { step = one.resume(new[0].id, answer(mut db, new[0]))? }
+        if step is .Done(a) { logs = a.logs.clone() }
+    } catch {
+        heme.RunError { fault, span, logs: lines, .. } => {
+            logs = lines.clone()
+            why = "${m.name}.heme${if span is .Some(s) { ":${s.line}" } else { "" }}: ${fault.message}"
+        }
+    }
+    for line in logs { std.sys.Stdio.eprintln("${m.name}: $line") }
+    if why != "" { return .Some(why) }
+    let changed = db.total_changes() - before
+    let now = db.query("PRAGMA foreign_key_check")?
+    // Those that were broken before aren't its fault.
+    if now.len() > broken {
+        let row = now.rows[now.len() - 1]
+        let which = if row.vals[1] is .Int(n) { "row $n of `${text_of(row.vals[0])}`" } else { "a row of `${text_of(row.vals[0])}`" }
+        return .Some("${m.name}.heme: $which refers to a row of `${text_of(row.vals[2])}` that isn't there${if now.len() - broken > 1 { ", and so do ${now.len() - broken - 1} others" } else { "" }}")
+    }
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS heme_migrations (number INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, at TEXT NOT NULL)")?
+    let _ = db.exec_params("INSERT INTO heme_migrations VALUES (?, ?, ?, datetime('now'))", [.Int(m.number), .text(m.name), .text(m.hash)])?
+    std.sys.Stdio.eprintln("${m.name}: $changed rows changed, ${(std.sys.Clock.wall().ns - start) / 1000000} ms")
+    .None
+}
+
+priv const CHANGES: [str; 8] = ["INSERT", "REPLACE", "UPDATE", "DELETE", "WITH", "CREATE", "DROP", "ALTER"]
+priv const READS: [str; 7] = ["SELECT", "VALUES", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE"]
+priv const PRAGMAS: [str; 7] = ["TABLE_INFO", "TABLE_XINFO", "INDEX_LIST", "INDEX_INFO", "FOREIGN_KEY_LIST", "FOREIGN_KEY_CHECK", "INTEGRITY_CHECK"]
+
+/// Does what a migration asks for. An `.Err` ends it.
+priv fn answer(mut db: bsqlite.Database, ask: heme.Ask) -> Result<heme.Value, str> needs { std.sys.Fs } {
+    if ask.name == "Db.changed" { return .Ok(.Int(db.changes())) }
+    if ask.name == "Db.last_id" { return .Ok(.Int(db.last_insert_rowid())) }
+    let sql = if ask.args[0] is .Str(s) { s.clone() } else { "" }
+    let is_query = ask.name == "Db.query"
+    if refusal(sql, is_query) is .Some(why) { return .Err(why) }
+    let given: Vec<bsqlite.OwnedVal> = []
+    if ask.args[1] is .List(all) { for v in all { given.push(to_sql(v)) } }
+    if !is_query {
+        let _ = db.exec_params(sql, given) catch { e => return .Err(problem(db, sql, e)) }
+        return .Ok(.Unit)
+    }
+    let found = db.returning_params(sql, given) catch { e => return .Err(problem(db, sql, e)) }
+    let rows: Vec<heme.Value> = Vec.with_capacity(found.len())
+    for row in found.rows {
+        let cells: Vec<heme.Value> = Vec.with_capacity(row.vals.len())
+        for i in 0..row.vals.len() {
+            cells.push(match row.vals[i] {
+                .Null => .Case { name: "Null", held: [] }
+                .Int(n) => .Case { name: "Int", held: [.Int(n)] }
+                .Real(x) => .Case { name: "Real", held: [.Float(x)] }
+                .Text(bytes) => {
+                    let text = std.bytes.to_str(bytes) catch { std.Malformed { .. } => return .Err("column ${i + 1} has text that isn't UTF-8") }
+                    .Case { name: "Text", held: [.Str(text.clone())] }
+                }
+                .Blob(_) => return .Err("column ${i + 1} is a BLOB: ask for `hex(...)` of it")
+            })
+        }
+        rows.push(.List(move cells))
+    }
+    .Ok(.List(move rows))
+}
+
+priv fn to_sql(v: heme.Value) -> bsqlite.OwnedVal {
+    if v is .Case { held, .. } && held.len() == 1 {
+        return match held[0] { .Int(n) => .Int(n), .Float(x) => .Real(x), .Str(s) => .text(s), _ => .Null }
+    }
+    .Null
+}
+
+/// Why something can't be done in a migration. Only what's known to be harmless for the transaction is let through.
+priv fn refusal(sql: str, is_query: bool) -> Option<str> {
+    let (word, after) = word_at(sql, 0)
+    if word == "PRAGMA" && is_query {
+        let (name, _) = word_at(sql, after)
+        if is_one(name, PRAGMAS) { return .None }
+        return .Some("a migration can't use `PRAGMA ${name.lower()}`")
+    }
+    if (if is_query { is_one(word, READS) } else { is_one(word, CHANGES) }) { return .None }
+    if word == "SELECT" || word == "VALUES" || word == "PRAGMA" { return .Some("`Db.exec` gives nothing back: use `Db.query` for `$word`") }
+    if is_one(word, CHANGES) { return .Some("`Db.query` is for rows: use `Db.exec` for `$word`") }
+    if is_one(word, ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"]) { return .Some("a migration is one transaction already, so it can't use `$word`") }
+    .Some(if word == "" { "this isn't an SQL statement" } else { "a migration can't use `$word`" })
+}
+
+/// The next word in capital letters, after spaces and comments, and where it ends. If something else is there, it's empty.
+priv fn word_at(sql: str, from: u64) -> (str, u64) {
+    let bytes = std.bytes.of_str(sql)
+    let i = from
+    while i < bytes.len() {
+        let b = bytes[i]
+        let next = if i + 1 < bytes.len() { bytes[i + 1] } else { 0u8 }
+        if b == ' ' || (b >= 9 && b <= 13) { i += 1 }
+        else if b == '-' && next == '-' { while i < bytes.len() && bytes[i] != '\n' { i += 1 } }
+        else if b == '/' && next == '*' {
+            i += 2
+            while i < bytes.len() && !(bytes[i - 1] == '*' && bytes[i] == '/' && i > from + 2) { i += 1 }
+            i += 1
+        } else { break }
+    }
+    let start = std.num.min(i, bytes.len())
+    let end = start
+    while end < bytes.len() && is_letter(bytes[end]) { end += 1 }
+    (sql[start..end].upper(), end)
+}
+
+priv fn is_one(word: str, words: [str]) -> bool {
+    for w in words { if w == word { return true } }
+    false
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+/// What the database says, with what's known about where.
+priv fn problem(db: bsqlite.Database, sql: str, e: bsqlite.Error) -> str {
+    let shown = if sql.len() > 200 { "${std.text.from_utf8_lossy(std.bytes.of_str(sql).view_of()[0..200])}…" } else { sql.clone() }
+    let what = match e {
+        .Constraint => match db.last_constraint_kind() {
+            .Some(.Unique) => "a value is there already that has to be unique"
+            .Some(.PrimaryKey) | .Some(.RowId) => "there's a row with this primary key already"
+            .Some(.NotNull) => "a value is missing where there can't be NULL"
+            .Some(.Check) => "a value isn't allowed by a CHECK"
+            .Some(.Trigger) => "a trigger has refused this"
+            _ => "a constraint has failed"
+        }
+        .NotFound => "there's no such table or column"
+        .ResourceLimit => "this is too much at once, so do it in parts, such as with `LIMIT 500`"
+        .Usage => "this has to be one statement, with as many values as it has `?`"
+        .Sql { at } => "this isn't right in SQL, at byte $at"
+        _ => bsqlite.error_text(e)
+    }
+    "$what: $shown"
+}

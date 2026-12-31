@@ -1,0 +1,29 @@
+// First and last names in columns of their own. SQL alone can't say where a name is split, and what's odd is logged.
+
+let split name = match Str.split " " (Str.trim name) |> List.rev with
+    | [only] -> (only, Null)
+    | last :: first -> (first |> List.rev |> Str.join " ", Text last)
+    | [] -> ("", Null)
+
+let change row = match row with
+    | [Int id, Text name] ->
+        let (first, last) = split name
+        if first = "" then failwith $"person {id} has no name"
+        if last = Null then Debug.log "only one name" name |> fun _ -> ()
+        Db.exec "INSERT INTO new_people (id, first, last, phone) SELECT id, ?, ?, phone FROM people WHERE id = ?" [Text first, last, Int id]
+    | _ -> failwith "this isn't a person"
+
+// 500 at a time, so this also works for a table with very many rows.
+let rec all after =
+    let rows = Db.query "SELECT id, name FROM people WHERE id > ? ORDER BY id LIMIT 500" [Int after]
+    for row in rows do change row
+    match List.last rows with
+    | Some [Int id, _] -> all id
+    | _ -> ()
+
+let up () =
+    // `people` is made anew, as `name` can't just be taken out of what others refer to.
+    Db.exec "CREATE TABLE new_people (id INTEGER PRIMARY KEY, first TEXT NOT NULL, last TEXT, phone TEXT)" []
+    all 0
+    Db.exec "DROP TABLE people" []
+    Db.exec "ALTER TABLE new_people RENAME TO people" []
