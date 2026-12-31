@@ -238,7 +238,10 @@ priv fn Vm.make_sure(mut vm: Vm, code: Code) {
 priv fn Vm.wait(mut vm: Vm, code: Code, may_wait: bool) fails { Fault } {
     match std.mem.replace(mut vm.stop, Stop.None) {
         .Host { types, to, args, cost } => {
-            if !may_wait { fail Fault { kind: .Misuse, message: "this waits for `${code.names[types]}`, so it has to be started with `begin`" } }
+            if !may_wait {
+                vm.heap.left += cost
+                fail Fault { kind: .Misuse, message: "this waits for `${code.names[types]}`, so it has to be started with `begin`" }
+            }
             let ask = vm.crowd.next
             vm.crowd.next += 1
             let at = vm.park(Fiber { to, ask, types, args: args.clone(), cost }) catch { f => {
@@ -380,6 +383,7 @@ priv fn Vm.release(mut vm: Vm, at: u32) {
 
 /// Lets go of everything that a call has left that isn't going on.
 pub fn Vm.stop_all(mut vm: Vm) {
+    if vm.stop is .Host { cost, .. } { vm.heap.left += cost }
     vm.stop = .None
     vm.group = NOTHING
     if vm.crowd.fiber_room == 0 && vm.crowd.group_room == 0 { return }
@@ -460,6 +464,15 @@ pub fn Vm.make_room(mut vm: Vm, code: Code, top: u64, mut extra: Vec<Val>) -> bo
     vm.heap.tidied += std.num.min(work, vm.heap.steps)
     vm.heap.steps -= std.num.min(work, vm.heap.steps)
     true
+}
+
+/// Room for what the host gives a call that waits, as that can't be done again. This is like tidying up while it waits, so it doesn't
+/// count as steps, and takes whatever memory it needs for a moment.
+pub fn Vm.make_all_room(mut vm: Vm, code: Code) {
+    vm.heap.settle_debts()
+    for i in std.num.min(vm.top(code, .None, true), vm.regs.len())..vm.regs.len() { vm.regs[i] = .Unit }
+    let extra: Vec<Val> = []
+    let _ = vm.tidy_with(code, mut extra, false)
 }
 
 /// A copy for outside of what a call gave, once that's over. If there's no more room, nothing else of the call has to stay for it.

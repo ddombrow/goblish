@@ -57,7 +57,7 @@ pub struct Heap {
     pub vals: Vec<Val> = []
     pub bytes: std.bytes.Bytes
     priv blocks: Vec<Block> = []
-    priv block_room: u64 = 0
+    block_room: u64 = 0
     pub steps: u64
     pub left: u64
     /// How much of what's gone is only for as long as something takes that's going on. See `borrow`.
@@ -65,8 +65,8 @@ pub struct Heap {
     /// How much of what's gone is for values outside of this. See `give_out`.
     pub given: u64 = 0
     /// How many there's room for, which has been paid for.
-    priv val_room: u64 = 0
-    priv byte_room: u64 = 0
+    val_room: u64 = 0
+    byte_room: u64 = 0
     /// The lines of `Debug.log` since they were last taken, and what they cost.
     pub logs: Vec<str> = []
     priv log_cost: u64 = 0

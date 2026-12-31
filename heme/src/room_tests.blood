@@ -106,3 +106,54 @@ test "whatever is going on, it stays as it is" {
         }
     }
 }
+
+test "a call that had to be started with `begin` leaves nothing" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        host.effect("Host.put", "Str => Unit")?
+        let .Ok(p) = host.compile("let f n = Host.put (Str.repeat n \"ab\")") else { assert false; return }
+        let one = p.start(Limits { max_bytes: 1000000 })?
+        let used: Vec<u64> = []
+        for _i in 0..200u64 {
+            let why = try { one.call("f", [.Int(5000)])?; "" } catch { e => e.fault.message.clone() }
+            assert why.contains("`begin`")
+            one.tidy()
+            used.push(one.used())
+        }
+        assert used[199] == used[0]
+    }
+}
+
+test "there's room for what the host gives a call that waits" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        host.effect("Host.get", "Unit => Str")?
+        // What it has made before it waits isn't used any more, but not enough for that to go by itself.
+        let .Ok(p) = host.compile("let rec size n k = if k = 0 then n else size (List.len (List.repeat n k)) (k - 1)\nlet f n =\n    let all = size n 1\n    let text = Host.get ()\n    all + Str.len text") else { assert false; return }
+        for n in 0..12i64 {
+            let one = p.start(Limits { max_bytes: 4000000 })?
+            let .Asks { new, .. } = one.begin("f", [.Int(n * 300)])? else { assert false; return }
+            // Without any of that there's always enough.
+            let step = one.resume(new[0].id, .Ok(.Str("a".repeat(3970000))))?
+            assert step is .Done(a) && a.value.int() == .Some(3970000 + n * 300)
+        }
+    }
+}
+
+test "room that nothing was in isn't found again and again" {
+    // Values that hardly fit once, so that they move within the same place, and leave some room there.
+    let h = Heap.new(Limits { max_steps: 1000000000, max_bytes: 1000000 })
+    h.room(40000)?
+    for i in 0..40000i64 { h.vals.push(.Int(i)) }
+    let roots: Vec<Val> = [.List { block: NO_BLOCK, from: 0, len: 30000 }]
+    assert h.tidy([], 0, mut roots, true) && h.vals.len() == 30000
+    // Now nothing can go.
+    assert !h.tidy([], 0, mut roots, true)
+    // Unused room that's given back is worth it, even if no value goes.
+    let h = Heap.new(Limits { max_steps: 1000000000, max_bytes: 1000000 })
+    h.room(30000)?
+    for i in 0..5000i64 { h.vals.push(.Int(i)) }
+    let left = h.left
+    let roots: Vec<Val> = [.List { block: NO_BLOCK, from: 0, len: 5000 }]
+    assert h.tidy([], 0, mut roots, true) && h.left == left + 25000 * 16
+}

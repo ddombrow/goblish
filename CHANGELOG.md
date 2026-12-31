@@ -22,6 +22,8 @@ Added:
 
 Fixed:
 - Better hints for keys of a map that aren't `Str`, and for what's in a list.
+- An instance lost some of its `max_bytes` for good each time something with effects was called without `begin`.
+- What a native function gives can have the room that its arguments took.
 
 ## 0.3.0
 

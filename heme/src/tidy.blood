@@ -119,7 +119,7 @@ priv fn moved(v: Val, vals: Marks, bytes: Marks) -> Val {
 priv fn Marks.has(m: Marks, at: u32) -> bool { m.bits[at.to_u64() / 64] >> (at.to_u64() % 64) & 1 == 1 }
 
 /// What `Heap.tidy` needs besides the heap, for so many roots.
-pub fn Heap.tidy_cost(h: Heap, roots: u64) -> u64 { (h.vals.len() + h.bytes.len()) / 64 * 12 + 24 + roots * 17 }
+pub fn Heap.tidy_cost(h: Heap, roots: u64) -> u64 { (h.vals.len() + h.bytes.len()) / 64 * 12 + 32 + roots * 17 }
 
 /// Keeps what `roots` are made of, and the first `fixed` bytes, which are those of the code. The roots are changed to what
 /// they are now, and nothing else that was in the heap can be used.
@@ -162,13 +162,22 @@ pub fn Heap.tidy(mut h: Heap, protos: Vec<Proto>, fixed: u64, mut roots: Vec<Val
         }
     }
 
+    // Its room is needed for what's next.
+    todo = []
+
     let count = vals.count()
     let size = bytes.count()
-    let rooms = h.rooms()
-    if strict && h.shake == 0 && (rooms - count * 16 - size) * 8 < rooms { return false }
     // What takes no more than what's left goes to a new place, so that the old one can be given back. If it doesn't fit, it
     // moves within the old one: it only ever goes down, in its order.
     let left = if strict { h.left - cost } else { std.u64.MAX }
+    if strict && h.shake == 0 {
+        // Within the old place only what goes is gained, and not what nothing was in.
+        let (room, after) = (h.val_room * 16, count * 16)
+        let is_new = after <= left
+        let gained = if is_new { room - after } else { h.vals.len() * 16 - after }
+        gained += if size <= left + (if is_new { gained } else { 0 }) { h.byte_room - size } else { h.bytes.len() - size }
+        if (gained + h.block_room * 16) * 8 < h.rooms() { return false }
+    }
     if count * 16 <= left {
         let new: Vec<Val> = Vec.with_capacity<Val>(count)
         for w in 0..vals.bits.len() {

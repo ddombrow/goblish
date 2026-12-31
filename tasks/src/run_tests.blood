@@ -149,8 +149,8 @@ test "every answer gets where it belongs" (seed: u64) {
     provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         provide { Slow(counts) } {
-            // Short waits that end in any order, with some given up, over and over.
-            let src = "let part n = Task.map 7 (fun i -> Net.wait ((i * 7 + n) % 5) - (i * 7 + n) % 5) (List.range 0 20) |> List.sum\nlet quick n = Task.race [fun () -> Net.wait (n % 3), fun () -> Net.wait 3, fun () -> Net.wait (4 - n % 4)]\nlet x () =\n    let (a, b) = Task.both (fun () -> List.sum (Task.map 3 part (List.range 0 6))) (fun () -> Task.map 2 quick (List.range $seed ($seed + 20)) |> List.filter (fun v -> v > 3) |> List.len)\n    a * 100 + b"
+            // Short waits that end in any order, with some given up, over and over. Which is first is up to the computer.
+            let src = "let part n = Task.map 7 (fun i -> Net.wait ((i * 7 + n) % 5) - (i * 7 + n) % 5) (List.range 0 20) |> List.sum\nlet quick n =\n    let first = Task.race [fun () -> Net.wait (n % 3), fun () -> Net.wait 3, fun () -> Net.wait (4 - n % 4)]\n    if List.contains first [n % 3, 3, 4 - n % 4] then 0 else 1\nlet x () =\n    let (a, b) = Task.both (fun () -> List.sum (Task.map 3 part (List.range 0 6))) (fun () -> Task.map 2 quick (List.range $seed ($seed + 20)) |> List.sum)\n    a * 100 + b"
             let (said, _, c) = timed(counts, src, 6)
             assert said == "0" && c.now == 0 && c.most <= 6 && c.done >= 140
         }

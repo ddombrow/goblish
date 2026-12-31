@@ -111,7 +111,11 @@ pub fn Vm.go_on(mut vm: Vm, code: Code, ask: u64, given: Result<Value, str>) -> 
     try {
         let types = code.signatures.view_of()[f.types].view_of()
         vm.regs[f.to] = match given {
-            .Ok(v) => vm.heap.take_in(code.layouts, types[types.len() - 1], v, 0)?
+            .Ok(v) => vm.heap.take_in(code.layouts, types[types.len() - 1], v, 0) catch { f => {
+                if f.kind != .Memory { fail f.clone() }
+                vm.make_all_room(code)
+                vm.heap.take_in(code.layouts, types[types.len() - 1], v, 0)?
+            } }
             .Err(why) => fail failed(why)
         }
         vm.play(code, 0, true)?
@@ -304,21 +308,22 @@ priv fn Vm.native(mut vm: Vm, code: Code, id: u32, to: u64, first: u64, n: u64) 
         }
         .Host(types) => {
             let before = vm.heap.given
-            let v = try {
+            let given = try {
                 let args: Vec<Value> = []
                 for i in 0..n { args.push(vm.heap.give_out(code.layouts, code.signatures[types][i], vm.regs[first + i], 0)?) }
-                match heme.Natives.call(code.names[types], args.view_of()) {
-                    .Ok(v) => vm.heap.take_in(code.layouts, code.signatures[types][n], v, 0)?
-                    .Err(why) => fail failed(why)
-                }
+                heme.Natives.call(code.names[types], args.view_of())
             } catch {
                 f => {
                     vm.heap.take_back(before)
                     fail f.clone()
                 }
             }
+            // The arguments are gone by now, so what it gave can have their room.
             vm.heap.take_back(before)
-            v
+            match given {
+                .Ok(v) => vm.heap.take_in(code.layouts, code.signatures[types][n], v, 0)?
+                .Err(why) => fail failed(why)
+            }
         }
         .Effect(types) => {
             let before = vm.heap.given
