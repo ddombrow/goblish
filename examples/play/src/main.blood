@@ -1,0 +1,4 @@
+/// Games in a window that are scripts. The window isn't there yet: so far only the tests play.
+namespace play
+
+pub fn main() -> u8 { 0 }

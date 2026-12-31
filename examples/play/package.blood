@@ -1,0 +1,13 @@
+/// Games in a window that are scripts. The program knows none of them.
+Package {
+    name: "play"
+    src: "src"
+    deps: [
+        Dep { name: "heme", source: .Path { path: "heme" } }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    entry: "play.main"
+    // For the window.
+    ffi: Ffi {}
+}

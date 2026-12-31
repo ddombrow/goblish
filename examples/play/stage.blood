@@ -1,0 +1,5 @@
+/// The `workspace.blood` that the script `blood` makes for this example.
+Workspace {
+    members: [".", "heme"]
+    toolchain: "0.0.28"
+}

@@ -1,0 +1,109 @@
+namespace play
+
+/// Moves a square with the time and the arrows. The other keys do what a script shouldn't.
+priv const SMALL: str = """
+let rec forever n = forever (n + 1)
+let zero = 0.0
+let on_key (key: Play.Key) (x, odd) = match key.name with
+    | "left" -> (x - (if key.is_repeat then 1 else 10), odd)
+    | "f" -> failwith "no f"
+    | "l" -> (forever 0, odd)
+    | "m" -> (List.len (List.range 0 100000000), odd)
+    | "v" -> (x, 1)
+    | "o" -> (x, 2)
+    | _ -> (x, 0)
+let red = Play.Rgb (300, -5, 7)
+let view (x, odd) =
+    if odd = 1 then failwith "no view"
+    else if odd = 2 then [Play.Rect (zero / zero, 0.0, 1.0, 1.0, red), Play.Rect (0.0, 0.0, 1.0 / zero, 1.0, red), Play.Text (1.0, zero / zero, 1.0, red, "a"), Play.Text (1.0, -1e300, 1.0, red, "é")]
+    else [Play.Rect (Int.to_float x, 0.0, 5.0, 6.0, red)]
+let game seed = Play.game { title = "Small", size = (30, 0), start = (seed, 0), update = fun ms (x, odd) -> (x + ms, odd), on_key = on_key, view = view }
+"""
+
+priv struct Bad { why: str }
+
+priv fn small(src: str) -> Game needs { std.sys.Fs, heme.Natives } fails { Bad, std.sys.IoError, std.Malformed } {
+    let host = match new_host(std.sys.Fs.read_text("play.heme")?) { .Ok(h) => h.clone(), .Err(why) => fail Bad { why: why.clone() } }
+    match Game.open(host, "small.heme", src, 100) { .Ok(g) => move g, .Err(why) => fail Bad { why: why.clone() } }
+}
+
+priv fn at(x: f64) -> Vec<Shape> { [.Rect { x, y: 0.0, w: 5.0, h: 6.0, color: Color { r: 255, g: 0, b: 7 } }] }
+
+test "time and keys" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let g = small(SMALL)?
+        assert g.title == "Small" && g.w == 30.0 && g.h == 1.0 && g.shapes == at(100.0)
+        g.update(16)
+        g.key("left", false)
+        g.key("left", true)
+        assert g.shapes == at(100.0)
+        g.look()
+        assert g.shapes == at(105.0) && g.trouble == ""
+        // Time never goes back, and never far at once.
+        for ms in [-5i64, 0, 100000, std.i64.MAX] { g.update(ms) }
+        g.look()
+        assert g.shapes == at(305.0)
+    }
+}
+
+test "a script that fails loses only that event" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let g = small(SMALL)?
+        for (key, want) in [("f", "no f"), ("l", "too long"), ("m", "memory")] {
+            g.key(key, false)
+            g.look()
+            assert g.trouble.starts_with("line ") && g.trouble.contains(want) && g.shapes == at(100.0)
+        }
+        // It's said for a while, even though all goes well after that.
+        g.update(1)
+        assert g.trouble.contains("memory")
+        g.update(6000)
+        g.look()
+        assert g.trouble == "" && g.shapes == at(201.0)
+        // The state is there even if it can't be shown.
+        g.key("v", false)
+        g.update(10)
+        g.look()
+        assert g.trouble.contains("no view") && g.shapes == at(201.0)
+        g.key("x", false)
+        g.look()
+        assert g.shapes == at(211.0)
+        // What's nowhere is left out.
+        g.key("o", false)
+        g.look()
+        assert g.shapes == [.Text { x: 1.0, y: -1e300, size: 1.0, color: Color { r: 255, g: 0, b: 7 }, text: "é" }]
+    }
+}
+
+test "a script that can't be started" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let host = match new_host(std.sys.Fs.read_text("play.heme")?) { .Ok(h) => h.clone(), .Err(why) => fail Bad { why: why.clone() } }
+        for (src, want) in [
+            ("let x = 1", "game")
+            ("let game seed = seed + 1", "Game")
+            ("let game (seed: Int) = (failwith \"not now\" : Play.Game)", "not now")
+            ("let rec f n = f (n + 1)\nlet game (seed: Int) = (f 0 : Play.Game)", "too long")
+        ] {
+            let why = match Game.open(host, "a.heme", src, 1) { .Ok(_) => "started", .Err(why) => why.clone() }
+            if !why.contains(want) || !why.starts_with("a.heme") { assert why == want }
+        }
+    }
+}
+
+test "blocks, from the first picture to the end" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let g = small(std.sys.Fs.read_text("blocks.heme")?)?
+        assert g.title == "Blocks" && g.w == 400.0 && g.h == 520.0
+        let first = g.shapes.len()
+        for i in 0..40u64 {
+            g.key("space", false)
+            g.look()
+            assert g.trouble == "" && (i > 0 || g.shapes.len() > first)
+            for s in g.shapes { if s is .Rect { x, y, w, h, .. } { assert x >= 0.0 && y >= 0.0 && x + w <= g.w && y + h <= g.h } }
+        }
+        assert g.shapes.any(|s| s is .Text { text, .. } && text == "The end")
+        g.key("r", false)
+        g.look()
+        assert g.shapes.len() == first
+    }
+}

@@ -1,0 +1,228 @@
+/// The rules of `blocks.heme`. Its state can't be seen from outside, so what's added to the script here looks at it.
+namespace play
+
+priv const LOOK: str = """
+
+let gap = [0..199] |> List.map (fun i -> if i >= 160 && (i % 10 < 3 || i % 10 > 5) then 1 else 0)
+
+// The state after each event. `gap` makes a board where rows get full easily, `later` is level 4, `t` and a number is time, `+` and a key is a held one, and anything else is a key.
+let after state event =
+    if event = "gap" then next_piece { state with board = gap }
+    else if event = "later" then { state with rows = 30 }
+    else if Str.starts_with "t" event then update (Str.drop 1 event |> Int.parse |> Option.default 0) state
+    else if Str.starts_with "+" event then on_key { name = Str.drop 1 event, is_repeat = true } state
+    else on_key { name = event, is_repeat = false } state
+
+let told state = (state.board, places state.piece, state.piece.kind, state.bag, state.rows, state.points, match state.mode with Playing -> "playing" | Paused -> "paused" | Over -> "over")
+
+let run (seed: Int) (events: List<Str>) = List.scan after (begin seed) events |> List.map told
+
+// From a board of rows from the bottom, `#` for what's there, and a piece.
+let from (rows: List<Str>) (kind: Int) (x: Int) (events: List<Str>) =
+    let filled = Str.concat rows |> Str.bytes |> Bytes.to_list |> List.map (fun b -> if b = '#' then 1 else 0)
+    let state = begin 1
+    let state = { state with board = List.repeat (width * height - List.len filled) 0 @ filled, piece = { (new_piece kind) with x = x } }
+    List.fold after state events |> told
+"""
+
+@derive(Eq, Show)
+priv struct Told { board: Vec<i64>, piece: Vec<(i64, i64)>, kind: i64, bag: Vec<i64>, rows: i64, points: i64, mode: str }
+
+priv fn ints(v: heme.Value) -> Vec<i64> {
+    let out: Vec<i64> = []
+    if v is .List(all) { for x in all { out.push(x.int() ?? -99) } }
+    out
+}
+
+priv fn told(v: heme.Value) -> Told {
+    let t = Told { board: [], piece: [], kind: 0, bag: [], rows: 0, points: 0, mode: "" }
+    let .Tuple(p) = v else { return t }
+    if p[1] is .List(cells) { for c in cells { if c is .Tuple(at) { t.piece.push((at[0].int() ?? -99, at[1].int() ?? -99)) } } }
+    t.board = ints(p[0])
+    t.kind = p[2].int() ?? 0
+    t.bag = ints(p[3])
+    t.rows = p[4].int() ?? -1
+    t.points = p[5].int() ?? -1
+    t.mode = p[6].text() ?? ""
+    t
+}
+
+priv struct Wrong { why: str }
+
+priv fn rules() -> heme.Program needs { std.sys.Fs } fails { Wrong, std.sys.IoError, std.Malformed } {
+    let host = heme.Host.new()
+    for d in host.module("Play", std.sys.Fs.read_text("play.heme")?) { fail Wrong { why: d.message.clone() } }
+    let src = "${std.sys.Fs.read_text("blocks.heme")?}$LOOK"
+    match host.compile(src) { .Ok(p) => p.clone(), .Err(problems) => {
+        fail Wrong { why: problems[0].render("blocks.heme", src) }
+    } }
+}
+
+priv const PLENTY: heme.Limits = heme.Limits { max_steps: 2000000000, max_bytes: 1000000000 }
+
+priv fn texts(all: [str]) -> heme.Value {
+    let out: Vec<heme.Value> = []
+    for x in all { out.push(.Str(x.clone())) }
+    .List(move out)
+}
+
+priv fn run(p: heme.Program, seed: i64, events: [str]) -> Vec<Told> needs { heme.Natives } fails { heme.RunError } {
+    let out: Vec<Told> = []
+    if p.call("run", [.Int(seed), texts(events)], PLENTY)? is .List(all) { for x in all { out.push(told(x)) } }
+    out
+}
+
+priv fn from(p: heme.Program, rows: [str], kind: i64, x: i64, events: [str]) -> Told needs { heme.Natives } fails { heme.RunError } {
+    told(p.call("from", [texts(rows), .Int(kind), .Int(x), texts(events)], PLENTY)?)
+}
+
+priv fn filled(board: [i64]) -> i64 {
+    let n = 0
+    for k in board { if k != 0 { n += 1 } }
+    n
+}
+
+/// Checks random games, and gives how many ended, how many rows were full and how many pieces landed.
+priv fn play(start: u64, games: u64) -> (u64, i64, u64) needs { std.sys.Fs, heme.Natives } fails { Wrong, heme.RunError, std.sys.IoError, std.Malformed } {
+    let p = rules()?
+    let keys: Vec<str> = ["left", "left", "right", "right", "up", "z", "down", "down", "space", "+left", "+right", "+down", "+space", "+up", "p", "x", "t16", "t100", "t100", "t100"]
+    let seed = start
+    let (over, rows, landings) = (0u64, 0i64, 0u64)
+    for game in 0..games {
+        let events: Vec<str> = []
+        for _i in 0..400u64 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            events.push(if game % 2 == 1 && (seed >> 40) % 30 == 0 { "gap" } else { keys[(seed >> 33) % keys.len()].clone() })
+        }
+        let all = run(p, (seed >> 20).to_i64(), events)?
+        assert all.len() == events.len() + 1
+        for i in 0..all.len() {
+            let t = all[i].clone()
+            assert t.board.len() == 200 && t.piece.len() == 4 && t.bag.len() >= 1
+            for k in t.board { assert k >= 0 && k <= 7 }
+            // Full rows are gone at once.
+            for y in 0..20u64 { assert filled(t.board.view_of()[y * 10..y * 10 + 10]) < 10 }
+            if t.mode != "over" { for (x, y) in t.piece { assert x >= 0 && x < 10 && y < 20 && (y < 0 || t.board[(y * 10 + x).to_u64()] == 0) } }
+            if i == 0 || events[i - 1] == "gap" { continue }
+            let b = all[i - 1].clone()
+            assert t.rows >= b.rows && t.points >= b.points
+            let more = filled(t.board) - filled(b.board) + 10 * (t.rows - b.rows)
+            // A piece lands with four cells, or fewer if it ends above the board, which is the end.
+            assert more == 0 || more == 4 || (more > 0 && more < 4 && t.mode == "over")
+            if more != 0 { landings += 1 }
+            if events[i - 1] == "+space" || b.mode == "over" || (b.mode == "paused" && events[i - 1] != "p") { assert t == b }
+        }
+        let last = all[all.len() - 1].clone()
+        if last.mode == "over" { over += 1 }
+        rows += last.rows
+        if game < 10 { assert run(p, (seed >> 20).to_i64(), events)? == all }
+    }
+    (over, rows, landings)
+}
+
+/// Enough has to happen, or this checks nothing.
+priv fn random_games(start: u64) needs { std.sys.Fs, heme.Natives } fails { Wrong, heme.RunError, std.sys.IoError, std.Malformed } {
+    let (over, rows, landings) = play(start, 100)?
+    assert over > 3
+    assert rows > 30
+    assert landings > 800
+}
+
+test "random games, first part" { provide { std.sys.SystemFs, heme.Natives.None } { random_games(1)? } }
+test "random games, second part" { provide { std.sys.SystemFs, heme.Natives.None } { random_games(20261231)? } }
+test "random games, third part" { provide { std.sys.SystemFs, heme.Natives.None } { random_games(777)? } }
+
+test "every seven pieces are all of the kinds" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let p = rules()?
+        for seed in [0i64, 1, -1, -2147483646, 77, std.i64.MAX, std.i64.MIN] {
+            let kinds: Vec<i64> = []
+            // Each new piece is where the last one's place in the bag was.
+            let t = run(p, seed, [])?[0].clone()
+            kinds.push(t.kind)
+            for k in t.bag { kinds.push(k) }
+            assert kinds.len() == 7
+            kinds.sort()
+            assert kinds == [1, 2, 3, 4, 5, 6, 7]
+            // Each `gap` takes the next piece.
+            let more: Vec<str> = []
+            for _i in 0..27u64 { more.push("gap") }
+            let all = run(p, seed, more)?
+            let orders: Vec<Vec<i64>> = []
+            for bag in 0..4u64 {
+                let kinds: Vec<i64> = []
+                for i in 0..7u64 { kinds.push(all[bag * 7 + i].kind) }
+                orders.push(kinds.clone())
+                kinds.sort()
+                assert kinds == [1, 2, 3, 4, 5, 6, 7]
+            }
+            assert orders[0] != orders[1] || orders[1] != orders[2]
+        }
+    }
+}
+
+test "rows, walls and the end" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let p = rules()?
+        // A standing bar in the gap at the right takes four rows, and gives 2 points for each row that it falls.
+        let four: Vec<str> = ["#########.", "#########.", "#########.", "#########."]
+        let t = from(p, four, 1, 3, ["up", "right", "right", "right", "right", "right", "right", "space"])?
+        assert t.rows == 4 && filled(t.board) == 0 && t.points == 800 + 2 * 17
+        // What's above comes down.
+        let t = from(p, ["#.........", "#########.", "##.......#"], 1, 3, ["up", "right", "right", "right", "right", "right", "right", "space"])?
+        assert t.rows == 1 && filled(t.board) == 7 && filled(t.board.view_of()[190..200]) == 3 && filled(t.board.view_of()[180..190]) == 2
+        // More points and less time at a higher level.
+        let t = from(p, four, 1, 3, ["later", "up", "right", "right", "right", "right", "right", "right", "space"])?
+        assert t.rows == 34 && t.points == 800 * 4 + 2 * 17
+        let events: Vec<str> = ["later", "t100", "t100", "t100", "t100"]
+        let before = from(p, [], 2, 4, events)?
+        events.push("t100")
+        assert before.piece[0].1 == 0 && from(p, [], 2, 4, events)?.piece[0].1 == 1
+        // To the right, and to the left.
+        assert from(p, [], 7, 3, ["up"])?.piece == [(5, 2), (4, 0), (4, 1), (4, 2)]
+        assert from(p, [], 7, 3, ["z"])?.piece == [(3, 0), (4, 2), (4, 1), (4, 0)]
+        // A standing bar at a wall has to go aside to lie down, on both sides and either way.
+        for side in ["left", "right"] {
+            for way in ["up", "z"] {
+                let events: Vec<str> = ["t16", way.clone()]
+                for _i in 0..9u64 { events.push(side.clone()) }
+                let standing = from(p, [], 1, 3, events)?
+                events.push(way.clone())
+                let t = from(p, [], 1, 3, events)?
+                assert standing.piece[0].0 == (if side == "left" { 0 } else { 9 }) && standing.piece[0].0 == standing.piece[3].0 && t.piece[0].1 == t.piece[3].1
+            }
+        }
+        // Where there's no room at all, it doesn't turn.
+        let shaft: Vec<str> = []
+        for i in 0..19u64 { shaft.push(if i % 2 == 0 { "####.#####" } else { "#.########" }) }
+        let t = from(p, shaft, 1, 3, ["up"])?
+        assert t.piece[0].1 == t.piece[3].1
+        // Four turns either way are none.
+        for kind in 1..8i64 {
+            for way in ["up", "z"] {
+                let turned = from(p, [], kind, 3, [way.clone(), way.clone(), way.clone(), way.clone()])?
+                assert turned.piece == from(p, [], kind, 3, [])?.piece
+            }
+        }
+        // The board is full up to the top.
+        let tower: Vec<str> = []
+        for _i in 0..18u64 { tower.push("...####...") }
+        let t = from(p, tower, 2, 4, ["space"])?
+        assert t.mode == "over" && from(p, tower, 2, 4, ["space", "left", "t100", "p", "r"])?.mode == "playing"
+    }
+}
+
+test "time" {
+    provide { std.sys.SystemFs, heme.Natives.None } {
+        let p = rules()?
+        let events: Vec<str> = []
+        for _i in 0..80u64 { events.push("t100") }
+        let all = run(p, 5, events)?
+        // One row each 800 ms.
+        for i in 0..81u64 { assert all[i].piece[0].1 - all[0].piece[0].1 == (i / 8).to_i64() }
+        // Waiting stands still.
+        let events: Vec<str> = ["p"]
+        for _i in 0..80u64 { events.push("t100") }
+        assert run(p, 5, events)?[80].piece == all[0].piece
+    }
+}

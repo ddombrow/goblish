@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs the project's Blood compiler for this example: `./blood test`, `./blood build`, and so on.
+#
+# The example needs Blood's `ui` package, which is downloaded the first time, so it isn't part of Heme's own workspace.
+# This makes one in `.blood/stage`, as a project of its own would be: the example, with a copy of Heme in `heme`.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+stage="$here/.blood/stage"
+rm -rf "${stage:?}/src" "${stage:?}/heme" "${stage:?}"/*.heme
+mkdir -p "$stage/heme"
+cp -R "$root/heme/src" "$root/heme/package.blood" "$stage/heme/"
+cp -R "$here/src" "$here/package.blood" "$here"/*.heme "$stage/"
+cp "$here/stage.blood" "$stage/workspace.blood"
+cd "$stage"
+if [ -e "$here/package.lock" ]; then
+    cp "$here/package.lock" .
+    # Downloads what's in there, unless it's there already.
+    "$root/blood" pkg fetch >/dev/null
+else
+    "$root/blood" pkg lock
+    cp package.lock "$here/"
+fi
+exec "$root/blood" "$@"

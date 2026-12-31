@@ -1,0 +1,196 @@
+// Falling blocks. Full rows go away, and it gets faster every ten rows.
+//
+//     left right   move          down    fall faster     p   pause
+//     up z         turn          space   fall at once    r   start again
+
+let width = 10
+let height = 20
+
+// A piece in a square of `side` cells, in which it turns. `kind` is from 1 to 7.
+type Piece = { kind: Int, side: Int, cells: List<Int * Int>, x: Int, y: Int }
+
+type Mode = Playing | Paused | Over
+
+// `board` has the kinds of what has landed, row by row, and 0 where there's nothing. `bag` has the kinds that come next.
+type State = {
+    board: List<Int>,
+    piece: Piece,
+    bag: List<Int>,
+    seed: Int,
+    rows: Int,
+    points: Int,
+    wait: Int,
+    mode: Mode
+}
+
+// Pieces ---------------------------------------------------------------------------------------------------------------
+
+let new_piece kind =
+    let (side, cells) = match kind with
+        | 1 -> (4, [(0, 1), (1, 1), (2, 1), (3, 1)])
+        | 2 -> (2, [(0, 0), (1, 0), (0, 1), (1, 1)])
+        | 3 -> (3, [(1, 0), (0, 1), (1, 1), (2, 1)])
+        | 4 -> (3, [(1, 0), (2, 0), (0, 1), (1, 1)])
+        | 5 -> (3, [(0, 0), (1, 0), (1, 1), (2, 1)])
+        | 6 -> (3, [(0, 0), (0, 1), (1, 1), (2, 1)])
+        | _ -> (3, [(2, 0), (0, 1), (1, 1), (2, 1)])
+    { kind = kind, side = side, cells = cells, x = (width - side) / 2, y = if kind = 1 then -1 else 0 }
+
+// The cells of the board that it's on.
+let places piece = piece.cells |> List.map (fun (x, y) -> (piece.x + x, piece.y + y))
+
+// Above the board there's room too.
+let fits board piece =
+    places piece |> List.all (fun (x, y) ->
+        x >= 0 && x < width && y < height && (y < 0 || List.get (y * width + x) board = Some 0))
+
+let move dx dy piece = { piece with x = piece.x + dx, y = piece.y + dy }
+
+let turned is_right piece =
+    let last = piece.side - 1
+    { piece with cells = piece.cells |> List.map (fun (x, y) -> if is_right then (last - y, x) else (y, last - x)) }
+
+// At a wall or next to something it goes aside, if that helps.
+let turn is_right board piece =
+    [0, 1, -1, 2, -2]
+    |> List.map (fun dx -> piece |> turned is_right |> move dx 0)
+    |> List.find (fits board)
+    |> Option.default piece
+
+let rec lowest board piece =
+    let below = move 0 1 piece
+    if fits board below then lowest board below else piece
+
+// The game -------------------------------------------------------------------------------------------------------------
+
+let level state = state.rows / 10
+
+// How many milliseconds a piece stays in a row.
+let pace state = [800, 700, 600, 500, 400, 320, 250, 200, 160, 130] |> List.get (level state) |> Option.default 100
+
+// All seven kinds come once before any comes again. There's always at least one in the bag, to show it.
+let next_piece state =
+    let (bag, seed) = if List.len state.bag > 1 then (state.bag, state.seed) else
+        let (more, seed) = Play.shuffle [1..7] state.seed
+        (state.bag @ more, seed)
+    let piece = new_piece (List.first bag |> Option.default 1)
+    { state with piece = piece, bag = List.drop 1 bag, seed = seed, wait = 0, mode = if fits state.board piece then Playing else Over }
+
+let begin seed =
+    let (bag, seed) = Play.shuffle [1..7] seed
+    next_piece {
+        board = List.repeat (width * height) 0,
+        piece = new_piece 1,
+        bag = bag,
+        seed = seed,
+        rows = 0,
+        points = 0,
+        wait = 0,
+        mode = Playing
+    }
+
+let without_full_rows board =
+    let left = board |> List.chunk width |> List.filter (List.contains 0)
+    let gone = height - List.len left
+    (List.repeat (gone * width) 0 @ List.concat left, gone)
+
+let land state =
+    let mut board = state.board
+    for (x, y) in places state.piece do
+        if y >= 0 then board <- List.set (y * width + x) state.piece.kind board
+    let (left, gone) = without_full_rows board
+    let points = [0, 100, 300, 500, 800] |> List.get gone |> Option.default 0
+    let after = { state with board = left, rows = state.rows + gone, points = state.points + points * (level state + 1) }
+    if places state.piece |> List.any (fun (_, y) -> y < 0) then { after with mode = Over } else next_piece after
+
+let fall state =
+    let below = move 0 1 state.piece
+    if fits state.board below then { state with piece = below } else land state
+
+let update ms state =
+    let wait = state.wait + ms
+    if state.mode <> Playing then state
+    else if wait < pace state then { state with wait = wait }
+    else fall { state with wait = wait - pace state }
+
+let try_piece state piece = if fits state.board piece then { state with piece = piece } else state
+
+let on_key (key: Play.Key) state =
+    match (state.mode, key.name) with
+    | (_, "r") -> if key.is_repeat then state else begin state.seed
+    | (Paused, "p") -> if key.is_repeat then state else { state with mode = Playing }
+    | (Playing, name) ->
+        match name with
+        | "left" -> try_piece state (move -1 0 state.piece)
+        | "right" -> try_piece state (move 1 0 state.piece)
+        | "up" -> { state with piece = turn true state.board state.piece }
+        | "z" -> { state with piece = turn false state.board state.piece }
+        | "down" ->
+            let below = move 0 1 state.piece
+            if fits state.board below then { state with piece = below, wait = 0, points = state.points + 1 } else state
+        | "space" when not key.is_repeat ->
+            let low = lowest state.board state.piece
+            land { state with piece = low, points = state.points + 2 * (low.y - state.piece.y) }
+        | "p" when not key.is_repeat -> { state with mode = Paused }
+        | _ -> state
+    | _ -> state
+
+// What it looks like ---------------------------------------------------------------------------------------------------
+
+let cell = 24
+let left = 20
+let top = 20
+
+let black = Play.Rgb (18, 18, 24)
+let dark = Play.Rgb (30, 30, 40)
+let grey = Play.Rgb (150, 150, 165)
+let white = Play.Rgb (240, 240, 245)
+
+let color kind = match kind with
+    | 1 -> Play.Rgb (80, 200, 220)
+    | 2 -> Play.Rgb (235, 200, 70)
+    | 3 -> Play.Rgb (170, 100, 220)
+    | 4 -> Play.Rgb (100, 200, 100)
+    | 5 -> Play.Rgb (225, 85, 85)
+    | 6 -> Play.Rgb (80, 120, 225)
+    | _ -> Play.Rgb (235, 145, 60)
+
+let rect x y w h color = Play.Rect (Int.to_float x, Int.to_float y, Int.to_float w, Int.to_float h, color)
+let text x y size color what = Play.Text (Int.to_float x, Int.to_float y, Int.to_float size, color, what)
+
+// With a small gap to the next one.
+let square color (x, y) = rect (left + x * cell + 1) (top + y * cell + 1) (cell - 2) (cell - 2) color
+
+let is_seen (_, y) = y >= 0
+
+let view state =
+    let landed = state.board |> List.mapi (fun i kind -> (kind, (i % width, i / width))) |> List.filter (fun (kind, _) -> kind > 0)
+    let side = left + width * cell + 24
+    let next = List.first state.bag |> Option.default 1 |> new_piece
+    let say what more = [
+        rect left (top + 200) (width * cell) 80 black,
+        text (left + 16) (top + 212) 24 white what,
+        text (left + 16) (top + 246) 14 grey more
+    ]
+    List.concat [
+        [rect 0 0 400 520 black, rect left top (width * cell) (height * cell) dark],
+        landed |> List.map (fun (kind, at) -> square (color kind) at),
+        (if state.mode = Playing then lowest state.board state.piece |> places |> List.filter is_seen |> List.map (square (Play.Rgb (55, 55, 70))) else []),
+        places state.piece |> List.filter is_seen |> List.map (square (color state.piece.kind)),
+        [
+            text side top 14 grey "Next",
+            text side (top + 130) 14 grey "Points",
+            text side (top + 150) 20 white $"{state.points}",
+            text side (top + 190) 14 grey "Rows",
+            text side (top + 210) 20 white $"{state.rows}",
+            text side (top + 250) 14 grey "Level",
+            text side (top + 270) 20 white $"{level state + 1}"
+        ],
+        next.cells |> List.map (fun (x, y) -> rect (side + x * 20) (top + 28 + y * 20) 18 18 (color next.kind)),
+        (match state.mode with
+            | Playing -> []
+            | Paused -> say "Paused" "p goes on"
+            | Over -> say "The end" "r starts again")
+    ]
+
+let game seed = Play.game { title = "Blocks", size = (400, 520), start = begin seed, update = update, on_key = on_key, view = view }

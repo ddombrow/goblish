@@ -11,3 +11,4 @@ cd "$(dirname "$0")/.."
 (cd examples/panel && ./blood lint && ./blood test -k panel.)
 (cd examples/store && ./blood lint && ./blood test -k store.)
 (cd examples/migrate && ./blood lint && ./blood test -k migrate.)
+(cd examples/play && ./blood test -k play.)
