@@ -234,3 +234,81 @@ test "a host as text" {
         if at != line { assert "$src: $at" == "$line" }
     }
 }
+
+/// A folder whose scripts get a `State` from the host, without saying so.
+priv fn with_state(src: str) -> Folder {
+    let host = Host.new()
+    assert host.module("Game", "type State = { rows: Int, left: Int }\ntype Other = { rows: Int }\n// Not the field.\nlet left s = s.left\nlet (wide, (high: Int)) = (1, 2)").len() == 0
+    host.expect("tick", "Game.State -> Game.State") ?? ()
+    let f = Folder.new(host, host.outline())
+    f.set("main.heme", src)
+    f
+}
+
+priv fn names_at(src: str) -> str {
+    let (text, at) = marked(src)
+    let f = with_state(text)
+    let all: Vec<str> = []
+    for o in f.complete("main.heme", at) { all.push(o.name.clone()) }
+    std.text.join(all, " ")
+}
+
+test "what the host wants says what parameters are" {
+    assert names_at("let tick s = s.^") == "rows left"
+    assert names_at("let tick s =\n    let n = s.^\n    s\nlet other = (") == "rows left"
+    let (text, at) = marked("let tick s^ = { s with rows = s.rows + 1 }\nlet other = (")
+    let f = with_state(text)
+    assert f.hover("main.heme", at) is .Some(h) && h.text == "s : State"
+    // One that others import needn't be what the host wants.
+    f.set("other.heme", "import Main\nlet tick s = s")
+    f.set("main.heme", "let tick n = n + 1")
+    assert f.hover("main.heme", 4) is .Some(h) && h.text == "tick : Int -> Int"
+}
+
+test "a name in another file isn't taken for its neighbour" {
+    let f = a_folder([("points.heme", "let a = 1\nlet b = 2\ntype S = Dot | Ring"), ("main.heme", "import Points\nlet x = Points.a + Points.b\nlet y = match Points.Dot with Dot -> 1 | Ring -> 2")])
+    assert f.rename("points.heme", 4, "b") is .Err(_)
+    assert f.rename("points.heme", 4, "c") is .Ok(_)
+    assert f.rename("points.heme", f.text("points.heme").find("Dot") ?? 0, "Ring") is .Err(_)
+    // Only the name itself.
+    for new in [" c", "c ", "c // d", "c\n", "", "// c"] { if f.rename("points.heme", 4, new) is .Ok(_) { assert new == "refused" } }
+}
+
+test "what's in a host's module is found by what it is" {
+    let src = "let tick (s: Game.State) =\n    let n = Game.left s + s.left + Game.wide + Game.high\n    s"
+    let f = with_state(src)
+    let found: Vec<str> = []
+    for (what, skip) in [("Game.left", 5u64), ("s.left", 2), ("Game.wide", 5), ("Game.high", 5)] {
+        let .Some(s) = f.definition("main.heme", (src.find(what) ?? 0) + skip) else { found.push("nothing"); continue }
+        let line = f.api[line_start(f.api, s.span.from.to_u64())..s.span.from.to_u64()].trim().clone()
+        found.push("$line|${f.api[s.span.from.to_u64()..s.span.to.to_u64()]}")
+    }
+    assert std.text.join(found, "\n") == "let|left\ntype State = { rows: Int,|left\nlet (|wide\nlet (wide, (|high"
+    assert f.hover("main.heme", (src.find("Game.left") ?? 0) + 6) is .Some(h) && h.notes == "Not the field."
+    assert f.hover("main.heme", (src.find("s.left") ?? 0) + 3) is .Some(h) && h.notes == ""
+}
+
+test "both ends of a short field are the same thing" {
+    let src = "type P = { x: Int, y: Int }\nlet f { x, y } = x + y"
+    let f = a_folder([("main.heme", src.clone())])
+    let at = src.find("x, y }") ?? 0
+    assert spots(f.uses("main.heme", at)) == spots(f.uses("main.heme", at + 1))
+}
+
+test "what else can still be open" {
+    for src in ["let f xx = if xx = 1 then 1 elif ^", "let f xx = if xx = 1 then 1 elif xx = ^", "let f xx = $\"\"\"a \" {^", "let f xx = $\"\"\"a {xx} {xx + ^", "let f xx =\n    let y = $\"\"\"a\n{^\nlet g = 1"] { if offered(src, "xx") != "xx" { assert src == "" } }
+    let f = a_folder([("main.heme", "let a = 1\nlet f x =")])
+    for s in f.symbols("main.heme") { assert s.all.0 <= s.span.from.to_u64() && s.all.1 >= s.span.to.to_u64() }
+}
+
+test "a case that's called has its notes too" {
+    let look = "type Look =\n    | Plain\n    // From 1 up.\n    | Loud of Int"
+    let host = Host.new()
+    assert host.module("Ui", look).len() == 0
+    let f = Folder.new(host, host.outline())
+    f.set("shapes.heme", "type Shape =\n    // How wide.\n    | Ring of Int")
+    f.set("main.heme", "import Shapes\nlet a = Ui.Loud 1\nlet b = Shapes.Ring 2")
+    let src = f.text("main.heme")
+    assert f.calling("main.heme", src.find("1\n") ?? 0) is .Some(c) && c.name == "Ui.Loud" && c.notes == "From 1 up."
+    assert f.calling("main.heme", src.len()) is .Some(c) && c.name == "Shapes.Ring" && c.notes == "How wide."
+}

@@ -194,3 +194,11 @@ test "heme.api says what scripts are checked with" {
         assert checked(["a/b/bad.heme"]) == (true, "")
     }
 }
+
+test "looking for heme.api ends at the top" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.resolve("../../../../../../../../../../../../../../../../../../../../")? == "/"
+        assert std.sys.Fs.resolve(".")? != "/"
+        assert api_for("/") is .None && api_for("cli/") is .None && api_for("") is .None
+    }
+}

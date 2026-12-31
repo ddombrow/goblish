@@ -34,6 +34,8 @@ pub struct Checked {
     pub own: u32 = 0
     /// For `HERE`: the binders that are in reach there, or the type of what's before its dot.
     pub in_reach: Option<Vec<u32>> = .None
+    /// How much is wrong apart from what doesn't parse, for `look`.
+    pub mismatches: u64 = 0
     pub before_dot: Option<u32> = .None
 }
 
@@ -151,6 +153,7 @@ priv fn check_as(env: Env, src: str, module: str, wanted: [(str, u32)], is_looki
         }
     }
     c.out.env.own = NONE
+    c.out.mismatches = c.out.problems.len()
     if is_looking && parsed.problems.len() > 0 { c.out.problems = parsed.problems.clone() }
     c.out.problems.sort_by { a, b => a.span.from.cmp(b.span.from) }
     c.out.clone()

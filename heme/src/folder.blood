@@ -105,12 +105,14 @@ priv fn Folder.is_imported(f: Folder, name: str) -> bool {
     false
 }
 
+/// The host for a file. What's expected of a script isn't of one that others import, or that the host makes a module of.
+priv fn Folder.host_of(f: Folder, name: str) -> Host { if f.is_imported(name) || f.host.has_module(module_of(name)) { f.lenient.clone() } else { f.host.clone() } }
+
 /// Everything that's wrong with a file.
 pub fn Folder.problems(mut f: Folder, name: str) -> Vec<Note> {
     let i = f.place_of(name) ?? return []
     let src = f.files[i].1.clone()
-    // Nor does one that the host makes a module of.
-    let host = if f.is_imported(name) || f.host.has_module(module_of(name)) { f.lenient.clone() } else { f.host.clone() }
+    let host = f.host_of(name)
     let files = f.modules()
     let out: Vec<Note> = []
     let .Err(all) = host.compile_all(files.view_of(), src) else { return [] }
@@ -129,7 +131,7 @@ pub fn Folder.problems(mut f: Folder, name: str) -> Vec<Note> {
 priv fn Folder.known(mut f: Folder, i: u64) -> Known {
     if f.looks[i] is .Some(one) { return one.clone() }
     let files = f.modules()
-    let look = f.host.look(files.view_of(), f.files[i].1)
+    let look = f.host_of(f.files[i].0).look(files.view_of(), f.files[i].1)
     let (marks, env) = look.marks(look.files.len() - 1)
     let out = Known { main: look.main().checked, marks: move marks, env: move env }
     f.looks[i] = .Some(out.clone())
@@ -150,11 +152,11 @@ pub fn Folder.definition(mut f: Folder, name: str, at: u64) -> Option<Spot> {
     let own = f.text(file)
     if own != "" && f.host.module_text(module) == own.trim_end() {
         if m.kind is .Module { return .Some(Spot { file, span: heme.syntax.Span { from: 0, to: 0, line: 1, col: 1 } }) }
-        if defined_in(heme.syntax.parse(own).script, m.name) is .Some(span) { return .Some(Spot { file, span }) }
+        if defined_in(heme.syntax.parse(own).script, m.name, m.kind) is .Some(span) { return .Some(Spot { file, span }) }
     }
     match m.kind {
-        .Module => if outline_place(f.api, m.name, "") is .Some(span) { .Some(Spot { file: API, span }) } else { .None }
-        _ => if outline_place(f.api, m.module, m.name) is .Some(span) { .Some(Spot { file: API, span }) } else { .None }
+        .Module => if outline_place(f.api, m.name, "", .Module) is .Some(span) { .Some(Spot { file: API, span }) } else { .None }
+        _ => if outline_place(f.api, m.module, m.name, m.kind) is .Some(span) { .Some(Spot { file: API, span }) } else { .None }
     }
 }
 
@@ -195,7 +197,7 @@ pub fn Folder.rename(mut f: Folder, name: str, at: u64, new: str) -> Result<Vec<
     if m.kind is .Module { return .Err("a module is called like its file: rename that") }
     let lexed = heme.syntax.lex(new)
     let is_upper = m.kind is .Type | .Case
-    let is_name = lexed.problems.len() == 0 && lexed.tokens.len() == 2 && (if is_upper { lexed.tokens[0].kind is .Upper(_) } else { lexed.tokens[0].kind is .Lower(_) })
+    let is_name = lexed.problems.len() == 0 && lexed.tokens.len() == 2 && lexed.tokens[0].span.from == 0 && lexed.tokens[0].span.to.to_u64() == new.len() && (if is_upper { lexed.tokens[0].kind is .Upper(_) } else { lexed.tokens[0].kind is .Lower(_) })
     if !is_name { return .Err("`$new` can't be the name of a ${kind_text(m.kind)}") }
     if new == m.name { return .Ok([]) }
     let out: Vec<Change> = []
@@ -209,7 +211,7 @@ pub fn Folder.rename(mut f: Folder, name: str, at: u64, new: str) -> Result<Vec<
     // The same names in the same order, each defined by the same one as before.
     for i in 0..f.files.len() {
         let (before, after) = (f.known(i).marks, g.known(i).marks)
-        if shape_of(before) != shape_of(after) || f.problems(f.files[i].0.clone()).len() != g.problems(f.files[i].0.clone()).len() {
+        if f.shape_of(before) != g.shape_of(after) || f.problems(f.files[i].0.clone()).len() != g.problems(f.files[i].0.clone()).len() {
             return .Err("something else is called `$new` here, so this would change what `${f.files[i].0}` means")
         }
     }
@@ -231,20 +233,37 @@ pub fn changed(src: str, file: str, all: Vec<Change>) -> str {
     "$out${src[from..src.len()]}"
 }
 
-/// For each name, which one of the names here its definition is, or that it's elsewhere. Fields are counted for themselves, as a
-/// field and a new name can be one in `{ x }` before, and two after.
-priv fn shape_of(marks: Vec<Mark>) -> Vec<str> {
-    let out: Vec<str> = []
-    for is_field in [false, true] {
-        let places: Map<u32, u64> = Map.new()
-        for m in marks { if (m.kind is .Field) == is_field { places.insert(m.span.from, places.len()) } }
-        for m in marks {
-            if (m.kind is .Field) != is_field { continue }
-            let where = match m.def { .Some(d) if d.file == "" => "${places.get(d.span.from) ?? 0}", .Some(d) => d.file.clone(), .None => m.module.clone() }
-            out.push("${kind_text(m.kind)} $where")
-        }
+/// For each name, which one of the names in its file its definition is, or that it's elsewhere.
+priv fn Folder.shape_of(mut f: Folder, marks: Vec<Mark>) -> Vec<str> {
+    let places: Map<str, u64> = Map.new()
+    count_places(mut places, "", marks)
+    let seen: Vec<str> = []
+    for m in marks {
+        let .Some(d) = m.def else { continue }
+        if d.file == "" || seen.contains(d.file) { continue }
+        seen.push(d.file.clone())
+        if f.place_of(file_of(d.file)) is .Some(i) { count_places(mut places, d.file, f.known(i).marks) }
     }
-    out
+    let (names, fields): (Vec<str>, Vec<str>) = ([], [])
+    for m in marks {
+        let where = match m.def { .Some(d) => "${d.file}:${places.get(place_key(d.file, m.kind, d.span)) ?? 0}", .None => m.module.clone() }
+        let one = "${kind_text(m.kind)} $where"
+        if m.kind is .Field { fields.push(one) } else { names.push(one) }
+    }
+    for one in fields { names.push(one.clone()) }
+    names
+}
+
+priv fn place_key(file: str, kind: Kind, span: heme.syntax.Span) -> str { "$file${if kind is .Field { "." } else { ":" }}${span.from}" }
+
+/// Which one each name of a file is. Fields are counted for themselves, as a field and a new name can be one in `{ x }` before, and two
+/// after.
+priv fn count_places(mut places: Map<str, u64>, file: str, marks: Vec<Mark>) {
+    let (names, fields) = (0u64, 0u64)
+    for m in marks {
+        places.insert(place_key(file, m.kind, m.span), if m.kind is .Field { fields } else { names })
+        if m.kind is .Field { fields += 1 } else { names += 1 }
+    }
 }
 
 pub fn Folder.hover(mut f: Folder, name: str, at: u64) -> Option<Hover> {
@@ -292,7 +311,7 @@ pub fn Folder.symbols(mut f: Folder, name: str) -> Vec<Symbol> {
         match item {
             .Let { bindings, .. } => for b in bindings {
                 let span = s.pat_spans[b.pat]
-                let whole = (span.from.to_u64(), s.expr_spans[b.body].to.to_u64())
+                let whole = (span.from.to_u64(), std.num.max(span.to, s.expr_spans[b.body].to).to_u64())
                 for m in one.marks {
                     if m.span.from < span.from || !(m.kind is .Value) { continue }
                     if m.span.to > span.to { break }
@@ -331,13 +350,17 @@ priv fn word_at(src: str, at: u64) -> (u64, u64) {
 /// function is a `let`, there's something on the line after it.
 priv fn closers(src: str) -> (str, str) {
     let open: Vec<(str, u64)> = []
+    // The quotes of the texts that this is in.
+    let quotes: Vec<(str, u64)> = []
     for t in heme.syntax.lex(src).tokens {
         let at = t.span.from.to_u64()
         match t.kind {
             .Sym(.ParenL) => open.push((")", at))
             .Sym(.SquareL) => open.push(("]", at))
             .Sym(.BraceL) => open.push(("}", at))
-            .HoleStart => open.push(("}\"", at))
+            .TextStart => quotes.push((if t.span.to - t.span.from >= 4 { "\"\"\"" } else { "\"" }, at))
+            .TextEnd => quotes.truncate(std.num.max(quotes.len(), 1) - 1)
+            .HoleStart => open.push(("}${if quotes.len() > 0 { quotes[quotes.len() - 1].0.clone() } else { "" }}", at))
             .Key(.If) => open.push((" then ()", at))
             .Key(.Match) => open.push((" with _ -> ()", at))
             .Key(.While | .For) => open.push((" do ()", at))
@@ -349,13 +372,14 @@ priv fn closers(src: str) -> (str, str) {
             .Sym(.ParenR) => close_to(mut open, ")")
             .Sym(.SquareR) => close_to(mut open, "]")
             .Sym(.BraceR) => close_to(mut open, "}")
-            .HoleEnd => close_to(mut open, "}\"")
+            .HoleEnd => close_to(mut open, "}${if quotes.len() > 0 { quotes[quotes.len() - 1].0.clone() } else { "" }}")
             _ => {}
         }
     }
     let plain = ""
     let with_lines = ""
-    let lets = open_lets(src)
+    // The lines of a long text say nothing about what it's in.
+    let lets = open_lets(if quotes.len() > 0 { src[0..quotes[0].1].clone() } else { src.clone() })
     let n = 0u64
     for i in 0..open.len() {
         let (what, at) = open[open.len() - 1 - i].clone()
@@ -421,10 +445,11 @@ priv fn Folder.try_here(f: Folder, i: u64, at: u64, name: str, is_found: fn(heme
     let before = "${src[0..from]}$name"
     let files = f.modules()
     let end = next_definition(src, to)
+    let host = f.host_of(f.files[i].0)
     let (plain, with_lines) = closers(before)
     let rest = src[end..src.len()].clone()
     for text in ["$before${src[to..src.len()]}", "$before$plain$rest", "$before$with_lines$rest"] {
-        let k = f.host.look(files.view_of(), text).main().checked
+        let k = host.look(files.view_of(), text).main().checked
         if is_found(k) { return .Some(k.clone()) }
     }
     .None
@@ -605,7 +630,8 @@ pub fn Folder.calling(mut f: Folder, name: str, at: u64) -> Option<Calling> {
 priv fn Folder.notes_of(f: Folder, name: str, k: heme.check.Checked, callee: u32, module: str, own: str) -> str {
     if k.expr_refs[callee] is .Binder(id) { return notes_above(f.text(name), k.binders[id].span.from.to_u64()) }
     if module == "" { return "" }
+    let kind: Kind = if k.script.exprs[callee] is .Ctor(_) { .Case } else { .Value }
     let src = f.text(file_of(module))
-    if src != "" { return if defined_in(heme.syntax.parse(src).script, own) is .Some(span) { notes_above(src, span.from.to_u64()) } else { "" } }
-    if outline_place(f.api, module, own) is .Some(span) { notes_above(f.api, span.from.to_u64()) } else { "" }
+    if src != "" { return if defined_in(heme.syntax.parse(src).script, own, kind) is .Some(span) { notes_above(src, span.from.to_u64()) } else { "" } }
+    if outline_place(f.api, module, own, kind) is .Some(span) { notes_above(f.api, span.from.to_u64()) } else { "" }
 }

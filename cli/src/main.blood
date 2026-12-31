@@ -120,13 +120,17 @@ fn folder_of(path: str) -> str {
 /// It's `None` if there's none.
 fn api_for(folder: str) -> Option<(str, str)> needs { std.sys.Fs } {
     let at = folder.clone()
+    let last = ""
     for _i in 0..64 {
+        // `..` of the top is the top again.
+        let real = std.sys.Fs.resolve(if at == "" { "." } else { at }) ?? ""
+        if real != "" && real == last { break }
+        last = move real
         let path = "$at${heme.API}"
         if std.sys.Fs.exists(path) ?? false {
             let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
             return .Some((path, text))
         }
-        // `..` goes up from anywhere, but not beyond the top.
         if at == "/" { break }
         at = if at == "" { "../" } else if at.ends_with("../") { "$at../" } else { folder_of(at[0..at.len() - 1].clone()) }
     }
@@ -178,8 +182,9 @@ priv fn is_imported(path: str) -> bool needs { std.sys.Fs } {
     let module = heme.module_of(path[folder.len()..path.len()].clone())
     if module == "" { return false }
     for other in scripts_in(folder) {
+        if "$folder$other" == path { continue }
         let src = try { std.sys.Fs.read_text("$folder$other")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
-        if "$folder$other" != path && heme.imports(src).contains(module) { return true }
+        if heme.imports(src).contains(module) { return true }
     }
     false
 }

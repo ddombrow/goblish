@@ -103,16 +103,16 @@ priv fn in_line(d: heme.syntax.Diagnostic, at: u64) -> heme.syntax.Diagnostic {
     heme.syntax.Diagnostic { message: d.message.clone(), hint: d.hint.clone(), span: heme.syntax.Span { from: 0, to: 0, line: at.to_u32() + 1, col: 1 } }
 }
 
-/// Where the outline has `name` of `module`, or the module itself if there's no name.
-pub fn outline_place(text: str, module: str, name: str) -> Option<heme.syntax.Span> {
+/// Where the outline has `name` of `module`, which is of this kind, or the module itself if there's no name.
+pub fn outline_place(text: str, module: str, name: str, kind: Kind) -> Option<heme.syntax.Span> {
     let full = if module == "" { name.clone() } else { "$module.$name" }
     for e in read_outline(text) catch { heme.syntax.Diagnostic { .. } => return .None } {
         match e.what {
-            .Handle(n) => if n == full { return .Some(span_in(text, e.at, 5, n.len())) }
-            .Function(n, _) => if n == full { return .Some(span_in(text, e.at, 0, n.len())) }
+            .Handle(n) => if n == full && kind is .Type { return .Some(span_in(text, e.at, 5, n.len())) }
+            .Function(n, _) => if n == full && kind is .Value { return .Some(span_in(text, e.at, 0, n.len())) }
             .Module(n, src) => if n == module {
                 if name == "" { return .Some(span_in(text, e.at, 7, n.len())) }
-                let .Some(found) = defined_in(heme.syntax.parse(src).script, name) else { continue }
+                let .Some(found) = defined_in(heme.syntax.parse(src).script, name, kind) else { continue }
                 let start = found.from.to_u64()
                 while start > 0 && src.byte(start - 1) != '\n' { start -= 1 }
                 return .Some(span_in(text, e.at + found.line.to_u64(), found.from.to_u64() - start + 4, (found.to - found.from).to_u64()))
@@ -134,17 +134,33 @@ priv fn span_in(text: str, line: u64, col: u64, len: u64) -> heme.syntax.Span {
     heme.syntax.Span { from: (at + col).to_u32(), to: (at + col + len).to_u32(), line: line.to_u32() + 1, col: col.to_u32() + 1 }
 }
 
-/// Where a script defines a value, type, case or field: the last one, as that's the one others see.
-pub fn defined_in(s: heme.syntax.Script, name: str) -> Option<heme.syntax.Span> {
+/// Where a script defines something of this kind: the last one, as that's the one others see.
+pub fn defined_in(s: heme.syntax.Script, name: str, kind: Kind) -> Option<heme.syntax.Span> {
     let out: Option<heme.syntax.Span> = .None
     for item in s.items {
         match item {
-            .Let { bindings, .. } => for b in bindings { if s.pats[b.pat] is .Var(n) && s.names[n] == name { out = .Some(s.pat_spans[b.pat]) } }
+            .Let { bindings, .. } => if kind is .Value { for b in bindings { if pattern_name(s, b.pat, name) is .Some(span) { out = .Some(span) } } }
             .Type(def) => {
-                if s.names[def.name] == name { out = .Some(def.span) }
-                for p in def.parts { if s.names[p.name] == name { out = .Some(p.span) } }
+                if kind is .Type && s.names[def.name] == name { out = .Some(def.span) }
+                if def.is_record && kind is .Field || !def.is_record && kind is .Case { for p in def.parts { if s.names[p.name] == name { out = .Some(p.span) } } }
             }
         }
     }
     out
+}
+
+/// Where a pattern gives something this name.
+priv fn pattern_name(s: heme.syntax.Script, p: u32, name: str) -> Option<heme.syntax.Span> {
+    let inner: Vec<u32> = []
+    match s.pats[p] {
+        .Var(n) => if s.names[n] == name { return .Some(s.pat_spans[p]) }
+        .Tuple(list) | .List(list) | .Or(list) => for x in list { inner.push(x) }
+        .Cons { head, tail } => { inner.push(head); inner.push(tail) }
+        .Ctor { arg, .. } => if arg != heme.syntax.NONE { inner.push(arg) }
+        .Record(inits) => for i in inits { inner.push(i.value) }
+        .Typed { pat, .. } => inner.push(pat)
+        _ => {}
+    }
+    for x in inner { if pattern_name(s, x, name) is .Some(span) { return .Some(span) } }
+    .None
 }

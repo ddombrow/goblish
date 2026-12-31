@@ -65,13 +65,13 @@ priv fn Looker.visit(mut l: Looker, name: str, src: str, depth: u32) {
     }
     l.h.env.show_only(l.then, seen)
     l.h.env.refill()
-    let k = heme.check.look(l.h.env, src, name, [])
-    if name == "" && k.problems.len() > 0 && l.h.wanted.len() > 0 {
-        // Some fields are only known with the types that the host wants.
-        let wanted: Vec<(str, u32)> = []
-        for w in l.h.wanted { wanted.push((w.name.clone(), l.h.env.values[w.id].ty)) }
-        let again = heme.check.look(l.h.env, src, name, wanted)
-        if again.problems.len() < k.problems.len() { k = move again }
+    // What the host wants can say what the parameters are. Without that it's more general, which can be all that's right.
+    let wanted: Vec<(str, u32)> = []
+    if name == "" { for w in l.h.wanted { wanted.push((w.name.clone(), l.h.env.values[w.id].ty)) } }
+    let k = heme.check.look(l.h.env, src, name, wanted)
+    if k.mismatches > 0 && wanted.len() > 0 {
+        let plain = heme.check.look(l.h.env, src, name, [])
+        if plain.mismatches < k.mismatches { k = move plain }
     }
     if name != "" { l.h.env.add_looked(name, k) }
     l.out.push(Looked { name: name.clone(), src: src.clone(), checked: k.clone() })
@@ -283,7 +283,7 @@ pub fn mark_at(marks: Vec<Mark>, at: u64) -> Option<Mark> {
     for m in marks {
         if m.span.from.to_u64() > at { break }
         if m.span.to.to_u64() > at { return .Some(m.clone()) }
-        if m.span.to.to_u64() == at { out = .Some(m.clone()) }
+        if m.span.to.to_u64() == at && out is .None { out = .Some(m.clone()) }
     }
     out
 }
