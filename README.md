@@ -312,7 +312,7 @@ These lines are memory of the call, so a script can't fill up a log without limi
   only look at it, such as `let at i list = List.get i list`, don't count. This is for names made with `let mut`, and not for fields of records.
 - Numbers don't become others by themselves, and an `Int` that gets too large is a failure.
 - `a + b` of unknown types is for `Int`s. Say `(a: Float)` or `(a: Str)` for others.
-- Not in the language: classes, exceptions to catch, operators of your own, type classes, macros, imports, and input or output.
+- Not in the language: classes, exceptions to catch, operators of your own, type classes, macros, and input or output.
 
 ### If you know F# or OCaml
 

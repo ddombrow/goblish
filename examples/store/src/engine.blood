@@ -261,7 +261,11 @@ priv fn Engine.call(mut e: Engine, name: [u8], args: [Vec<u8>], mut out: Vec<u8>
             why = "$title.heme${if span is .Some(s) { ":${s.line}" } else { "" }}: ${fault.message}"
         }
     }
-    if broken is .Some(fault) { fail fault }
+    if broken is .Some(fault) {
+        e.scripts[id].one.cancel()
+        e.store.take_back()
+        fail fault
+    }
     if why != "" {
         e.store.take_back()
         put_error(mut out, "ERR $why")

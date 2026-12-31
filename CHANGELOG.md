@@ -3,7 +3,7 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` only fixes things.
 
-## Not released yet
+## 0.3.0
 
 Added:
 - Text between `"""` can go over several lines, and nothing in it has to be escaped. `$"""` can have values in it.

@@ -18,6 +18,8 @@ let rec count l = match l with
 let rec tail_at n l = match l with
     | _ :: rest when n > 0 -> tail_at (n - 1) rest
     | _ -> l
+let put_in k v m = Map.set k v m
+let without k m = Map.remove k m
 let hold l = fun () -> l
 let all l = List.fold (fun s x -> s + x % 7) 0 l + (l |> List.map (fun x -> x % 5) |> List.sum)
 let found k m = match Map.get k m with Some n -> n + 1 | None -> Map.len m
@@ -99,7 +101,7 @@ priv fn Coins.lines(mut d: Coins, margin: str, depth: u64) -> str {
         let line = match d.next(if depth == 0 { 24 } else { 28 }) {
             0 | 1 | 2 | 3 => "m <- Map.set \"k${d.next(30)}\" ($v) m"
             4 => "m <- m |> Map.set \"a\" ($v) |> Map.remove \"k${d.next(30)}\" |> Map.set \"k${d.next(9)}\" ($v)"
-            5 => "old <- m :: List.take 4 old"
+            5 => "old <- ${["m", "Map.set \"k${d.next(30)}\" ($v) m", "put_in \"k${d.next(30)}\" ($v) m", "without \"k${d.next(30)}\" m"][d.next(4)]} :: List.take 4 old"
             6 => "m <- (List.last old |> Option.default m)"
             7 => "lists <- Map.set \"k${d.next(4)}\" ${if d.next(2) == 0 { l.clone() } else { "(${d.value(1)})" }} lists"
             8 => "$l <- List.drop 1 $l"
@@ -225,6 +227,10 @@ test "what a function gives back or keeps is seen by others" {
             "let g (l: List<Int>) = if l = [] then [] else l"
             "let g (l: List<Int>) =\n    let mut last = []\n    for x in l do last <- l\n    last"
             "let g (l: List<Int>) =\n    let mut last = [1]\n    last <- l\n    last"
+            "let g (l: List<Int>) =\n    let h () = List.len l + List.sum l\n    h"
+            // It takes some rounds to find out that these give `l` back.
+            "let rec g_of n a b = if n = 0 then List.drop 1 b else g_of (n - 1) b a\nlet g l = g_of 1 l [1]"
+            "let rec g_of n a b c d e f = if n = 0 then List.drop 1 f else g_of (n - 1) [0] a b c d e\nlet g l = g_of 5 l [1] [2] [3] [4] [5]"
             "let g l = 0 :: l"
             "let g l = List.push 0 l"
             "let g l = l @ [1, 2]"
@@ -240,6 +246,30 @@ test "what a function gives back or keeps is seen by others" {
                 assert is_so is .Bool(true)
             }
         }
+    }
+}
+
+test "what the library gives is not changed with the old one" {
+    provide { heme.Natives.None } {
+        // All that's said to only look, and what shares parts of a map.
+        let lists: Vec<str> = ["List.get 1 l", "List.contains [2] l", "List.len l", "List.is_empty l", "List.first l", "List.last l", "List.rev l", "List.set 0 [5] l", "List.rev (List.take 1 l)", "l = [[1]]"]
+        let maps: Vec<str> = ["Map.get \"k3\" m", "Map.contains \"k3\" m", "Map.len m", "Map.keys m", "Map.values m", "Map.to_list m", "Map.set \"k1\" [99] m", "Map.set \"new\" [99] m", "Map.remove \"k1\" m", "Map.map (fun _ v -> v) m", "m"]
+        let wrong = ""
+        for (name, all) in [("l", lists), ("m", maps)] {
+            for one in all {
+                for (top, made) in [("", one.clone()), ("let g $name = $one\n", "g $name"), ("let g $name = $one\n", "$name |> g"), ("let g $name =\n    let h () = $one\n    h ()\n", "g $name")] {
+                    let (start, change) = if name == "l" {
+                        ("[[1], [2], [3]]\n    for i in [0, 1, 2] do l <- List.set i [i + 1] l", "for i in [0, 1, 2] do l <- List.set i [77] l")
+                    } else {
+                        ("Map.empty\n    for i in [0..20] do m <- Map.set $$\"k{i}\" [i] m", "for i in [0..20] do m <- Map.set $$\"k{i}\" [77] m")
+                    }
+                    let src = "${top}let x =\n    let mut $name = $start\n    let other = $made\n    let before = Debug.show other\n    $change\n    before = Debug.show other\n"
+                    let said = quick(src)
+                    if said != "true" { wrong = "$wrong$src$said\n" }
+                }
+            }
+        }
+        assert wrong == ""
     }
 }
 
