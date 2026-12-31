@@ -316,6 +316,20 @@ pub fn Heap.push(mut h: Heap, l: Val, v: Val) -> Val fails { Fault } {
     .List { block: at, from, len: len + 1 }
 }
 
+/// The list `l` with `v` as item `i`. If all of `l` is from place `own` on, it's changed right there, as nothing else has it.
+pub fn Heap.set_item(mut h: Heap, l: Val, i: i64, v: Val, own: u32) -> Val fails { Fault } {
+    let .List { block, from, len } = l else { return l }
+    if i < 0 || i >= len.to_i64() { fail failed("there's no item $i in a list of $len") }
+    if from < own {
+        block = NO_BLOCK
+        let at = h.vals.len().to_u32()
+        h.copy_vals(from, len)?
+        from = at
+    }
+    h.vals[from.to_u64() + i.to_u64()] = v
+    .List { block, from, len }
+}
+
 /// The list `l` with `v` before it. As fast as `push`.
 pub fn Heap.cons(mut h: Heap, v: Val, l: Val) -> Val fails { Fault } {
     let .List { block, from, len } = l else { return l }
@@ -513,6 +527,29 @@ pub fn Heap.map_set(mut h: Heap, m: Val, key: Val, value: Val) -> Val fails { Fa
     }
     let side = h.map_set(more, key, value)?
     h.balanced(k, v, less, side)?
+}
+
+/// The same, but what's in the heap from `own` on is changed right there, as nothing else has it.
+pub fn Heap.map_change(mut h: Heap, m: Val, key: Val, value: Val, own: u32) -> Val fails { Fault } {
+    let .Map { at, height, .. } = m else { return m }
+    if height == 0 { return h.node(key, value, m, m)? }
+    h.work(size_of(key))?
+    let place = at.to_u64()
+    let (k, v, less, more) = (h.vals[place], h.vals[place + 1], h.vals[place + 2], h.vals[place + 3])
+    let order = h.order(key, k)
+    if order == 0 {
+        if at < own { return h.node(k, value, less, more)? }
+        h.vals[place + 1] = value
+        return m
+    }
+    if order < 0 { less = h.map_change(less, key, value, own)? } else { more = h.map_change(more, key, value, own)? }
+    let (a, b) = (height_of(less), height_of(more))
+    if at < own || a > b + 1 || b > a + 1 { return h.balanced(k, v, less, more)? }
+    h.vals[place + 2] = less
+    h.vals[place + 3] = more
+    let .Map { count: before, .. } = less else { return m }
+    let .Map { count: after, .. } = more else { return m }
+    .Map { at, count: before + after + 1, height: std.num.max(a, b) + 1 }
 }
 
 pub fn Heap.map_remove(mut h: Heap, m: Val, key: Val) -> Val fails { Fault } {

@@ -10,7 +10,7 @@ pub enum Lib {
     StrLen, StrIsEmpty, Trim, TrimStart, TrimEnd, StartsWith, EndsWith, StrContains, StrFind, DropPrefix, DropSuffix
     StrTake, StrDrop, StrSlice, Split, Lines, Join, StrConcat, Replace, StrRepeat, ToUpper, ToLower, StrBytes
     BytesGet, BytesSlice, BytesTake, BytesDrop, BytesToList, BytesOfList, BytesToStr, BytesConcat, Byte
-    ListLen, ListIsEmpty, ListGet, ListFirst, ListLast, ListContains, ListPush, ListAppend, ListConcat, ListTake, ListDrop
+    ListLen, ListIsEmpty, ListGet, ListFirst, ListLast, ListContains, ListPush, ListSet, ListAppend, ListConcat, ListTake, ListDrop
     ListSlice, ListRev, ListZip, ListRange, ListUpTo, ListRepeat, ListSum, ListSumFloat, ListMin, ListMax, ListSort, SortKeys, Groups
     JsonParse, JsonWrite
     /// Never run: see `Compiler.outer`.
@@ -35,7 +35,7 @@ pub fn library_named(name: str) -> Option<Lib> {
         "Bytes.get" => .BytesGet, "Bytes.slice" => .BytesSlice, "Bytes.take" => .BytesTake, "Bytes.drop" => .BytesDrop
         "Bytes.to_list" => .BytesToList, "Bytes.of_list" => .BytesOfList, "Bytes.to_str" => .BytesToStr, "Core.byte" => .Byte
         "List.len" => .ListLen, "List.is_empty" => .ListIsEmpty, "List.get" => .ListGet, "List.first" => .ListFirst, "List.last" => .ListLast
-        "List.contains" => .ListContains, "List.push" => .ListPush, "List.append" => .ListAppend, "List.concat" => .ListConcat
+        "List.contains" => .ListContains, "List.push" => .ListPush, "List.set" => .ListSet, "List.append" => .ListAppend, "List.concat" => .ListConcat
         "List.take" => .ListTake, "List.drop" => .ListDrop, "List.slice" => .ListSlice, "List.rev" => .ListRev, "List.zip" => .ListZip
         "List.range" => .ListRange, "List.[..]" => .ListUpTo, "List.repeat" => .ListRepeat, "List.sum" => .ListSum, "List.min" => .ListMin, "List.max" => .ListMax
         "List.sort" => .ListSort, "Core.sort_keys" => .SortKeys, "Core.groups" => .Groups
@@ -569,6 +569,7 @@ pub fn library(which: Lib, mut h: Heap, a: [Val]) -> Val fails { Fault } {
             .Bool(false)
         }
         .ListPush => h.push(v, a[0])?
+        .ListSet => h.set_item(v, int(a[0]), a[1], NO_BLOCK)?
         .ListAppend => {
             let (_, len) = items(a[0])
             let (from, more) = items(v)

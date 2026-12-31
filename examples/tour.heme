@@ -9,7 +9,7 @@ let answer = 42                     // Int, of 64 bits. Too large a result is a 
 let half = 0.5                      // Float. The two don't mix by themselves: `Int.to_float answer * half`
 let name = "Heme"                   // Str
 let shout = $"{name} is {answer}!"  // With values in it
-let lines = """All of this is
+let quoted = """All of this is
 one text, "quotes" and \ too."""    // As it's written. `$"""` can have values in it.
 let letter = 'a'                    // One ASCII character is a number: 97
 let pair = (1, "one")               // A tuple
@@ -50,6 +50,12 @@ let count_down from =
         n <- n - 1
     for n in [0, -1] do
         out <- List.push n out
+    out
+
+// `List.set` gives a list with another item in it. In a loop like this one that's fast, as nobody else has the old list.
+let squares n =
+    let mut out = List.repeat n 0
+    for i in [0..n - 1] do out <- List.set i (i * i) out
     out
 
 // Types of your own -----------------------------------------------------------------------------------------------------
@@ -110,6 +116,7 @@ let lines = [
     $"average = {average [1.0, 2.0, 4.5]}",
     $"gcd 48 36 = {gcd 48 36}",
     $"count_down 3 = {show (count_down 3)}",
+    $"squares 5 = {show (squares 5)}",
     $"right = {right.x}, {right.y}",
     $"areas = {[Dot, Circle 2, Box (origin, { x = 3, y = 4 })] |> List.map area |> show}",
     $"describe = {[[], [1], [-1, 2], [1, 2, 3]] |> List.map describe |> Str.join ", "}",

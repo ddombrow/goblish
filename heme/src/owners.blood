@@ -1,0 +1,246 @@
+/// Lists and maps that are changed in place, which nobody can notice.
+///
+/// `x <- List.set i v x` makes a new list, but if nothing else has the old one, that can be changed instead. So a name that's
+/// used like this has a second register: where the heap ended when something else last got to see its value (`Op.Share`). What the
+/// name has from there on was made by such changes, and is its own. A name can't be used in a function inside, so all of this is
+/// in one place.
+namespace heme
+
+/// Finds these names.
+fn Compiler.find_owners(mut c: Compiler, k: heme.check.Checked) {
+    for e in k.script.exprs {
+        if e is .Block(list) { for s in list { if s is .Set { value, .. } && c.changes(k, value, k.set_binders[value]) == .Some(true) { c.owners.insert(k.set_binders[value], 0) } } }
+    }
+}
+
+fn Compiler.own_of(c: Compiler, id: u32) -> Option<u16> { if c.owners.len() == 0 { .None } else { c.owners.get_cloned(id) } }
+
+/// Something else may have what's in `id` after this, unless `e` only looks at it.
+@inline
+fn Compiler.share(mut c: Compiler, k: heme.check.Checked, e: u32, id: u32) {
+    if c.owners.len() > 0 && c.owners.get_cloned(id) is .Some(own) && !c.looks.contains(e) { c.emit(k.script.expr_spans[e], Ins { op: .Share, a: own }) }
+}
+
+/// What `e` calls and with what, also as `x |> f y`.
+priv fn call_in(s: heme.syntax.Script, e: u32) -> Option<(u32, Vec<u32>)> {
+    match s.exprs[plain(s, e)] {
+        .Call { callee, args } => .Some((plain(s, callee), args.clone()))
+        .Binary { op: .Pipe, left, right } => {
+            let (f, args): (u32, Vec<u32>) = if s.exprs[right] is .Call { callee, args } { (callee, args.clone()) } else { (right, []) }
+            args.push(left)
+            .Some((plain(s, f), move args))
+        }
+        _ => .None
+    }
+}
+
+/// The library function that `e` is a whole call of, and its arguments.
+fn Compiler.library_call(c: Compiler, k: heme.check.Checked, e: u32) -> Option<(Lib, Vec<u32>)> {
+    let .Some((f, args)) = call_in(k.script, e) else { return .None }
+    if k.expr_refs[f] is .Extern(id) && c.outside[id] is .Native(n) && c.code.natives[n].body is .Library(which) && c.code.natives[n].arity.to_u64() == args.len() { .Some((which, args.clone())) } else { .None }
+}
+
+/// Whether `e` is what `id` has, only with things in it changed, added or taken away. Then what was its own still is, and nothing else
+/// has anything of it. The answer says if anything is changed that can be done in place.
+fn Compiler.changes(c: Compiler, k: heme.check.Checked, e: u32, id: u32) -> Option<bool> {
+    let x = plain(k.script, e)
+    match k.script.exprs[x] {
+        .Var(_) => if k.expr_refs[x] is .Binder(own) && own == id { .Some(false) } else { .None }
+        .Binary { op: .Cons, right, .. } => c.changes(k, right, id)
+        _ => match c.library_call(k, x) {
+            .Some((.ListSet | .MapSet, args)) => if c.changes(k, args[2], id) is .Some(_) { .Some(true) } else { .None }
+            .Some((.ListPush | .ListTake | .ListDrop | .ListSlice | .MapRemove, args)) => c.changes(k, args[args.len() - 1], id)
+            _ => .None
+        }
+    }
+}
+
+/// Does that with what's in register `at`. Everything that's worked out on the way comes before the first change.
+fn Compiler.change(mut c: Compiler, k: heme.check.Checked, e: u32, at: u16, own: u16) {
+    let x = plain(k.script, e)
+    let span = k.script.expr_spans[x]
+    if k.script.exprs[x] is .Binary { op: .Cons, left, right } {
+        let v = c.operand(k, left)
+        c.change(k, right, at, own)
+        return c.emit(span, Ins { op: .Cons, a: at, b: v, c: at })
+    }
+    let .Some((which, args)) = c.library_call(k, x) else { return }
+    let last = args.len() - 1
+    if which == .ListPush {
+        let v = c.operand(k, args[0])
+        c.change(k, args[last], at, own)
+        return c.emit(span, Ins { op: .Push, a: at, b: at, c: v })
+    }
+    if which == .ListSet || which == .MapSet {
+        let from = c.in_order(k, args.view_of()[0..last])
+        c.change(k, args[last], at, own)
+        return c.emit(span, Ins { op: .SetItem, a: at, b: from, c: own })
+    }
+    let to = c.take(1)
+    let _ = c.in_order(k, args.view_of()[0..last])
+    // The arguments of a call are next to each other.
+    let mark = c.mark()
+    c.change(k, args[last], at, own)
+    c.free_to(mark)
+    let r = c.take(1)
+    c.emit(span, Ins { op: .Move, a: r, b: at })
+    if k.expr_refs[(call_in(k.script, x) ?? return).0] is .Extern(id) && c.outside[id] is .Native(n) { c.emit(span, Ins { op: .CallNative, a: to, b: n.to_u16(), c: args.len().to_u16() }) }
+    c.emit(span, Ins { op: .Move, a: at, b: to })
+}
+
+// Only looking
+
+/// A bit for each argument that a function only looks at. What it gives can have items of a list, but no part of the list itself.
+fn Compiler.looks_at(c: Compiler, home: Home, count: u64) -> u32 {
+    match home {
+        .Fun(p) if c.code.protos[p].arity.to_u64() == count => c.code.protos[p].looks
+        .Native(n) if c.code.natives[n].arity.to_u64() == count => match c.code.natives[n].body {
+            .Library(.ListGet | .ListContains | .MapGet | .MapContains) => 2
+            .Library(.ListLen | .ListIsEmpty | .ListFirst | .ListLast | .ListSum | .ListSumFloat | .ListMin | .ListMax | .ListRev | .MapLen | .MapKeys | .MapValues | .MapToList) => 1
+            .Library(.ListSet | .MapSet) => 4
+            _ => 0
+        }
+        _ => 0
+    }
+}
+
+/// Notes which arguments of a call are only looked at. If one that's worked out after it may change something, it isn't.
+fn Compiler.note_looks(mut c: Compiler, k: heme.check.Checked, home: Home, args: Vec<u32>) {
+    if c.owners.len() == 0 { return }
+    let bits = c.looks_at(home, args.len())
+    let i = args.len()
+    while bits != 0 && i > 0 {
+        i -= 1
+        let x = plain(k.script, args[i])
+        if i < 32 && (bits >> i.to_u32()) & 1 == 1 && k.script.exprs[x] is .Var(_) { c.looks.insert(x, true) }
+        if !cannot_set(k.script, x, 3) { return }
+    }
+}
+
+/// `Proto.looks` for the function `id`.
+fn Compiler.looks_of(c: Compiler, k: heme.check.Checked, id: u32, params: Vec<u32>, body: u32) -> u32 {
+    let bits = 0u32
+    for i in 0..std.num.min(params.len(), 32) {
+        let p = name_in(k, params[i])
+        if p != heme.check.NONE && k.env.nodes[k.env.find(k.binders[p].ty)] is .Con { con, .. } && (con == heme.check.LIST || con == heme.check.MAP) { bits |= 1u32 << i.to_u32() }
+    }
+    // Where it calls itself it counts on what's still to be found out, so if any of that turns out wrong, all is looked at again.
+    let before = 0u32
+    while bits != before {
+        before = bits
+        for i in 0..std.num.min(params.len(), 32) {
+            let bit = 1u32 << i.to_u32()
+            if bits & bit == 0 { continue }
+            let names: Vec<u32> = [name_in(k, params[i])]
+            if !c.only_looks(k, body, mut names, id, bits, params.len()) { bits &= ~bit }
+        }
+    }
+    bits
+}
+
+priv fn is_one(k: heme.check.Checked, e: u32, names: Vec<u32>) -> bool {
+    let x = plain(k.script, e)
+    if k.script.exprs[x] is .Var(_) && k.expr_refs[x] is .Binder(id) { for n in names { if n == id { return true } } }
+    false
+}
+
+/// Whether nothing in `e` keeps a list that one of `names` has, gives it back or passes it on to what may do that. `me` is the function
+/// it's in, which only looks at its `count` parameters as `bits` says.
+fn Compiler.only_looks(c: Compiler, k: heme.check.Checked, e: u32, mut names: Vec<u32>, me: u32, bits: u32, count: u64) -> bool {
+    let s = k.script
+    if call_in(s, e) is .Some((f, args)) {
+        let mine = match k.expr_refs[f] {
+            .Binder(id) => if id == me { if args.len() == count { bits } else { 0 } } else { c.looks_at(c.homes[id], args.len()) }
+            .Extern(id) => c.looks_at(c.outside[id], args.len())
+            _ => 0
+        }
+        for i in 0..args.len() {
+            if i < 32 && (mine >> i.to_u32()) & 1 == 1 && is_one(k, args[i], names) { continue }
+            if !c.only_looks(k, args[i], mut names, me, bits, count) { return false }
+        }
+        return c.only_looks(k, f, mut names, me, bits, count)
+    }
+    match s.exprs[e] {
+        .Unit | .Bool(_) | .Int(_) | .Float(_) | .Str(_) | .Ctor(_) => true
+        .Var(_) => !is_one(k, e, names)
+        .Text(list) | .Tuple(list) | .List(list) => {
+            for x in list { if !c.only_looks(k, x, mut names, me, bits, count) { return false } }
+            true
+        }
+        // It may be there for longer than this.
+        .Fun { body, .. } => !mentions(k, body, names)
+        // This is above.
+        .Call { .. } => false
+        .Binary { op, left, right } => {
+            let is_test = op == .Eq || op == .Ne
+            for x in [left, right] { if !(is_test && is_one(k, x, names)) && !c.only_looks(k, x, mut names, me, bits, count) { return false } }
+            true
+        }
+        .Negate(x) | .Field { base: x, .. } | .Typed { expr: x, .. } => c.only_looks(k, x, mut names, me, bits, count)
+        .If { cond, yes, no } => c.only_looks(k, cond, mut names, me, bits, count) && c.only_looks(k, yes, mut names, me, bits, count) && (no == heme.check.NONE || c.only_looks(k, no, mut names, me, bits, count))
+        .Match { subject, arms } => {
+            if is_one(k, subject, names) {
+                // What's after some items is still a part of the list.
+                for a in arms { if !rests_in(k, a.pat, mut names) { return false } }
+            } else if !c.only_looks(k, subject, mut names, me, bits, count) { return false }
+            for a in arms {
+                if a.guard != heme.check.NONE && !c.only_looks(k, a.guard, mut names, me, bits, count) { return false }
+                if !c.only_looks(k, a.body, mut names, me, bits, count) { return false }
+            }
+            true
+        }
+        .Record(inits) => {
+            for i in inits { if !c.only_looks(k, i.value, mut names, me, bits, count) { return false } }
+            true
+        }
+        .Update { base, inits } => {
+            for i in inits { if !c.only_looks(k, i.value, mut names, me, bits, count) { return false } }
+            c.only_looks(k, base, mut names, me, bits, count)
+        }
+        .Block(list) => {
+            for x in list {
+                let is_fine = match x {
+                    .Let { bindings, .. } => {
+                        let is_fine = true
+                        for b in bindings { if !(if b.params.len() > 0 { !mentions(k, b.body, names) } else { c.only_looks(k, b.body, mut names, me, bits, count) }) { is_fine = false } }
+                        is_fine
+                    }
+                    .Set { value, .. } => c.only_looks(k, value, mut names, me, bits, count)
+                    .While { cond, body } => c.only_looks(k, cond, mut names, me, bits, count) && c.only_looks(k, body, mut names, me, bits, count)
+                    .For { list: items, body, .. } => (is_one(k, items, names) || c.only_looks(k, items, mut names, me, bits, count)) && c.only_looks(k, body, mut names, me, bits, count)
+                    .Do(y) => c.only_looks(k, y, mut names, me, bits, count)
+                }
+                if !is_fine { return false }
+            }
+            true
+        }
+    }
+}
+
+/// Whether any of `names` is anywhere in `e`.
+priv fn mentions(k: heme.check.Checked, e: u32, names: Vec<u32>) -> bool {
+    let span = k.script.expr_spans[e]
+    for x in 0..k.script.exprs.len() {
+        if k.script.exprs[x] is .Var(_) && k.script.expr_spans[x].from >= span.from && k.script.expr_spans[x].to <= span.to && is_one(k, x.to_u32(), names) { return true }
+    }
+    false
+}
+
+/// Adds the names that a pattern gives the rest of a list to. If one is for all of it, that's `false`.
+priv fn rests_in(k: heme.check.Checked, p: u32, mut names: Vec<u32>) -> bool {
+    match k.script.pats[p] {
+        .Any | .List(_) => true
+        .Cons { tail, .. } => {
+            let id = name_in(k, tail)
+            if id == heme.check.NONE { return rests_in(k, tail, mut names) }
+            names.push(id)
+            true
+        }
+        .Typed { pat, .. } => rests_in(k, pat, mut names)
+        .Or(list) => {
+            for x in list { if !rests_in(k, x, mut names) { return false } }
+            true
+        }
+        _ => false
+    }
+}

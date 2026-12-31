@@ -104,6 +104,7 @@ List.find : ('a -> Bool) -> List<'a> -> Option<'a>
 List.find_index : ('a -> Bool) -> List<'a> -> Option<Int>
 List.contains : 'eq -> List<'eq> -> Bool
 List.push : 'a -> List<'a> -> List<'a>
+List.set : Int -> 'a -> List<'a> -> List<'a>
 List.append : List<'a> -> List<'a> -> List<'a>
 List.concat : List<List<'a>> -> List<'a>
 List.take : Int -> List<'a> -> List<'a>

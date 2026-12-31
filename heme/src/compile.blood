@@ -62,11 +62,17 @@ pub struct Compiler {
     priv default_id: u32
     /// The register of the name that's being changed, or `NONE`. It still has its old value until the new one is there.
     priv changing: u32 = heme.check.NONE
+    /// The names whose lists or maps are changed in place, and for each, once it's there, the register that says from where on in
+    /// the heap what it has is its own. See `Op.Share`.
+    priv owners: Map<u32, u16>
+    /// The names in expressions that are only looked at, so that nothing else has their value after that.
+    priv looks: Map<u32, bool>
 }
 
 /// Adds a script to `code`. `outside` says where everything in its `Env.values` is.
 pub fn compile_script(k: heme.check.Checked, move code: Code, outside: Vec<Home>, layouts: Layouts) -> Compiler {
-    let c = Compiler { code: move code, layouts: layouts.clone(), shows: Map.new(), outside: outside.clone(), homes: Vec.filled(k.binders.len(), Home.None), ints: Map.new(), texts: Map.new(), shorts: Map.new(), default_id: k.env.value_ids.get("Option.default") ?? heme.check.NONE }
+    let c = Compiler { code: move code, layouts: layouts.clone(), shows: Map.new(), outside: outside.clone(), homes: Vec.filled(k.binders.len(), Home.None), ints: Map.new(), texts: Map.new(), shorts: Map.new(), owners: Map.new(), looks: Map.new(), default_id: k.env.value_ids.get("Option.default") ?? heme.check.NONE }
+    c.find_owners(k)
     for item in k.script.items { if item is .Let { is_rec, bindings } { c.top(k, is_rec, bindings) } }
     move c
 }
@@ -94,7 +100,7 @@ priv fn Compiler.begin(mut c: Compiler, arity: u64, name: u32, span: heme.syntax
 priv fn Compiler.end(mut c: Compiler) -> Vec<u32> {
     let w = c.work.pop() ?? return []
     let old = c.code.protos[w.proto]
-    c.code.protos[w.proto] = Proto { start: c.code.ins.len().to_u32(), arity: old.arity, registers: w.most, held: w.held.len().to_u32() }
+    c.code.protos[w.proto] = Proto { start: c.code.ins.len().to_u32(), arity: old.arity, registers: w.most, held: w.held.len().to_u32(), looks: old.looks }
     if w.held.len() > MAX_REGISTERS.to_u64() { c.too_large = .Some(w.span) }
     for i in w.ins { c.code.ins.push(i) }
     for s in w.spans { c.code.spans.push(s) }
@@ -104,7 +110,7 @@ priv fn Compiler.end(mut c: Compiler) -> Vec<u32> {
 @inline
 priv fn Compiler.now(c: Compiler) -> u64 { c.work.len() - 1 }
 
-priv fn Compiler.emit(mut c: Compiler, span: heme.syntax.Span, i: Ins) {
+fn Compiler.emit(mut c: Compiler, span: heme.syntax.Span, i: Ins) {
     let n = c.now()
     if i.op == .Move {
         // Two to registers next to each other are one, unless something jumps to the second.
@@ -122,7 +128,7 @@ priv fn Compiler.emit(mut c: Compiler, span: heme.syntax.Span, i: Ins) {
 }
 
 /// `n` registers after each other. The first is given.
-priv fn Compiler.take(mut c: Compiler, n: u32) -> u16 {
+fn Compiler.take(mut c: Compiler, n: u32) -> u16 {
     let w = c.now()
     let at = c.work[w].top
     if n > MAX_REGISTERS || at + n > MAX_REGISTERS {
@@ -134,11 +140,11 @@ priv fn Compiler.take(mut c: Compiler, n: u32) -> u16 {
     at.to_u16()
 }
 
-priv fn Compiler.free_to(mut c: Compiler, top: u32) {
+fn Compiler.free_to(mut c: Compiler, top: u32) {
     let w = c.now()
     c.work[w].top = top
 }
-priv fn Compiler.mark(c: Compiler) -> u32 { c.work[c.now()].top }
+fn Compiler.mark(c: Compiler) -> u32 { c.work[c.now()].top }
 
 // Jumps
 
@@ -178,7 +184,7 @@ priv fn function_in(s: heme.syntax.Script, b: heme.syntax.Binding) -> Option<(Ve
 }
 
 /// The name that a pattern is, or `NONE` if it's something else.
-priv fn name_in(k: heme.check.Checked, pat: u32) -> u32 {
+fn name_in(k: heme.check.Checked, pat: u32) -> u32 {
     let p = pat
     while k.script.pats[p] is .Typed { pat: inner, .. } { p = inner }
     if k.script.pats[p] is .Var(_) && k.pat_refs[p] is .Binder(id) { id } else { heme.check.NONE }
@@ -204,6 +210,11 @@ priv fn Compiler.top(mut c: Compiler, k: heme.check.Checked, is_rec: bool, bindi
         let span = k.script.pat_spans[b.pat]
         if id != heme.check.NONE && function_in(k.script, b) is .Some((params, body)) {
             let proto = c.begin(params.len(), id, span)
+            let looks = c.looks_of(k, id, params, body)
+            if looks != 0 {
+                c.code.protos[proto].looks = looks
+                if is_rec { c.code.protos[started[n]].looks = looks }
+            }
             c.body(k, params, body)
             let _ = c.end()
             if is_rec {
@@ -376,7 +387,7 @@ priv fn Compiler.load(mut c: Compiler, span: heme.syntax.Span, home: Home, id: u
 // Expressions
 
 /// A register with the value of `e` in it: the one it's in, if it's a name for something that never changes.
-priv fn Compiler.operand(mut c: Compiler, k: heme.check.Checked, e: u32) -> u16 {
+fn Compiler.operand(mut c: Compiler, k: heme.check.Checked, e: u32) -> u16 {
     let x = plain(k.script, e)
     if k.script.exprs[x] is .Var(_) && k.expr_refs[x] is .Binder(id) && !k.binders[id].is_mut {
         if c.homes[id] is .Register { owner, at } && owner == c.work[c.now()].proto { return at }
@@ -389,7 +400,10 @@ priv fn Compiler.operand(mut c: Compiler, k: heme.check.Checked, e: u32) -> u16 
 /// The same, for something that's used before anything else is worked out. So it can be a name that changes later.
 priv fn Compiler.operand_now(mut c: Compiler, k: heme.check.Checked, e: u32) -> u16 {
     let x = plain(k.script, e)
-    if k.script.exprs[x] is .Var(_) && k.expr_refs[x] is .Binder(id) && c.homes[id] is .Register { owner, at } && owner == c.work[c.now()].proto { return at }
+    if k.script.exprs[x] is .Var(_) && k.expr_refs[x] is .Binder(id) && c.homes[id] is .Register { owner, at } && owner == c.work[c.now()].proto {
+        c.share(k, x, id)
+        return at
+    }
     c.operand(k, x)
 }
 
@@ -401,7 +415,7 @@ priv fn Compiler.operands(mut c: Compiler, k: heme.check.Checked, left: u32, rig
 }
 
 /// Whether it's certain that nothing in `e` changes a name. Doesn't look far.
-priv fn cannot_set(s: heme.syntax.Script, e: u32, depth: u32) -> bool {
+fn cannot_set(s: heme.syntax.Script, e: u32, depth: u32) -> bool {
     match s.exprs[e] {
         .Unit | .Bool(_) | .Int(_) | .Float(_) | .Str(_) | .Var(_) | .Ctor(_) | .Fun { .. } => true
         .Binary { left, right, .. } => depth > 0 && cannot_set(s, left, depth - 1) && cannot_set(s, right, depth - 1)
@@ -418,7 +432,7 @@ priv fn cannot_set(s: heme.syntax.Script, e: u32, depth: u32) -> bool {
 }
 
 /// `e` without the types around it.
-priv fn plain(s: heme.syntax.Script, e: u32) -> u32 {
+fn plain(s: heme.syntax.Script, e: u32) -> u32 {
     let x = e
     while s.exprs[x] is .Typed { expr, .. } { x = expr }
     x
@@ -481,7 +495,10 @@ priv fn Compiler.put(mut c: Compiler, k: heme.check.Checked, e: u32, to: u16, go
                 return c.free_to(mark)
             }
             match k.expr_refs[e] {
-                .Binder(id) => c.load(span, c.homes[id], id, to)
+                .Binder(id) => {
+                    c.load(span, c.homes[id], id, to)
+                    c.share(k, e, id)
+                }
                 .Extern(id) => c.load(span, c.outer(k, e, id), heme.check.NONE, to)
                 _ => {}
             }
@@ -604,7 +621,7 @@ priv fn Compiler.put(mut c: Compiler, k: heme.check.Checked, e: u32, to: u16, go
 
 /// Puts values in registers after each other, and gives the first. Nothing is in use after the one that's being worked out, so
 /// that what a call gives is there right away.
-priv fn Compiler.in_order(mut c: Compiler, k: heme.check.Checked, list: [u32]) -> u16 {
+fn Compiler.in_order(mut c: Compiler, k: heme.check.Checked, list: [u32]) -> u16 {
     let first = c.mark().to_u16()
     for e in list {
         let r = c.take(1)
@@ -717,6 +734,7 @@ priv fn Compiler.branch(mut c: Compiler, k: heme.check.Checked, e: u32, wanted: 
         }
         .Call { callee, args } => {
             if args.len() == 1 && c.is_not(k, callee) { return c.branch(k, args[0], !wanted, mut from) }
+            if k.expr_refs[plain(k.script, callee)] is .Binder(id) { c.note_looks(k, c.homes[id], args) }
             if c.unfold(k, plain(k.script, callee), args) is .Some(body) {
                 c.inside += 1
                 c.branch(k, body, wanted, mut from)
@@ -816,6 +834,7 @@ priv fn Compiler.get_or(mut c: Compiler, k: heme.check.Checked, span: heme.synta
     let .Library(which) = c.code.natives[n].body else { return false }
     let op: Op = match which { .BytesGet => .Byte, .ListGet => .Get, _ => return false }
     if inner.len() != 2 { return false }
+    c.note_looks(k, .Native(n), inner)
     let (i, l) = c.operands(k, inner[0], inner[1])
     let r = if to.to_u32() != c.changing && to != i && to != l { to } else { c.take(1) }
     c.put(k, args[0], r, .Value)
@@ -835,6 +854,7 @@ priv fn Compiler.call(mut c: Compiler, k: heme.check.Checked, span: heme.syntax.
         .Extern(id) => c.outer(k, f, id)
         _ => .None
     }
+    c.note_looks(k, home, args)
     if c.unfold(k, f, args) is .Some(body) {
         c.inside += 1
         c.put(k, body, to, goal)
@@ -902,10 +922,19 @@ priv fn Compiler.block(mut c: Compiler, k: heme.check.Checked, span: heme.syntax
             }
             .Let { is_rec, is_mut, bindings } => if is_rec { c.functions(k, bindings) } else { c.binding(k, bindings[0], is_mut) }
             .Set { value, .. } => if c.homes[k.set_binders[value]] is .Register { at, .. } {
+                let id = k.set_binders[value]
+                let own = c.own_of(id)
+                if own is .Some(own) && c.changes(k, value, id) is .Some(_) {
+                    let mark = c.mark()
+                    c.change(k, value, at, own)
+                    c.free_to(mark)
+                    continue
+                }
                 let outer = c.changing
                 c.changing = at.to_u32()
                 c.put(k, value, at, .Value)
                 c.changing = outer
+                if own is .Some(own) { c.emit(span, Ins { op: .Share, a: own }) }
             }
             .While { cond, body } => {
                 let mark = c.mark()
@@ -989,7 +1018,17 @@ priv fn Compiler.binding(mut c: Compiler, k: heme.check.Checked, b: heme.syntax.
     if is_mut {
         let r = c.take(1)
         c.put(k, b.body, r, .Value)
-        return c.pat(k, b.pat, r, true, mut fails)
+        c.pat(k, b.pat, r, true, mut fails)
+        if c.owners.len() == 0 { return }
+        let names: Vec<u32> = []
+        names_in(k, b.pat, mut names)
+        for id in names {
+            if !c.owners.contains(id) { continue }
+            let own = c.take(1)
+            c.owners.insert(id, own)
+            c.emit(span, Ins { op: .Share, a: own })
+        }
+        return
     }
     let .Some((params, body)) = function_in(k.script, b) else {
         let r = c.operand(k, b.body)

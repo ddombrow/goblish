@@ -307,6 +307,9 @@ These lines are memory of the call, so a script can't fill up a log without limi
 ## Good to know
 
 - With `program.call`, values at the top level are worked out again in every call that uses them. In an instance that happens once, and the first call that uses one pays for it.
+- Lists and maps never change, but `x <- List.set i v x` and `m <- Map.set k v m` don't make a new one if nothing else has the old
+  one. So in a loop they're fast for any size. Once `x` is put somewhere, given back or looped over, the next change makes a copy. Functions that
+  only look at it, such as `let at i list = List.get i list`, don't count. This is for names made with `let mut`, and not for fields of records.
 - Numbers don't become others by themselves, and an `Int` that gets too large is a failure.
 - `a + b` of unknown types is for `Int`s. Say `(a: Float)` or `(a: Str)` for others.
 - Not in the language: classes, exceptions to catch, operators of your own, type classes, macros, imports, and input or output.

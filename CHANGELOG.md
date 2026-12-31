@@ -7,6 +7,9 @@ under "To change". `0.X.Y` only fixes things.
 
 Added:
 - Text between `"""` can go over several lines, and nothing in it has to be escaped. `$"""` can have values in it.
+- `List.set i x list` gives the list with another item `i`. An `i` that isn't in it is a failure.
+- `x <- List.set i v x` and `m <- Map.set k v m` change what's there if nothing else has it, for a name made with `let mut`. Nothing about a
+  script's results is different, but in a loop each change now takes as long for a long list as for a short one.
 
 Fixed:
 - When a script takes too long, the line is that of the loop it's in, and not the one before.

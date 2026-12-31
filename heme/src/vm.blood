@@ -424,6 +424,17 @@ pub fn Vm.go(mut vm: Vm, code: Code) needs { heme.Natives } fails { Fault } {
             .Item => if vm.regs[b] is .List { from, .. } { vm.regs[a] = vm.heap.vals[from.to_u64() + i.c.to_u64()] }
             .Cons => vm.regs[a] = vm.heap.cons(vm.regs[b], vm.regs[c])?
             .Push => vm.regs[a] = vm.heap.push(vm.regs[b], vm.regs[c])?
+            .Share => vm.regs[a] = .Int(vm.heap.vals.len().to_i64())
+            .SetItem => if vm.regs[c] is .Int(from) {
+                let own = from
+                // It can only end before that if it's been tidied up since, and then nothing there is its own.
+                let end = vm.heap.vals.len().to_i64()
+                if own > end {
+                    own = end
+                    vm.regs[c] = .Int(end)
+                }
+                vm.regs[a] = if vm.regs[b] is .Int(n) { vm.heap.set_item(vm.regs[a], n, vm.regs[b + 1], own.to_u32())? } else { vm.heap.map_change(vm.regs[a], vm.regs[b], vm.regs[b + 1], own.to_u32())? }
+            }
             .Len => match vm.regs[b] {
                 .Str { len, .. } | .Bytes { len, .. } | .List { len, .. } => vm.regs[a] = .Int(len.to_i64())
                 _ => {}

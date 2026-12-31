@@ -1,0 +1,263 @@
+/// Lists and maps that are changed in place, which no script may notice. So random programs run twice: once as they are, and once with
+/// functions of their own that always make a new one.
+namespace heme
+
+/// What's never in place, as the compiler doesn't know these.
+priv const SLOW: str = "let put i v l = if i < 0 || i >= List.len l then failwith $$\"there's no item {i} in a list of {List.len l}\" else List.append (List.take i l) (v :: List.drop (i + 1) l)\nlet swap k v m = Map.of_list (List.append (Map.to_list (Map.remove k m)) [(k, v)])\n"
+
+/// The names are always there: `a`, `b` and `c` are lists of numbers, `rows` one of such lists, and `seen` has what others still know.
+priv const START: str = """
+let id l = l
+let both l = (l, l)
+let last_of l = List.drop (List.len l - 1) l
+let total l = List.fold (fun s x -> (s + x) % 1000003) 0 l
+let at i l = List.get i l |> Option.default 7
+let rec count l = match l with
+    | [] -> 0
+    | x :: rest -> x % 3 + count rest
+let rec tail_at n l = match l with
+    | _ :: rest when n > 0 -> tail_at (n - 1) rest
+    | _ -> l
+let hold l = fun () -> l
+let all l = List.fold (fun s x -> s + x % 7) 0 l + (l |> List.map (fun x -> x % 5) |> List.sum)
+let found k m = match Map.get k m with Some n -> n + 1 | None -> Map.len m
+type Box = { list: List<Int>, more: List<List<Int>> }
+let kept = [4, 5, 6]
+let f n =
+    let mut a = List.range 0 5
+    let mut b = [n, 2, 3]
+    let mut c = kept
+    let mut rows = [a, b, c]
+    let mut seen = [a]
+    let mut box = { list = b, more = rows }
+    let mut m = Map.of_list [("a", 1), ("b", 2), ("c", n)]
+    let mut lists = Map.of_list [("k1", a), ("k2", kept)]
+    let mut old = [m]
+"""
+
+@derive(Copy)
+priv struct Coins { seed: u64 }
+priv fn Coins.next(mut d: Coins, n: u64) -> u64 {
+    d.seed = d.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (d.seed >> 33) % n
+}
+
+priv fn Coins.list(mut d: Coins) -> str { ["a", "b", "c"][d.next(3)].clone() }
+priv fn Coins.number(mut d: Coins) -> str {
+    let l = d.list()
+    match d.next(14) {
+        8 => "at ${d.next(4)} $l"
+        9 => "count $l"
+        10 => "all $l"
+        11 => "found \"k${d.next(20)}\" m"
+        12 => "(m |> Map.values |> List.sum)"
+        13 => "(List.map (found \"a\") old |> List.sum)"
+        0 => "List.len $l"
+        1 => "(List.get ${d.next(4)} $l |> Option.default 7)"
+        2 => "($l |> List.get ${d.next(4)} |> Option.default 8)"
+        3 => "(match List.get 0 $l with Some x -> x + 1 | None -> 5)"
+        4 => "total $l"
+        5 => "List.sum (List.take 2 $l)"
+        _ => "${d.next(100)}"
+    }
+}
+
+/// Something that's a list of numbers. Most of these are, or have a part of, what a name has.
+priv fn Coins.value(mut d: Coins, depth: u64) -> str {
+    let l = d.list()
+    let v = d.number()
+    match d.next(if depth == 0 { 11 } else { 20 }) {
+        8 => "tail_at 1 $l"
+        9 => "hold $l ()"
+        10 => "(Map.get \"k${d.next(4)}\" lists |> Option.default $l)"
+        0 => l
+        1 => "id $l"
+        2 => "(List.get ${d.next(3)} rows |> Option.default $l)"
+        3 => "(List.first seen |> Option.default [1])"
+        4 => "box.list"
+        5 => "[$v, 9]"
+        6 => "List.drop 1 $l"
+        7 => "List.take 2 $l"
+        11 => "(match both $l with (_, y) -> y)"
+        12 => "(match $l with _ :: rest -> rest | [] -> [3])"
+        13 => "(if $v % 2 = 0 then ${d.value(depth - 1)} else ${d.value(depth - 1)})"
+        14 => "($v :: ${d.value(depth - 1)})"
+        15 => "(${d.value(depth - 1)} @ ${d.value(depth - 1)})"
+        16 => "List.push ($v) (${d.value(depth - 1)})"
+        17 => "last_of $l"
+        18 => "List.map (fun x -> x % 1000 + 1) $l"
+        _ => "List.set 0 ($v) (1 :: ${d.value(depth - 1)})"
+    }
+}
+
+/// Lines that change something, each starting with `margin`.
+priv fn Coins.lines(mut d: Coins, margin: str, depth: u64) -> str {
+    let out = ""
+    for _i in 0..1 + d.next(4) {
+        let l = d.list()
+        let v = d.number()
+        let line = match d.next(if depth == 0 { 24 } else { 28 }) {
+            0 | 1 | 2 | 3 => "m <- Map.set \"k${d.next(30)}\" ($v) m"
+            4 => "m <- m |> Map.set \"a\" ($v) |> Map.remove \"k${d.next(30)}\" |> Map.set \"k${d.next(9)}\" ($v)"
+            5 => "old <- m :: List.take 4 old"
+            6 => "m <- (List.last old |> Option.default m)"
+            7 => "lists <- Map.set \"k${d.next(4)}\" ${if d.next(2) == 0 { l.clone() } else { "(${d.value(1)})" }} lists"
+            8 => "$l <- List.drop 1 $l"
+            9 | 10 | 11 => "if List.len $l > 2 then $l <- List.set ${d.next(3)} ($v) $l"
+            12 => "if List.len $l > 1 then $l <- $l |> List.set 0 ($v) |> List.set 1 (${d.number()})"
+            13 => "$l <- List.push ($v) $l"
+            14 => "$l <- $v :: $l"
+            15 => "$l <- List.set ($v % (1 + List.len $l)) ($v) (List.push 3 $l)"
+            16 | 17 => "$l <- ${d.value(2)}"
+            18 => "seen <- $l :: List.take 5 seen"
+            19 => "rows <- List.set ${d.next(3)} ${if d.next(2) == 0 { l.clone() } else { "(${d.value(1)})" }} rows"
+            20 => "box <- { box with list = $l, more = rows }"
+            21 => "rows <- box.more"
+            22 => "if List.len $l > 0 then $l <- List.set 0 (match $l with x :: _ -> x + 1 | [] -> 0) (List.set 0 (List.len $l) $l)"
+            23 => "seen <- List.set 0 ($v :: $l) seen"
+            24 => "for x in $l do\n$margin    if List.len $l > 0 then $l <- List.set (List.len $l - 1) (x + 1) $l\n${d.lines("$margin    ", depth - 1)}"
+            25 => "if $v % 3 > 0 then\n${d.lines("$margin    ", depth - 1)}$margin    ()"
+            26 => "match both $l with (old, same) ->\n$margin    if List.len $l > 0 then $l <- List.set 0 77 $l\n$margin    seen <- [old, same, $l]"
+            _ => "let mut own = $l\n${margin}if List.len own > 0 then own <- List.set 0 ($v) own\n$margin$l <- own\n${margin}if List.len own > 0 then own <- List.set 0 5 own"
+        }
+        out = "$out$margin$line\n"
+    }
+    out
+}
+
+/// `None` if a limit is reached, as the two take different amounts. Otherwise both ways are compared, with a waiting call that's tidied up in between if there's an effect.
+priv fn differs(host: Host, src: str) -> Option<str> needs { heme.Natives } {
+    let answers: Vec<str> = []
+    for text in [src.clone(), "$SLOW${src.replace("List.set", "put").replace("Map.set", "swap")}"] {
+        let p = match host.compile(text) { .Ok(p) => p.clone(), .Err(problems) => return .Some("$text\n${problems[0].render("x", text)}") }
+        let said = ""
+        let one = p.start(Limits { max_steps: 300000, max_bytes: 20000000 }) catch { e => return .Some(e.fault.message) }
+        // More than once, as what's at the top of a script stays.
+        for n in 0..3i64 {
+            try {
+                let step = one.begin("f", [.Int(n)])?
+                while step is .Asks { new, .. } {
+                    one.tidy()
+                    step = one.resume(new[0].id, .Ok(.Unit))?
+                }
+                if step is .Done(a) { said = "$said${a.value.text() ?? "no text"}\n" }
+            } catch { e => {
+                if e.fault.kind is .Steps | .Memory { return .None }
+                said = "$said${e.fault.message}\n"
+            } }
+        }
+        answers.push(move said)
+    }
+    .Some(if answers[0] == answers[1] { "" } else { "$src\n${answers[0]}\n${answers[1]}" })
+}
+
+test "nobody sees a list or map that's changed in place" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        host.effect("Host.wait", "Unit => Unit")?
+        let d = Coins { seed: 42 }
+        let compared = 0u64
+        for _i in 0..800 {
+            let loop_of = d.lines("        ", 2)
+            let src = "$START\n${d.lines("    ", 2)}    for turn in [1, 2, 3] do\n$loop_of        if turn = 2 then Host.wait ()\n${d.lines("        ", 1)}    Debug.show (a, b, c, rows, seen, box, kept, m, lists, old)\n"
+            let why = differs(host, src) ?? continue
+            if why != "" { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln(why) } }
+            assert why == ""
+            compared += 1
+        }
+        assert compared > 400
+    }
+}
+
+/// What `f 0` takes in bytes, for a function that changes a list of 1000 items as many times.
+priv fn bytes_of(top: str, line: str) -> u64 needs { heme.Natives } fails { RunError } {
+    let src = "$top\nlet f n =\n    let mut l = List.repeat 1000 n\n    let mut m = Map.of_list (List.map (fun i -> ($$\"{i}\", i)) (List.range 0 1000))\n    let mut sum = 0\n    for i in List.range 0 1000 do\n        $line\n    (sum, List.sum l, Map.len m)\n"
+    let p = match Host.new().compile(src) { .Ok(p) => p.clone(), .Err(_) => return 0 }
+    let a = p.answer("f", [.Int(0)], Limits { max_steps: 100000000, max_bytes: 1000000000 })?
+    a.bytes
+}
+
+test "what's changed in place takes no memory" {
+    provide { heme.Natives.None } {
+        let least = bytes_of("", "sum <- sum + i")?
+        assert least > 0 && least < 2000000
+        for (top, line) in [
+            ("", "l <- List.set i i l")
+            ("", "l <- l |> List.set i (List.len l) |> List.set 0 i")
+            ("", "l <- List.set i (List.get (i - 1) l |> Option.default 0) l")
+            ("let at i l = List.get i l |> Option.default 0", "l <- List.set i (at i l + 1) l")
+            ("let rec count l = match l with\n    | [] -> 0\n    | _ :: rest -> 1 + count rest", "l <- List.set i (count l) l")
+            ("let rec even n l = if n = 0 then List.len l else odd (n - 1) l\nand odd n l = if n = 0 then 0 else List.len l", "l <- List.set i 1 l")
+            ("let total l =\n    let mut s = 0\n    for x in l do s <- s + x\n    s % 7", "l <- List.set i (total l) l")
+            ("", "l <- List.set i (List.fold (fun a b -> a + b) 0 l % 5) l")
+            ("", "m <- Map.set \"5\" i m")
+            ("let has k m = Map.contains k m", "if has \"7\" m then m <- Map.set \"5\" i m")
+        ] {
+            let some = bytes_of(top, line)?
+            if some > least + 100000 || some == 0 { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$top\n$line: $some, not $least") } }
+            assert some > 0 && some <= least + 100000
+        }
+    }
+}
+
+test "what a function gives back or keeps is seen by others" {
+    provide { heme.Natives.None } {
+        let host = Host.new()
+        // `g l` has a part of `l` in it, whatever it does with that.
+        for g in [
+            "let g (l: List<Int>) = l"
+            "let g l = List.take 3 l"
+            "let g l = List.drop 0 l |> List.take 3"
+            "let g (l: List<Int>) = fun () -> l"
+            "let g (l: List<Int>) = fun () -> List.len l + List.sum l"
+            "let g (l: List<Int>) =\n    let h () = l\n    h"
+            "let g (l: List<Int>) = (1, [l])"
+            "let g (l: List<Int>) = Some l"
+            "type R = { r: List<Int> }\nlet g l = { r = l }"
+            "type R = { n: Int, r: List<Int> }\nlet g l = { { n = 1, r = [] } with r = l }"
+            "let g l = match l with _ :: rest -> rest | [] -> [1]"
+            "let g l = match l with _ :: (_ :: rest) -> rest | _ -> [1]"
+            "let g l = match l with [] -> [1] | all -> all"
+            "let g l = match l with x :: _ when x > 100 -> [] | _ -> l"
+            "let rec g l = match l with x :: rest when x > 100 -> g rest | _ -> l"
+            "let rec g n l = if n = 0 then List.drop 1 l else h (n - 1) l\nand h n l = if n = 0 then List.take 2 l else g (n - 1) l\nlet g l = g 3 l"
+            "let rec g_of n l = if n = 0 then List.drop 1 l else g_of (n - 1) l\nlet g l = if List.len l > 100 then [] else g_of 3 l"
+            "let g (l: List<Int>) = if l = [] then [] else l"
+            "let g (l: List<Int>) =\n    let mut last = []\n    for x in l do last <- l\n    last"
+            "let g (l: List<Int>) =\n    let mut last = [1]\n    last <- l\n    last"
+            "let g l = 0 :: l"
+            "let g l = List.push 0 l"
+            "let g l = l @ [1, 2]"
+            "let g (l: List<Int>) = Map.set \"a\" l Map.empty"
+        ] {
+            // The other two have room before or after them, where `g` can put something without a copy.
+            for made in ["", "a <- 5 :: List.drop 1 a\n    ", "a <- List.push 4 (List.take 3 a)\n    "] {
+                let is_fun = g.contains("fun ()") || g.contains("h ()")
+                let src = "$g\nlet f (n: Int) =\n    let mut a = [1, 2, 3, 4]\n    a <- List.set 0 5 a\n    ${made}let b = g a\n    let before = Debug.show ${if is_fun { "(b ())" } else { "b" }}\n    a <- List.set 1 9 a\n    a <- List.set 2 9 a\n    a <- List.set 0 9 a\n    before = Debug.show ${if is_fun { "(b ())" } else { "b" }} && a = [9, 9, 9, 4]\n"
+                let p = match host.compile(src) { .Ok(p) => p.clone(), .Err(problems) => { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln(problems[0].render("x", src)) }; fail std.NotFound {} } }
+                let is_so = p.call("f", [.Int(0)], Limits {}) catch { e => .Str(e.fault.message) }
+                if !(is_so is .Bool(true)) { provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("$src\n${is_so.text() ?? "false"}") } }
+                assert is_so is .Bool(true)
+            }
+        }
+    }
+}
+
+test "a list that changes while a call is put together" {
+    provide { heme.Natives.None } {
+        for g in ["let g l n = List.sum l + n", "let g l n =\n    let mut s = n\n    for x in l do s <- s + x\n    s"] {
+            let src = "$g\nlet x =\n    let mut a = [1, 2, 3]\n    a <- List.set 0 5 a\n    (g a (match () with _ ->\n        a <- List.set 0 100 a\n        1000), a)"
+            assert quick(src) == "(1010, [100, 2, 3])"
+        }
+    }
+}
+
+test "setting an item" {
+    provide { heme.Natives.None } {
+        assert quick("let x = (List.set 1 9 [1, 2, 3], [1, 2, 3] |> List.set 2 9, List.set 0 \"a\" [\"b\"])") == "([1, 9, 3], [1, 2, 9], ['a'])"
+        assert quick("let x = List.fold (fun l i -> List.set i (i * i) l) (List.repeat 4 0) [1, 3]") == "[0, 1, 0, 9]"
+        for (i, l) in [("3", "[1, 2, 3]"), ("-1", "[1, 2, 3]"), ("0", "[]"), ("Int.max", "[1]"), ("Int.min", "[1]")] {
+            for src in ["let x = List.set $i 0 $l", "let x =\n    let mut a = $l\n    a <- List.set $i 0 a\n    a"] { assert quick(src).starts_with("failed: there's no item") }
+        }
+    }
+}

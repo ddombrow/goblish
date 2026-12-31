@@ -43,6 +43,11 @@ pub enum Op {
     Part, Copy, SetPart
     // The first item of `b`, the ones after it, item `c`, `b :: c`, and `b` with `c` after it.
     Head, Tail, Item, Cons, Push
+    /// Puts where the heap ends in `a`: the list or map in some register is seen by something else now, so only what's made from here
+    /// on is its own.
+    Share
+    /// Puts `b + 1` at `b` in the list or map `a`, right there if that's its own: from the place in `c` on.
+    SetItem
     // The length of the text, bytes or list `b`, and byte or item `b` of `c`. If there's none, `a` stays what it is.
     Len, Byte, Get
     /// Byte `b` of `c`, or 0 if there's none.
@@ -65,9 +70,10 @@ pub struct Ins { pub op: Op, pub a: u16, pub b: u16 = 0, pub c: u16 = 0 }
 pub fn Ins.k(i: Ins) -> u32 { i.b.to_u32() | (i.c.to_u32() << 16) }
 pub fn Ins.with(op: Op, a: u16, k: u32) -> Ins { Ins { op, a, b: (k & 65535).to_u16(), c: (k >> 16).to_u16() } }
 
-/// A function. `held` is how many values it uses from around it.
+/// A function. `held` is how many values it uses from around it, and `looks` has a bit for each parameter that's a list or map which
+/// nothing has any more once the function is done.
 @derive(Copy)
-pub struct Proto { pub start: u32 = 0, pub arity: u32, pub registers: u32 = 0, pub held: u32 = 0 }
+pub struct Proto { pub start: u32 = 0, pub arity: u32, pub registers: u32 = 0, pub held: u32 = 0, pub looks: u32 = 0 }
 
 /// Something that isn't written in Heme.
 @derive(Copy)
