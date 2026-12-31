@@ -200,7 +200,7 @@ let shown = one.call("show", [.Kept("state")])?             // only this is conv
 What's kept can be of any size. A function can be kept in a record or union whose definition says the function's type, but not
 in a list, a tuple or by itself. The type has to be fixed, so say what it is with `host.expect`:
 a script's own `let tick n list = List.push n list` works for lists of anything, and nothing says which. It never changes:
-`keep` replaces it, and if the call fails, it stays as it was. `max_bytes` is for all of an instance, and `max_steps` for each call. Instances share nothing.
+`keep` replaces it, and if the call fails, it stays as it was. `max_bytes` is for all of an instance, and `max_steps` for each call. What's kept can be about half of `max_bytes`: what grows is moved to a larger place, and for that moment there has to be room for both. Instances share nothing.
 
 ## Without one
 

@@ -14,6 +14,8 @@ To change:
 Added:
 - `max_bytes` is for what a call holds, and not for all it ever makes: when there's no more room, what isn't used any more goes. That
   counts as steps, so near its limit a call can take more of them. Calls that don't get there are as before.
+- Lists and maps are changed in place in more cases: `x <- ...` with an `if`, a `match` or a block that ends in a change, short functions
+  that change what they're given, and `List.fold` with a function that's written right there. That function's steps are now those of a loop.
 - `RunError.callers` has the last calls that led to a failure, and `heme run` shows them.
 - `\u00e9` and `\U0001F600` in text, as in F#.
 

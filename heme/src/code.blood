@@ -120,6 +120,10 @@ pub struct Code {
     /// `List.sum_by` in `protos`, and the one for floats.
     pub sum_by: u32 = 4294967295
     pub sum_by_float: u32 = 0
+    /// `List.fold` in `protos`.
+    pub fold: u32 = 4294967295
+    /// Only for tests: whether nothing is changed in place, and no fold is a loop.
+    pub is_simple: bool = false
     /// Where the script itself starts, after everything of its host.
     pub own: u64 = 0
     /// Where each file of it starts, if there are several. The script itself is the last one, and has no name.

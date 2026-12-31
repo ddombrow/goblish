@@ -62,7 +62,7 @@ test "what isn't used any more is no limit" {
     provide { heme.Natives.None } {
         for (src, want) in [
             (LISTS, "20000000")
-            ("let main = $\"{[0..99999] |> List.fold (fun m i -> Map.set $\"{i % 5000}\" i m) Map.empty |> Map.values |> List.sum}\"", "487497500")
+            ("let add m i = Map.set $$\"{i % 5000}\" i m\nlet main = $\"{[0..99999] |> List.fold add Map.empty |> Map.values |> List.sum}\"", "487497500")
             // Text, and in calls that aren't done yet.
             ("let rec go n s = if n = 0 then Str.len s else go (n - 1) (Str.repeat 2000 \"ab\" |> Str.take (1000 + n % 7))\nlet main = $\"{go 50000 \"\"}\"", "1001")
             ("let rec deep n =\n    let big = List.repeat 2000 n\n    if n = 0 then 0 else List.len big + deep (n - 1) - 1999\nlet main = $\"{List.sum (List.map (fun _ -> deep 100) [1..60])}\"", "6000")

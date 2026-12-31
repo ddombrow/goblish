@@ -53,6 +53,7 @@ pub fn Host.new() -> Host {
             h.homes[id] = at
         }
     }
+    if h.homes[h.env.value_ids.get("List.fold") ?? 0] is .Fun(p) { h.code.fold = p }
     if h.homes[h.env.value_ids.get("List.sum_by") ?? 0] is .Fun(p) {
         h.code.sum_by = p
         h.code.sum_by_float = floats

@@ -2,23 +2,41 @@
 ///
 /// `x <- List.set i v x` makes a new list, but if nothing else has the old one, that can be changed instead. So a name that's
 /// used like this has a second register: where the heap ended when something else last got to see its value (`Op.Share`). What the
-/// name has from there on was made by such changes, and is its own. A name can't be used in a function inside, so all of this is
-/// in one place.
+/// name has from there on was made by such changes, and is its own. A mark that's too high is always right, and costs one copy.
+///
+/// Such names are those made with `let mut`, the first parameter of a function that's written in a `List.fold`, and for as long as a
+/// short function is put where it's called, its parameter.
 namespace heme
 
-/// Finds these names.
-fn Compiler.find_owners(mut c: Compiler, k: heme.check.Checked) {
+/// The names that change somewhere, with what they get there.
+fn Compiler.find_sets(mut c: Compiler, k: heme.check.Checked) {
     for e in k.script.exprs {
-        if e is .Block(list) { for s in list { if s is .Set { value, .. } && c.changes(k, value, k.set_binders[value]) == .Some(true) { c.owners.insert(k.set_binders[value], 0) } } }
+        if e is .Block(list) { for s in list { if s is .Set { value, .. } {
+            let id = k.set_binders[value]
+            let all = c.sets.remove(id) ?? []
+            all.push(value)
+            c.sets.insert(id, move all)
+        } } }
     }
+}
+
+/// Whether it's of use that the name `id` has such a register.
+fn Compiler.can_own(c: Compiler, k: heme.check.Checked, id: u32) -> bool {
+    if c.code.is_simple { return false }
+    let .Some(all) = c.sets.get_view(id) else { return false }
+    for value in all { if c.changes(k, value, id, MAX_INLINE_DEPTH) == .Some(true) { return true } }
+    false
 }
 
 fn Compiler.own_of(c: Compiler, id: u32) -> Option<u16> { if c.owners.len() == 0 { .None } else { c.owners.get_cloned(id) } }
 
+/// Whether `id` has a register in the function that's being compiled. One inside it has its own copy of what it uses.
+fn Compiler.is_here(c: Compiler, id: u32) -> bool { if c.homes[id] is .Register { owner, .. } { owner == c.work[c.now()].proto } else { false } }
+
 /// Something else may have what's in `id` after this, unless `e` only looks at it.
 @inline
 fn Compiler.share(mut c: Compiler, k: heme.check.Checked, e: u32, id: u32) {
-    if c.owners.len() > 0 && c.owners.get_cloned(id) is .Some(own) && !c.looks.contains(e) { c.emit(k.script.expr_spans[e], Ins { op: .Share, a: own }) }
+    if c.owners.len() > 0 && c.owners.get_cloned(id) is .Some(own) && !c.looks.contains(e) && c.is_here(id) { c.emit(k.script.expr_spans[e], Ins { op: .Share, a: own }) }
 }
 
 /// What `e` calls and with what, also as `x |> f y`.
@@ -40,52 +58,150 @@ fn Compiler.library_call(c: Compiler, k: heme.check.Checked, e: u32) -> Option<(
     if k.expr_refs[f] is .Extern(id) && c.outside[id] is .Native(n) && c.code.natives[n].body is .Library(which) && c.code.natives[n].arity.to_u64() == args.len() { .Some((which, args.clone())) } else { .None }
 }
 
-/// Whether `e` is what `id` has, only with things in it changed, added or taken away. Then what was its own still is, and nothing else
-/// has anything of it. The answer says if anything is changed that can be done in place.
-fn Compiler.changes(c: Compiler, k: heme.check.Checked, e: u32, id: u32) -> Option<bool> {
+/// What a name that has its own register is changed to: the name, where its value is, and that register. For `Goal.Change`.
+@derive(Copy)
+struct Target { id: u32, at: u16, own: u16 }
+
+priv fn either(a: Option<bool>, b: Option<bool>) -> Option<bool> { if a is .None { b } else { .Some(a == .Some(true) || b == .Some(true)) } }
+
+/// Whether `e` can be what `id` has, only with things in it changed, added or taken away. The answer says if anything is changed that
+/// can be done in place. It's only about what's worth it: `change` is right for everything.
+fn Compiler.changes(c: Compiler, k: heme.check.Checked, e: u32, id: u32, depth: u32) -> Option<bool> {
     let x = plain(k.script, e)
     match k.script.exprs[x] {
         .Var(_) => if k.expr_refs[x] is .Binder(own) && own == id { .Some(false) } else { .None }
-        .Binary { op: .Cons, right, .. } => c.changes(k, right, id)
+        .Binary { op: .Cons, right, .. } => c.changes(k, right, id, depth)
+        .If { yes, no, .. } if no != heme.check.NONE => either(c.changes(k, yes, id, depth), c.changes(k, no, id, depth))
+        .Match { arms, .. } => {
+            let out: Option<bool> = .None
+            for a in arms { out = either(out, c.changes(k, a.body, id, depth)) }
+            out
+        }
+        .Block(list) => if list.len() > 0 && list[list.len() - 1] is .Do(last) { c.changes(k, last, id, depth) } else { .None }
         _ => match c.library_call(k, x) {
-            .Some((.ListSet | .MapSet, args)) => if c.changes(k, args[2], id) is .Some(_) { .Some(true) } else { .None }
-            .Some((.ListPush | .ListTake | .ListDrop | .ListSlice | .MapRemove, args)) => c.changes(k, args[args.len() - 1], id)
-            _ => .None
+            .Some((.ListSet | .MapSet, args)) => if c.changes(k, args[2], id, depth) is .Some(_) { .Some(true) } else { .None }
+            .Some((.ListPush | .ListTake | .ListDrop | .ListSlice | .MapRemove, args)) => c.changes(k, args[args.len() - 1], id, depth)
+            .Some(_) => .None
+            .None => {
+                let .Some((short, args, i)) = c.short_change(k, x, id, depth) else { return .None }
+                either(c.changes(k, args[i], id, depth - 1), c.changes(k, short.body, name_in(k, short.params[i]), depth - 1))
+            }
         }
     }
 }
 
-/// Does that with what's in register `at`. Everything that's worked out on the way comes before the first change.
-fn Compiler.change(mut c: Compiler, k: heme.check.Checked, e: u32, at: u16, own: u16) {
-    let x = plain(k.script, e)
-    let span = k.script.expr_spans[x]
-    if k.script.exprs[x] is .Binary { op: .Cons, left, right } {
-        let v = c.operand(k, left)
-        c.change(k, right, at, own)
-        return c.emit(span, Ins { op: .Cons, a: at, b: v, c: at })
+/// If `e` calls a short function that changes one of its parameters, that function, the arguments, and which one it is. That has to be
+/// something that `id` changes to, and nothing after it can change `id` itself.
+priv fn Compiler.short_change(c: Compiler, k: heme.check.Checked, e: u32, id: u32, depth: u32) -> Option<(Short, Vec<u32>, u64)> {
+    if depth == 0 { return .None }
+    let .Some((f, args)) = call_in(k.script, e) else { return .None }
+    let .Binder(callee) = k.expr_refs[f] else { return .None }
+    let .Some(short) = c.shorts.get_cloned(callee) else { return .None }
+    if short.params.len() != args.len() { return .None }
+    let i = args.len()
+    while i > 0 {
+        i -= 1
+        let is_last = i + 1 == args.len()
+        let is_name = k.script.exprs[plain(k.script, args[i])] is .Var(_)
+        if (is_last || is_name) && c.changes(k, args[i], id, depth - 1) is .Some(_) && c.changes(k, short.body, name_in(k, short.params[i]), depth - 1) is .Some(_) { return .Some((short, args.clone(), i)) }
+        if !cannot_set(k.script, args[i], 3) { return .None }
     }
-    let .Some((which, args)) = c.library_call(k, x) else { return }
+    .None
+}
+
+/// Works out `e` where the target is, which is one of the last things in what the name gets. Everything that's needed on the way comes before
+/// the first change. After this the register says again from where on what's there is its own: if it's worked out in any other way, that's
+/// nothing so far.
+fn Compiler.change(mut c: Compiler, k: heme.check.Checked, e: u32) {
+    let t = c.target ?? return
+    let at = t.at
+    let span = k.script.expr_spans[e]
+    if k.script.exprs[e] is .Var(_) && k.expr_refs[e] is .Binder(id) && id == t.id { return }
+    if c.changes(k, e, t.id, MAX_INLINE_DEPTH) is .Some(_) {
+        if k.script.exprs[e] is .Binary { op: .Cons, left, right } {
+            let v = c.operand(k, left)
+            c.put(k, right, at, .Change)
+            return c.emit(span, Ins { op: .Cons, a: at, b: v, c: at })
+        }
+        if c.library_call(k, e) is .Some((which, args)) { return c.change_by(k, e, which, args) }
+        if c.inside < MAX_INLINE_DEPTH && c.short_change(k, e, t.id, MAX_INLINE_DEPTH) is .Some((short, args, i)) && short.size <= c.growth { return c.change_short(k, span, short, args, i) }
+    }
+    c.put(k, e, at, .Value)
+    c.emit(span, Ins { op: .Share, a: t.own })
+}
+
+/// The same for a function of the library, whose last argument is what changes.
+priv fn Compiler.change_by(mut c: Compiler, k: heme.check.Checked, e: u32, which: Lib, args: Vec<u32>) {
+    let t = c.target ?? return
+    let at = t.at
+    let span = k.script.expr_spans[e]
     let last = args.len() - 1
     if which == .ListPush {
         let v = c.operand(k, args[0])
-        c.change(k, args[last], at, own)
+        c.put(k, args[last], at, .Change)
         return c.emit(span, Ins { op: .Push, a: at, b: at, c: v })
     }
     if which == .ListSet || which == .MapSet {
         let from = c.in_order(k, args.view_of()[0..last])
-        c.change(k, args[last], at, own)
-        return c.emit(span, Ins { op: .SetItem, a: at, b: from, c: own })
+        c.put(k, args[last], at, .Change)
+        return c.emit(span, Ins { op: .SetItem, a: at, b: from, c: t.own })
     }
     let to = c.take(1)
     let _ = c.in_order(k, args.view_of()[0..last])
     // The arguments of a call are next to each other.
-    let mark = c.mark()
-    c.change(k, args[last], at, own)
-    c.free_to(mark)
+    c.put(k, args[last], at, .Change)
     let r = c.take(1)
     c.emit(span, Ins { op: .Move, a: r, b: at })
-    if k.expr_refs[(call_in(k.script, x) ?? return).0] is .Extern(id) && c.outside[id] is .Native(n) { c.emit(span, Ins { op: .CallNative, a: to, b: n.to_u16(), c: args.len().to_u16() }) }
+    if k.expr_refs[(call_in(k.script, e) ?? return).0] is .Extern(id) && c.outside[id] is .Native(n) { c.emit(span, Ins { op: .CallNative, a: to, b: n.to_u16(), c: args.len().to_u16() }) }
     c.emit(span, Ins { op: .Move, a: at, b: to })
+}
+
+/// The same for a short function that's put here. Its parameter `i` is the target for as long as that takes.
+priv fn Compiler.change_short(mut c: Compiler, k: heme.check.Checked, span: heme.syntax.Span, short: Short, args: Vec<u32>, i: u64) {
+    let t = c.target ?? return
+    c.growth -= short.size
+    let regs: Vec<u16> = []
+    for n in 0..args.len() {
+        if n == i {
+            c.put(k, args[n], t.at, .Change)
+            regs.push(t.at)
+        } else {
+            // It's in use for as long as the function, whatever else was found out about this place.
+            let _ = c.looks.remove(plain(k.script, args[n]))
+            regs.push(c.operand(k, args[n]))
+        }
+    }
+    let owner = c.work[c.now()].proto
+    for n in 0..args.len() { c.homes[name_in(k, short.params[n])] = .Register { owner, at: regs[n] } }
+    let p = name_in(k, short.params[i])
+    c.owners.insert(p, t.own)
+    c.target = .Some(Target { id: p, ..t })
+    c.inside += 1
+    let start = c.length()
+    c.put(k, short.body, t.at, .Change)
+    c.note_unfolded(start, span)
+    c.inside -= 1
+    c.target = .Some(t)
+    let _ = c.owners.remove(p)
+}
+
+/// Whether matching with these patterns gives nothing a name that's the list itself or a part of it, but only items.
+fn only_items(k: heme.check.Checked, arms: Vec<heme.syntax.Arm>) -> bool {
+    for a in arms { if !has_no_rest(k, a.pat) || (a.guard != heme.check.NONE && !cannot_set(k.script, a.guard, 3)) { return false } }
+    true
+}
+
+priv fn has_no_rest(k: heme.check.Checked, p: u32) -> bool {
+    match k.script.pats[p] {
+        .Any | .List(_) => true
+        .Cons { tail, .. } => has_no_rest(k, tail)
+        .Typed { pat, .. } => has_no_rest(k, pat)
+        .Or(list) => {
+            for x in list { if !has_no_rest(k, x) { return false } }
+            true
+        }
+        _ => false
+    }
 }
 
 // Only looking
