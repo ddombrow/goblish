@@ -3,7 +3,7 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` only fixes things.
 
-## Unreleased
+## 0.4.0
 
 To change:
 - `Str.take`, `Str.drop` and `Str.slice` stop before a character that they'd cut in two, instead of failing. So `Str.take 1 "é"` is
@@ -18,7 +18,6 @@ Added:
   that change what they're given, and `List.fold` with a function that's written right there. That function's steps are now those of a loop.
 - `RunError.callers` has the last calls that led to a failure, and `heme run` shows them.
 - `\u00e9` and `\U0001F600` in text, as in F#.
-
 - What a script gives gets to the program faster if there are many tuples or cases in it.
 
 Fixed:
