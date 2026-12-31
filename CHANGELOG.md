@@ -1,14 +1,17 @@
 # Changes
 
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
-under "To change". `0.X.Y` only fixes things.
+under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
-## Unreleased
+## 0.4.1
 
 Added:
 - `{ x, y }` in a pattern is short for `{ x = x, y = y }`, as in `let { x, y } = point`.
 - `Map.of_list`, `Map.map` and maps from a program take less time and memory, above all if their keys are in order. Then they also take
   fewer steps. `Json.parse` takes less memory for large objects.
+
+Changed:
+- A map from a program whose keys aren't in order takes a few more steps, as looking at their order counts too.
 
 ## 0.4.0
 
