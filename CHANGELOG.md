@@ -5,6 +5,9 @@ under "To change". `0.X.Y` only fixes things.
 
 ## Not released yet
 
+Added:
+- Text between `"""` can go over several lines, and nothing in it has to be escaped. `$"""` can have values in it.
+
 Fixed:
 - When a script takes too long, the line is that of the loop it's in, and not the one before.
 

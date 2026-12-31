@@ -48,6 +48,11 @@ pub struct Lexed {
 pub const MAX_SOURCE: u64 = 1048576
 pub const MAX_PROBLEMS: u64 = 20
 
+/// A hole that's open, with the braces that are open in it. `text` is the opening quote of what it's in, and `is_long` whether
+/// that's `"""`.
+@derive(Copy)
+priv struct Hole { braces: u64 = 0, text: Span, is_long: bool }
+
 priv struct Lexer {
     src: str
     at: u64 = 0
@@ -56,8 +61,7 @@ priv struct Lexer {
     col: u32 = 1
     col_at: u64 = 0
     fresh: bool = true
-    /// Open braces inside each open hole.
-    holes: Vec<u64> = []
+    holes: Vec<Hole> = []
     /// What lines are indented with, once one is: a space, a tab or 0.
     indent: u8 = 0
     ids: Map<str, u32>
@@ -75,6 +79,14 @@ priv fn Lexer.span_from(mut l: Lexer, from: u64) -> Span {
     l.col = col
     if from > l.col_at { l.col_at = from }
     Span { from: from.to_u32(), to: l.at.to_u32(), line: l.line, col: l.col }
+}
+
+/// Moves past the end of a line.
+priv fn Lexer.new_line(mut l: Lexer) {
+    l.at += 1
+    l.line += 1
+    l.col = 1
+    l.col_at = l.at
 }
 
 /// From `start` to where the lexer is now.
@@ -166,10 +178,7 @@ priv fn Lexer.next(mut l: Lexer) {
     while true {
         let b = l.peek(0)
         if b == '\n' {
-            l.at += 1
-            l.line += 1
-            l.col = 1
-            l.col_at = l.at
+            l.new_line()
             l.fresh = true
             start = true
             before = l.at
@@ -206,28 +215,32 @@ priv fn Lexer.next(mut l: Lexer) {
         return l.push(if is_upper(b) { .Upper(id) } else { .Lower(id) }, span, spaced)
     }
     if b == '"' {
-        l.at += 1
-        return l.text(from, spaced)
+        let is_long = l.is_long_quote()
+        l.at += if is_long { 3 } else { 1 }
+        return l.text(from, spaced, is_long)
     }
     if b == '$' && l.peek(1) == '"' {
-        l.at += 2
+        l.at += 1
+        let is_long = l.is_long_quote()
+        l.at += if is_long { 3 } else { 1 }
         let span = l.span_from(from)
         l.push(.TextStart, span, spaced)
-        return l.piece()
+        return l.piece(span, is_long)
     }
     if b == '\'' { return l.quote(spaced) }
     if l.holes.len() > 0 {
         let last = l.holes.len() - 1
-        if b == '{' { l.holes[last] += 1 }
+        if b == '{' { l.holes[last].braces += 1 }
         if b == '}' {
-            if l.holes[last] == 0 {
-                l.holes.pop() ?? 0
+            let hole = l.holes[last]
+            if hole.braces == 0 {
+                l.holes.truncate(last)
                 l.at += 1
                 let span = l.span_from(from)
                 l.push(.HoleEnd, span, spaced)
-                return l.piece()
+                return l.piece(hole.text, hole.is_long)
             }
-            l.holes[last] -= 1
+            l.holes[last].braces -= 1
         }
     }
     l.symbol(spaced)
@@ -428,35 +441,49 @@ priv fn Lexer.quote(mut l: Lexer, spaced: bool) {
 
 priv fn to_text(b: std.bytes.Bytes) -> str { b.to_str() ?? "" }
 
+priv const NOT_CLOSED: str = "this text has no closing quote"
+priv const ONE_LINE: str = "text ends on the line it starts on; `\\n` is a line break, and text between `\"\"\"` can have several lines"
+priv const LONG_NOT_CLOSED: str = "this text has no closing `\"\"\"`"
+
+priv fn Lexer.is_long_quote(l: Lexer) -> bool { l.peek(0) == '"' && l.peek(1) == '"' && l.peek(2) == '"' }
+
+/// Whether more of a text follows, and not its closing quote or what a text can't have.
+priv fn Lexer.in_text(l: Lexer, is_long: bool) -> bool {
+    l.at < l.src.len() && if is_long { !l.is_long_quote() } else { l.peek(0) != '"' && l.peek(0) != '\n' }
+}
+
+/// Takes one byte of a text over. Everything in a long one is what it looks like, except that all line ends are the same, so it
+/// doesn't matter what git or an editor makes of them.
+priv fn Lexer.text_byte(mut l: Lexer, mut out: std.bytes.Bytes, is_long: bool) {
+    let b = l.peek(0)
+    if b == '\\' && !is_long { return out.push_byte(l.escape()) }
+    if b == '\n' { l.new_line() } else { l.at += 1 }
+    if !(b == '\r' && l.peek(0) == '\n') { out.push_byte(b) }
+}
+
 /// Plain text, from after its opening quote.
-priv fn Lexer.text(mut l: Lexer, from: u64, spaced: bool) {
+priv fn Lexer.text(mut l: Lexer, from: u64, spaced: bool, is_long: bool) {
     let start = l.span_from(from)
     let out = std.bytes.Bytes.new()
-    while l.at < l.src.len() && l.peek(0) != '"' && l.peek(0) != '\n' {
-        if l.peek(0) == '\\' { out.push_byte(l.escape()) } else {
-            out.push_byte(l.peek(0))
-            l.at += 1
-        }
-    }
-    let closed = l.peek(0) == '"'
-    if closed { l.at += 1 }
+    while l.in_text(is_long) { l.text_byte(mut out, is_long) }
+    let closed = l.at < l.src.len() && l.peek(0) == '"'
+    if closed { l.at += if is_long { 3 } else { 1 } }
     let span = l.reaching(start)
     if !closed {
-        l.complain(span, "this text has no closing quote", "text ends on the line it starts on; `\\n` is a line break")
+        l.complain(span, if is_long { LONG_NOT_CLOSED } else { NOT_CLOSED }, if is_long { "" } else { ONE_LINE })
         return l.push(.Bad, span, spaced)
     }
     let id = l.string(to_text(out))
     l.push(.Str(id), span, spaced)
 }
 
-/// Text with holes, up to the next hole or the closing quote.
-priv fn Lexer.piece(mut l: Lexer) {
+/// Text with holes, up to the next hole or the closing quote. `text` is where all of it starts.
+priv fn Lexer.piece(mut l: Lexer, text: Span, is_long: bool) {
     let from = l.at
     let start = l.span_from(from)
     let out = std.bytes.Bytes.new()
-    while l.at < l.src.len() && l.peek(0) != '"' && l.peek(0) != '\n' {
+    while l.in_text(is_long) {
         let b = l.peek(0)
-        if b == '\\' { out.push_byte(l.escape()); continue }
         if b == '{' && l.peek(1) != '{' { break }
         if b == '}' && l.peek(1) != '}' {
             l.at += 1
@@ -464,8 +491,8 @@ priv fn Lexer.piece(mut l: Lexer) {
             l.complain(span, "this `}` closes nothing", "write `}}` for a brace in this kind of text")
             continue
         }
-        l.at += if b == '{' || b == '}' { 2 } else { 1 }
-        out.push_byte(b)
+        if b == '{' || b == '}' { l.at += 1 }
+        l.text_byte(mut out, is_long)
     }
     let b = l.peek(0)
     if l.at > from {
@@ -477,15 +504,15 @@ priv fn Lexer.piece(mut l: Lexer) {
     if b == '{' {
         l.at += 1
         let span = l.span_from(mark)
-        l.holes.push(0)
+        l.holes.push(Hole { text, is_long })
         return l.push(.HoleStart, span, false)
     }
     if b == '"' {
-        l.at += 1
+        l.at += if is_long { 3 } else { 1 }
         let span = l.span_from(mark)
         return l.push(.TextEnd, span, false)
     }
     let span = l.span_from(mark)
-    l.complain(span, "this text has no closing quote", "text ends on the line it starts on; `\\n` is a line break")
+    if is_long { l.complain(text, LONG_NOT_CLOSED, "") } else { l.complain(span, NOT_CLOSED, ONE_LINE) }
     l.push(.Bad, span, false)
 }

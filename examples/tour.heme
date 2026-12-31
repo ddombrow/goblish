@@ -9,6 +9,8 @@ let answer = 42                     // Int, of 64 bits. Too large a result is a 
 let half = 0.5                      // Float. The two don't mix by themselves: `Int.to_float answer * half`
 let name = "Heme"                   // Str
 let shout = $"{name} is {answer}!"  // With values in it
+let lines = """All of this is
+one text, "quotes" and \ too."""    // As it's written. `$"""` can have values in it.
 let letter = 'a'                    // One ASCII character is a number: 97
 let pair = (1, "one")               // A tuple
 let primes = [2, 3, 5, 7]           // A list, with items of one type

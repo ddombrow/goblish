@@ -325,6 +325,7 @@ Much is the same as in F#. This isn't:
 | `let x = 1` | Always on a line of its own: there's no `let … in` |
 | `List<Int>`, `Str`, `List.sort_by` | Types start with a capital letter, and other names are in snake case |
 | `Str.len "é"` is 2 | Lengths and places in a `Str` are in bytes. `Str.split ""` gives the characters |
+| `"a` | Text ends on its line, unless it's between `"""`, which works as in F#. Line ends in there are always `\n` |
 | `'a'` is 97 | There's no type for a character |
 | `9223372036854775807 + 1` is a failure | An `Int` has 64 bits and never wraps around |
 | `List.reduce` gives an `Option` | So does everything else that can have no answer, such as `List.find` and `Map.get` |

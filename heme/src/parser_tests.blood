@@ -110,7 +110,7 @@ test "what's wrong and where" {
     assert dump("let x = ") == "1:9 expected an expression after `=`, but found the end of the script"
     assert dump("let x =\n1") == "2:1 expected an expression after `=`, but found a number (indent it further than the line it belongs to)"
     assert dump("let x = a == b") == "1:11 `==` means nothing here (write `=` to compare)"
-    assert dump("let x = \"a") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break)"
+    assert dump("let x = \"a") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break, and text between `\"\"\"` can have several lines)"
     assert dump("let x = 9223372036854775808") == "1:9 this number is too large (an Int goes up to 9223372036854775807)"
     assert dump("let x = 0xffffffffffffffff") == "1:9 this number is too large (an Int goes up to 9223372036854775807)"
     assert dump("let x = 12ab") == "1:9 `12ab` is not a number"
@@ -197,7 +197,7 @@ test "an if on one line leaves the else below it to the if around it" {
 }
 
 test "a token starts where it starts, whatever is wrong inside it" {
-    assert dump("let x = \"ab\\qcd") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break)\n1:12 there's no such escape (these are: \\n \\t \\r \\0 \\\\ \\\" \\')"
+    assert dump("let x = \"ab\\qcd") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break, and text between `\"\"\"` can have several lines)\n1:12 there's no such escape (these are: \\n \\t \\r \\0 \\\\ \\\" \\')"
     for src in ["let x = \"ab\\qcd\" 1", "let x = '\\q' 1"] {
         let l = lex(src)
         assert l.problems.len() == 1
@@ -318,4 +318,64 @@ test "ranges, functions of cases, and operators as functions" {
     let changing = "let f x =\n    let mut y = x\n    y <- y + 1\n    y"
     assert dump(changing.replace("mut", "mutable")) == dump(changing) && dump(changing).contains("let mut y")
     assert parse("let mutable y = 1").problems[0].message == parse("let mut y = 1").problems[0].message
+}
+
+test "text over several lines" {
+    provide { heme.Natives.None } {
+        let host = heme.Host.new()
+        let q = "\"\"\""
+        for (src, want) in [
+            ("let x = ${q}a \"b\" \\n\nc$q", "a \"b\" \\n\nc")
+            ("let x = $q$q", "")
+            ("let x = ${q}a\r\n  b\rc\r\n$q", "a\n  b\rc\n")
+            // What's further to the left than the block it's in doesn't end it, and things can follow the closing quotes.
+            ("let f (a: Str) b = a + b\nlet x =\n    let y = f $q\none\n  two$q \"!\"\n    y + \"?\"", "\none\n  two!?")
+            ("let x = $q\nlet y = 1\n$q", "\nlet y = 1\n")
+            ("let x = match ${q}a\nb$q with\n    | ${q}a\nb$q -> \"yes\"\n    | _ -> \"no\"", "yes")
+            ("let n = 3\nlet x = $$${q}{n}\n{{\"n\": {n + 1}}}\\{$q\n$q}\n{\n  n\n}$q", "3\n{\"n\": 4}\\\n\n3")
+            // An ordinary one in a hole, and the other way round.
+            ("let x = $$${q}a{$$\"b{1}\"}\n{Str.concat [$q\"-$q, \"}\"]}$q", "ab1\n\"-}")
+            ("let x = $$\"a{${q}b\nc$q}d\"", "ab\ncd")
+        ] {
+            let got = match host.compile(src) {
+                .Ok(p) => match p.call("x", [], heme.Limits {})? { .Str(s) => s.clone(), _ => "not a text" }
+                .Err(problems) => problems[0].render("x", src)
+            }
+            assert got == want
+        }
+        // What's after them is still where it is.
+        assert dump("let x = ${q}é\né$q + 1a") == "2:8 `1a` is not a number"
+        assert dump("let x = $$${q}\né{\n 1a}$q") == "3:2 `1a` is not a number"
+        assert dump("let x = $$${q}a\n  é}$q") == "2:4 this `}` closes nothing (write `}}` for a brace in this kind of text)"
+        assert dump("let x = 1\nlet y = ${q}a\nlet z = 1") == "2:9 this text has no closing `\"\"\"`"
+        assert dump("let y = $$${q}a\n{1}\nb") == "1:9 this text has no closing `\"\"\"`"
+        assert dump("let x = ${q}a\n$q\nlet y = 1").ends_with("y = 1")
+    }
+}
+
+test "any text can be between three quotes" {
+    provide { heme.Natives.None } {
+        let host = heme.Host.new()
+        let bits = ["\"", "\"\"", "\"\"\"", "$$", "{", "}", "{{", "}}", "\n", "\r\n", "\\", "a", "é", " ", "//", "let", "1"]
+        let seed = 7u64
+        for _i in 0..3000 {
+            let inside = ""
+            for _j in 0..seed / 65536 % 12 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                inside.push(bits[seed / 4294967296 % bits.len()])
+            }
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            for start in ["let x = \"\"\"", "let x = $$\"\"\""] {
+                let src = "$start$inside\"\"\"\nlet y = 1a"
+                let l = lex(src)
+                for d in l.problems { assert d.span.from <= d.span.to && d.span.to.to_u64() <= src.len() && d.render("x", src) != "" }
+                let is_plain = !inside.contains("\"\"\"") && !inside.ends_with("\"")
+                if !is_plain || (start.contains("$$") && (inside.contains("{") || inside.contains("}"))) { continue }
+                // The only mistake is the one after it, and that's on the right line.
+                assert l.problems.len() == 1 && l.problems[0].span.line.to_u64() == inside.split("\n").len() + 1 && l.problems[0].span.col == 9
+                let p = match host.compile("$start$inside\"\"\"") { .Ok(p) => p.clone(), .Err(_) => fail std.NotFound {} }
+                assert p.call("x", [], heme.Limits {})? is .Str(s) && s == inside.replace("\r\n", "\n")
+            }
+        }
+    }
 }
