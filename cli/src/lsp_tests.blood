@@ -1,0 +1,227 @@
+namespace goblish_cli
+
+priv fn message(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n$body" }
+
+/// What the server says when it gets `text`, each message on a line of its own.
+priv fn Server.says(mut s: Server, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        s.got.push_str(text)
+        s.take()?
+        let all = std.sys.Stdio.Capture.stdout_text()?
+        let out = ""
+        for one in all.split("Content-Length: ") {
+            if one == "" { continue }
+            let at = one.find("\r\n\r\n") ?? 0
+            let body = one[at + 4..one.len()].clone()
+            assert one[0..at] == "${body.len()}"
+            assert (std.json.Value.parse(body) ?? .Null) is .Object { .. }
+            out.push("$body\n")
+        }
+        out
+    }
+}
+
+priv fn Server.tell(mut s: Server, method: str, params: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { s.says(message("{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}"))? }
+
+/// What a question's answer has as its result, or all of what's said if there's none.
+priv fn Server.ask(mut s: Server, method: str, params: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let said = s.says(message("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$method\",\"params\":$params}"))?
+    let start = "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":"
+    if said.starts_with(start) { said[start.len()..said.len() - 2].clone() } else { said }
+}
+
+priv fn Server.ask_at(mut s: Server, method: str, uri: str, line: u64, column: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    s.ask("textDocument/$method", "{\"textDocument\":{\"uri\":\"$uri\"},\"position\":{\"line\":$line,\"character\":$column},\"context\":{\"includeDeclaration\":true}}")?
+}
+
+priv fn Server.open_file(mut s: Server, uri: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    s.tell("textDocument/didOpen", "{\"textDocument\":{\"uri\":\"$uri\",\"languageId\":\"goblish\",\"version\":1,\"text\":${quoted(text)}}}")?
+}
+
+priv fn Server.change(mut s: Server, uri: str, version: u64, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    s.tell("textDocument/didChange", "{\"textDocument\":{\"uri\":\"$uri\",\"version\":$version},\"contentChanges\":[{\"text\":${quoted(text)}}]}")?
+}
+
+priv const ALL: str = "{\"general\":{\"positionEncodings\":[\"utf-16\",\"utf-8\"]},\"workspace\":{\"didChangeWatchedFiles\":{\"dynamicRegistration\":true}},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"rename\":{\"prepareSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"signatureHelp\":{\"signatureInformation\":{\"parameterInformation\":{\"labelOffsetSupport\":true}}}}}"
+
+/// A server for an editor that can do `can`.
+priv fn started(can: str) -> Server needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let s = Server {}
+    let _ = s.ask("initialize", "{\"processId\":null,\"rootUri\":null,\"capabilities\":$can}")?
+    let _ = s.tell("initialized", "{}")?
+    s
+}
+
+priv fn span(line: u64, from: u64, to: u64) -> str { "{\"start\":{\"line\":$line,\"character\":$from},\"end\":{\"line\":$line,\"character\":$to}}" }
+
+priv fn none(uri: str, version: u64) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"version\":$version,\"diagnostics\":[]}}\n" }
+
+test "places in a text" {
+    let l = Lines.new("aé𝄞b\r\n\nc")
+    for (at, line, column, bytes) in [(0u64, 0u64, 0u64, 0u64), (1, 0, 1, 1), (3, 0, 2, 3), (7, 0, 4, 7), (8, 0, 5, 8), (10, 1, 0, 0), (11, 2, 0, 0), (12, 2, 1, 1)] {
+        assert l.place(at, false) == (line, column) && l.place(at, true) == (line, bytes)
+        assert l.at(line, column, false) == at && l.at(line, bytes, true) == at
+    }
+    // Past the end of a line, within a character, and past the last line.
+    assert l.at(0, std.u64.MAX, false) == 8 && l.at(0, 3, false) == 3 && l.at(0, 2, true) == 1 && l.at(9, 0, false) == 12
+}
+
+test "files and their addresses" {
+    for (path, uri) in [("/a/b-c.goblish", "file:///a/b-c.goblish"), ("/a b/é%.goblish", "file:///a%20b/%C3%A9%25.goblish")] { assert uri_of(path) == uri && path_of(uri) == .Some(path.clone()) }
+    assert path_of("untitled:x") == .None && path_of("file:///a%zz") == .Some("/a%zz") && path_of("file:///%ff") == .None
+}
+
+test "how a session starts and ends" {
+    provide { std.sys.MemFs } {
+        let s = Server {}
+        assert s.ask("textDocument/hover", "{}")?.contains("-32002") && s.tell("textDocument/didOpen", "{}")? == ""
+        let said = s.ask("initialize", "{\"capabilities\":$ALL}")?
+        assert said.contains("\"positionEncoding\":\"utf-8\"") && said.contains("{\"prepareProvider\":true}")
+        assert s.tell("initialized", "{}")?.contains("**/*.goblish")
+        // The answer to that.
+        assert s.says(message("{\"jsonrpc\":\"2.0\",\"id\":\"watch\",\"result\":null}"))? == ""
+        assert s.ask("initialize", "{}")?.contains("-32600") && s.ask("made/up", "{}")?.contains("-32601") && s.tell("$$/made/up", "{}")? == ""
+        assert s.says(message("{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"made/up\"}"))?.contains("\"id\":\"a\\\"b\",")
+        assert s.says(message("{oh"))?.contains("-32700") && s.says(message("[1]"))?.contains("-32600")
+        // About a file that isn't there.
+        assert s.ask_at("hover", "file:///no.goblish", 0, 0)? == "null" && s.ask("textDocument/hover", "null")? == "null"
+        assert s.ask("shutdown", "null")? == "null" && s.ask_at("hover", "file:///no.goblish", 0, 0)?.contains("-32600")
+        assert !s.is_over && s.tell("exit", "null")? == "" && s.is_over && s.is_shut
+        // Without the newer abilities.
+        let old = Server {}
+        let said = old.ask("initialize", "{\"capabilities\":{}}")?
+        assert said.contains("\"positionEncoding\":\"utf-16\"") && said.contains("\"renameProvider\":true") && old.tell("initialized", "{}")? == ""
+    }
+}
+
+test "what isn't a message ends it" {
+    provide { std.sys.MemFs } {
+        for text in ["Content-Length: x\r\n\r\n{}", "Content-Length: 99999999999\r\n\r\n", "Hello: 1\r\n\r\n", "x".repeat(5000)] {
+            let s = Server {}
+            assert s.says(text)? == "" && s.is_over && !s.is_shut
+        }
+    }
+}
+
+test "messages in pieces, and several at once" {
+    provide { std.sys.MemFs } {
+        let uri = "file:///p/a.goblish"
+        let all = message("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}")
+        all.push(message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"$uri\",\"version\":1,\"text\":\"let é = \"}}}"))
+        for n in 2..20u64 { all.push(message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"$uri\",\"version\":${10 + n}},\"contentChanges\":[{\"text\":\"let x = ${10 + n}\"}]}}").replace("Content-Length:", "Content-Type: x\r\ncontent-length:")) }
+        let s = Server {}
+        let said = s.says(all)?
+        // Only the last text matters.
+        assert said.split("publishDiagnostics").len() == 2 && said.contains("\"version\":29,\"diagnostics\":[]")
+        let slow = Server {}
+        let bytes = std.bytes.of_str(all)
+        provide { std.sys.Stdio.Capture } {
+            for b in bytes { slow.got.push_byte(b); slow.take()? }
+            assert slow.got.len() == 0 && slow.open[0].text == "let x = 29"
+            assert std.sys.Stdio.Capture.stdout_text()?.split("publishDiagnostics").len() == 20
+        }
+    }
+}
+
+test "what's wrong, in both kinds of columns" {
+    provide { std.sys.MemFs } {
+        let uri = "file:///p/a.goblish"
+        for (can, from, to) in [("{}", 16u64, 19u64), (ALL, 19, 22)] {
+            let s = started(can)?
+            let said = s.open_file(uri, "let a = 1\nlet b = \"é𝄞\" ++ a + nix")?
+            assert said.contains("\"uri\":\"$uri\",\"version\":1,") && said.contains("\"severity\":1,\"source\":\"goblish\"")
+            let said = s.change(uri, 2, "let b = (\"é𝄞\", nix)")?
+            assert said.contains(span(0, from, to)) && said.contains("nix")
+            assert s.change(uri, 3, "let b = 1")? == none(uri, 3)
+            // The same again is said again, as the text is another one.
+            assert s.change(uri, 4, "let b = 2")? == none(uri, 4)
+            assert s.tell("textDocument/didClose", "{\"textDocument\":{\"uri\":\"$uri\"}}")?.contains("\"diagnostics\":[]") && s.projects.len() == 0
+        }
+    }
+}
+
+test "what an editor asks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/shapes.goblish", "// How wide a `List<Int>` is.\n// Not a List<Str>.\nlet width x = x * 2\ntype Shape = Ring of Int | Dot")?
+        let uri = "file:///p/main.goblish"
+        let other = "file:///p/shapes.goblish"
+        let s = started(ALL)?
+        assert s.open_file(uri, "import Shapes\nlet a = Shapes.width 1\nlet b = a + a")? == none(uri, 1)
+        let said = s.ask_at("hover", uri, 1, 17)?
+        assert said.contains("```goblish\\nShapes.width : Int -> Int\\n```\\n\\nHow wide a `List<Int>` is.  \\nNot a List\\\\<Str>.") && said.contains(span(1, 15, 20))
+        assert s.ask_at("hover", uri, 0, 3)? == "null"
+        assert s.ask_at("definition", uri, 1, 17)? == "{\"uri\":\"$other\",\"range\":${span(2, 4, 9)}}"
+        assert s.ask_at("references", uri, 2, 8)? == "[{\"uri\":\"$uri\",\"range\":${span(1, 4, 5)}},{\"uri\":\"$uri\",\"range\":${span(2, 8, 9)}},{\"uri\":\"$uri\",\"range\":${span(2, 12, 13)}}]"
+        assert s.ask("textDocument/references", "{\"textDocument\":{\"uri\":\"$uri\"},\"position\":{\"line\":2,\"character\":8},\"context\":{\"includeDeclaration\":false}}")?.split("\"uri\"").len() == 3
+        assert s.ask_at("documentHighlight", uri, 1, 4)? == "[{\"range\":${span(1, 4, 5)}},{\"range\":${span(2, 8, 9)}},{\"range\":${span(2, 12, 13)}}]"
+        assert s.ask_at("prepareRename", uri, 1, 17)? == span(1, 15, 20) && s.ask_at("prepareRename", uri, 1, 10)?.contains("-32803")
+        let edit = s.ask("textDocument/rename", "{\"textDocument\":{\"uri\":\"$uri\"},\"position\":{\"line\":1,\"character\":17},\"newName\":\"size\"}")?
+        assert edit.contains("\"$uri\":[{\"range\":${span(1, 15, 20)},\"newText\":\"size\"}]") && edit.contains("\"$other\":[{\"range\":${span(2, 4, 9)},\"newText\":\"size\"}]")
+        assert s.ask("textDocument/rename", "{\"textDocument\":{\"uri\":\"$uri\"},\"position\":{\"line\":1,\"character\":4},\"newName\":\"B\"}")?.contains("-32803")
+        let said = s.ask_at("completion", uri, 1, 15)?
+        assert said.contains("{\"label\":\"width\",\"kind\":3,\"detail\":\"Int -> Int\",\"sortText\":\"100000\"}") && said.contains("{\"label\":\"Ring\",\"kind\":20")
+        assert s.ask_at("signatureHelp", uri, 1, 21)? == "{\"signatures\":[{\"label\":\"Shapes.width : Int -> Int\",\"documentation\":\"How wide a `List<Int>` is.\\nNot a List<Str>.\",\"parameters\":[{\"label\":[15,18]}]}],\"activeSignature\":0,\"activeParameter\":0}"
+        let symbols = "{\"textDocument\":{\"uri\":\"$other\"}}"
+        let said = s.ask("textDocument/documentSymbol", symbols)?
+        assert said.starts_with("[{\"name\":\"width\",\"detail\":\"Int -> Int\",\"kind\":12,") && said.contains("\"name\":\"Ring\",\"kind\":22")
+        // Another editor can do less.
+        s.takes_markdown = false
+        s.takes_offsets = false
+        s.takes_parts = false
+        assert s.ask_at("hover", uri, 1, 17)?.contains("\"plaintext\",\"value\":\"Shapes.width : Int -> Int\\n\\nHow wide a `List<Int>` is.\\nNot")
+        assert s.ask_at("signatureHelp", uri, 1, 21)?.contains("[{\"label\":\"Int\"}]")
+        assert s.ask("textDocument/documentSymbol", symbols)?.contains("\"kind\":12,\"location\":{\"uri\":\"$other\"")
+    }
+}
+
+test "a file that's open counts as it is in the editor" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/tools.goblish", "let one = 1")?
+        let (main, tools) = ("file:///p/main.goblish", "file:///p/tools.goblish")
+        let s = started(ALL)?
+        assert s.open_file(main, "import Tools\nlet a = Tools.one")? == none(main, 1)
+        assert s.open_file(tools, "let one = 1")? == none(tools, 1)
+        // What's written there is known here at once, and once it's right again too.
+        let said = s.change(tools, 2, "let two = 1")?
+        assert said.contains(none(tools, 2).trim()) && said.contains("\"uri\":\"$main\"") && said.contains("has no `one`")
+        let said = s.change(tools, 3, "let one = 2")?
+        assert said.contains(none(tools, 3).trim()) && said.contains(none(main, 1).trim())
+        // Nothing is said about a file for which nothing is different.
+        assert s.change(tools, 4, "let one = 3")? == none(tools, 4)
+        // It counts as it is on disk once it's closed.
+        let _ = s.change(tools, 5, "let two = 1")?
+        assert s.tell("textDocument/didClose", "{\"textDocument\":{\"uri\":\"$tools\"}}")?.contains(none(main, 1).trim())
+        // And what others write there, if the editor says so.
+        std.sys.write_text("/p/tools.goblish", "let two = 1")?
+        assert s.tell("workspace/didChangeWatchedFiles", "{\"changes\":[]}")?.contains("has no `one`")
+        std.sys.Fs.remove("/p/tools.goblish")?
+        assert s.tell("textDocument/didSave", "{\"textDocument\":{\"uri\":\"$main\"}}")?.contains("\"uri\":\"$main\"")
+        assert s.projects[0].folder.names() == ["main.goblish"]
+        // The same file under another way to write its address.
+        assert s.change("file:///p/m%61in.goblish", 2, "let a = 1")? == none(main, 2)
+    }
+}
+
+test "what a program gives scripts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/scripts")?
+        std.sys.write_text("/p/goblish.api", "// Gets a page.\nHttp.get : Str => Str\nexpect show : Unit => Str")?
+        let uri = "file:///p/scripts/a.goblish"
+        let s = started(ALL)?
+        assert s.open_file(uri, "let show () = Http.get \"x\"")? == none(uri, 1)
+        assert s.ask_at("definition", uri, 0, 20)? == "{\"uri\":\"file:///p/goblish.api\",\"range\":${span(1, 0, 8)}}"
+        assert s.ask_at("signatureHelp", uri, 0, 23)?.contains("Http.get : Str => Str")
+        // One that's wrong is said once, and not by finding mistakes in scripts that have none.
+        std.sys.write_text("/p/goblish.api", "Http.get : Strr => Str")?
+        let said = s.tell("workspace/didChangeWatchedFiles", "{\"changes\":[]}")?
+        assert said.contains("/p/goblish.api:1: there's no type `Strr`") && said.split("\"severity\"").len() == 2
+        std.sys.write_text("/p/goblish.api", "Http.get : Str => Str")?
+        assert s.tell("workspace/didChangeWatchedFiles", "{\"changes\":[]}")? == none(uri, 1)
+        // One that isn't on disk yet has only Goblish's own.
+        let new = "untitled:Untitled-1"
+        assert s.open_file(new, "let a = List.len [1]")? == none(new, 1)
+        assert s.ask_at("hover", new, 0, 14)?.contains("List.len") && s.ask_at("definition", new, 0, 4)?.contains("\"uri\":\"$new\"")
+    }
+}

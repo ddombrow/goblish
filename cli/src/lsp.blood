@@ -1,0 +1,470 @@
+/// `goblish lsp`: a language server. What it answers comes from `goblish.Folder`; here is how editors ask, over stdin and stdout.
+///
+/// The scripts of one folder belong together, as they can import each other. A file that's open counts as it is in the editor, and the
+/// others as they are on disk.
+namespace goblish_cli
+
+/// An open file. `dir` ends with a `/`, and is made up for a file that's nowhere yet.
+priv struct Open {
+    uri: str
+    dir: str
+    name: str
+    text: str
+    version: Option<i64>
+    /// It has changed since the editor was told what's wrong with it, which was `said`.
+    is_new: bool = true
+    said: str = ""
+}
+
+/// A folder with open files. `api` is the text of its `goblish.api`, and `why` what's wrong with that.
+priv struct Project { dir: str, api_path: str, api: str, why: str, folder: goblish.Folder }
+
+/// Why a question has no answer, with the protocol's number for that.
+priv struct Refusal { code: i64, why: str }
+
+priv const NOT_JSON: i64 = -32700
+priv const NOT_A_REQUEST: i64 = -32600
+priv const UNKNOWN: i64 = -32601
+priv const WRONG: i64 = -32602
+priv const TOO_EARLY: i64 = -32002
+priv const FAILED: i64 = -32803
+
+struct Server {
+    /// What came and isn't whole yet, and how much of it there has to be to go on.
+    got: std.bytes.Bytes = std.bytes.Bytes.new()
+    wanted: u64 = 0
+    is_ready: bool = false
+    is_shut: bool = false
+    is_over: bool = false
+    /// What the editor can do.
+    in_bytes: bool = false
+    takes_markdown: bool = false
+    takes_offsets: bool = false
+    takes_parts: bool = false
+    can_watch: bool = false
+    open: Vec<Open> = []
+    projects: Vec<Project> = []
+    /// The folders in which something has changed.
+    changed: Vec<str> = []
+}
+
+/// Goes on until the editor says so or is gone. Whether it ended as it should.
+pub fn serve() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let s = Server {}
+    while !s.is_over {
+        if std.sys.Stdio.read_in(mut s.got)? == 0 { break }
+        s.take()?
+    }
+    s.is_shut
+}
+
+// Messages
+
+/// A longer message than this is a mistake, and so are longer headers.
+priv const MOST: u64 = 67108864
+priv const MOST_HEADERS: u64 = 4096
+priv const BLANK: [u8] = b"\r\n\r\n"
+
+/// Does what each whole message says, and then tells what's wrong with the files, as that only matters for the last change.
+fn Server.take(mut s: Server) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let used = 0u64
+    while !s.is_over && s.got.len() > used && s.got.len() - used >= s.wanted {
+        let rest = s.got.view_of()[used..s.got.len()]
+        let end = 0u64
+        while end + 4 <= rest.len() && end <= MOST_HEADERS && rest[end..end + 4] != BLANK { end += 1 }
+        if end + 4 > rest.len() && end <= MOST_HEADERS { break }
+        let n = std.u64.MAX
+        if end <= MOST_HEADERS {
+            for h in std.text.from_utf8_lossy(rest[0..end]).split("\r\n") { if h.lower().starts_with("content-length:") { n = std.num.parse_u64(h[15..h.len()].trim()) ?? std.u64.MAX } }
+        }
+        if n > MOST {
+            // There's no telling where the next one starts.
+            std.sys.Stdio.eprintln("goblish lsp: what came on stdin isn't a message of the language server protocol")
+            s.is_over = true
+            s.is_shut = false
+            return
+        }
+        s.wanted = end + 4 + n
+        if rest.len() < s.wanted { break }
+        let said: Option<std.json.Value> = try { .Some(std.json.Value.parse_bytes(rest[end + 4..end + 4 + n])?) } catch { std.json.Bad { .. } => .None }
+        used += s.wanted
+        s.wanted = 0
+        if said is .Some(v) { s.hear(v)? } else { s.refuse("null", Refusal { code: NOT_JSON, why: "this isn't JSON" })? }
+    }
+    if used > 0 {
+        let rest = s.got.view_of()[used..s.got.len()].to_vec()
+        s.got.clear()
+        s.got.push_bytes(rest)
+    }
+    if !s.is_over { s.tell_problems()? }
+}
+
+priv fn send(body: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(std.bytes.of_str("Content-Length: ${body.len()}\r\n\r\n$body"))? }
+
+priv fn notify(method: str, params: str) needs { std.sys.Stdio } fails { std.sys.IoError } { send("{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}")? }
+
+priv fn Server.refuse(_s: Server, id: str, r: Refusal) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":${r.code},\"message\":${quoted(r.why)}}}")?
+}
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+/// A list in JSON of what's JSON already.
+priv fn listed(all: Vec<str>) -> str { "[${std.text.join(all, ",")}]" }
+
+/// What's at the end of some keys, or `null`.
+priv fn part(v: std.json.Value, keys: [str]) -> std.json.Value {
+    let at = v.clone()
+    for key in keys { at = if at.get_first_view(key) is .Some(x) { x.to_owned() } else { return .Null } }
+    at
+}
+
+priv fn text_at(v: std.json.Value, keys: [str]) -> str { part(v, keys).as_str() ?? "" }
+priv fn is_on(v: std.json.Value, keys: [str]) -> bool { part(v, keys).as_bool() ?? false }
+
+priv fn Server.hear(mut s: Server, v: std.json.Value) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let method = text_at(v, ["method"])
+    let params = part(v, ["params"])
+    let id = v.get_first_view("id")
+    if method == "" {
+        // The answer to something we asked doesn't matter.
+        if id is .None || (v.get_first_view("result") is .None && v.get_first_view("error") is .None) { s.refuse("null", Refusal { code: NOT_A_REQUEST, why: "this is neither a question nor an answer" })? }
+        return
+    }
+    if id is .None {
+        if method == "exit" { s.is_over = true } else if s.is_ready && !s.is_shut { s.told(method, params)? }
+        return
+    }
+    let id = part(v, ["id"]).encode()
+    match s.asked(method, params) {
+        .Ok(result) => send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")?
+        .Err(r) => s.refuse(id, r)?
+    }
+}
+
+priv fn Server.told(mut s: Server, method: str, params: std.json.Value) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let uri = text_at(params, ["textDocument", "uri"])
+    match method {
+        "initialized" => if s.can_watch {
+            send("{\"jsonrpc\":\"2.0\",\"id\":\"watch\",\"method\":\"client/registerCapability\",\"params\":{\"registrations\":[{\"id\":\"watch\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":[{\"globPattern\":\"**/*.goblish\"},{\"globPattern\":\"**/${goblish.API}\"}]}}]}}")?
+        }
+        "textDocument/didOpen" => {
+            if uri == "" { return }
+            let (dir, name) = home_of(uri)
+            s.open.retain { o => !(o.dir == dir && o.name == name) }
+            s.open.push(Open { uri, dir: dir.clone(), name, text: text_at(params, ["textDocument", "text"]), version: part(params, ["textDocument", "version"]).as_i64() })
+            s.refresh(dir)
+        }
+        "textDocument/didChange" => {
+            let .Some(i) = s.open_at(uri) else { return }
+            // Only whole texts were asked for. Of several, the last one counts.
+            let .List { items } = part(params, ["contentChanges"]) else { return }
+            if items.len() == 0 { return }
+            let .Some(text) = part(items[items.len() - 1], ["text"]).as_str() else { return }
+            s.open[i].version = part(params, ["textDocument", "version"]).as_i64()
+            s.open[i].is_new = true
+            s.open[i].text = text.clone()
+            let (dir, name) = (s.open[i].dir.clone(), s.open[i].name.clone())
+            if s.project_of(dir) is .Some(p) { s.projects[p].folder.set(name, text) }
+            s.mark(dir)
+        }
+        "textDocument/didSave" => if s.open_at(uri) is .Some(i) { s.refresh(s.open[i].dir.clone()) }
+        "textDocument/didClose" => {
+            let .Some(i) = s.open_at(uri) else { return }
+            let (dir, name, own) = (s.open[i].dir.clone(), s.open[i].name.clone(), s.open[i].uri.clone())
+            s.open.retain { o => !(o.dir == dir && o.name == name) }
+            notify("textDocument/publishDiagnostics", "{\"uri\":${quoted(own)},\"diagnostics\":[]}")?
+            let is_used = false
+            for o in s.open { if o.dir == dir { is_used = true } }
+            if is_used { s.refresh(dir) } else { s.projects.retain { p => p.dir != dir } }
+        }
+        "workspace/didChangeWatchedFiles" => {
+            let dirs: Vec<str> = []
+            for p in s.projects { dirs.push(p.dir.clone()) }
+            for dir in dirs { s.refresh(dir) }
+        }
+        _ => {}
+    }
+}
+
+// Files
+
+/// The folder and the name of a file. One that isn't on disk has a folder of its own.
+priv fn home_of(uri: str) -> (str, str) {
+    let .Some(path) = path_of(uri) else { return ("$uri/", "untitled.goblish") }
+    let dir = folder_of(path)
+    let name = path[dir.len()..path.len()].clone()
+    (dir, name)
+}
+
+/// Editors can write the same address in several ways.
+priv fn Server.open_at(s: Server, uri: str) -> Option<u64> {
+    let (dir, name) = home_of(uri)
+    for i in 0..s.open.len() { if s.open[i].name == name && s.open[i].dir == dir { return .Some(i) } }
+    .None
+}
+
+priv fn Server.project_of(s: Server, dir: str) -> Option<u64> {
+    for i in 0..s.projects.len() { if s.projects[i].dir == dir { return .Some(i) } }
+    .None
+}
+
+priv fn Server.mark(mut s: Server, dir: str) { if !s.changed.contains(dir) { s.changed.push(dir.clone()) } }
+
+/// Reads what's in a folder, as it can have changed.
+priv fn Server.refresh(mut s: Server, dir: str) needs { std.sys.Fs } {
+    s.mark(dir)
+    let is_real = dir.starts_with("/")
+    let (host, api_path, api, why) = match if is_real { host_for(dir) } else { Result<(goblish.Host, str, str), str>.Ok((goblish.Host.new(), "", "")) } {
+        .Ok(found) => (found.0.clone(), found.1.clone(), found.2.clone(), "")
+        .Err(what) => (goblish.Host.new(), "", "", what.clone())
+    }
+    let at = s.project_of(dir)
+    let i = if at is .Some(i) { i } else {
+        s.projects.push(Project { dir: dir.clone(), api_path: api_path.clone(), api: api.clone(), why: why.clone(), folder: goblish.Folder.new(host, api) })
+        s.projects.len() - 1
+    }
+    let p = s.projects[i].clone()
+    if p.api != api || p.why != why || p.api_path != api_path { p = Project { dir: dir.clone(), api_path, api: api.clone(), why, folder: goblish.Folder.new(host, api) } }
+    let there: Vec<str> = []
+    for o in s.open {
+        if o.dir != dir { continue }
+        there.push(o.name.clone())
+        p.folder.set(o.name, o.text)
+    }
+    if is_real {
+        for name in scripts_in(dir) {
+            if there.contains(name) { continue }
+            let text = try { std.sys.Fs.read_text("$dir$name")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+            p.folder.set(name, text)
+            there.push(name.clone())
+        }
+    }
+    for name in p.folder.names() { if !there.contains(name) { p.folder.remove(name) } }
+    s.projects[i] = move p
+}
+
+// What's wrong
+
+priv fn Server.tell_problems(mut s: Server) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for dir in std.mem.replace(mut s.changed, []) {
+        let .Some(p) = s.project_of(dir) else { continue }
+        for i in 0..s.open.len() {
+            if s.open[i].dir != dir { continue }
+            let lines = Lines.new(s.open[i].text)
+            let all: Vec<str> = []
+            if s.projects[p].why != "" {
+                // Without knowing what scripts can use, most of what's found would be wrong.
+                all.push(problem("{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}", s.projects[p].why))
+            } else {
+                for n in s.projects[p].folder.problems(s.open[i].name) { all.push(problem(s.range(lines, n.span), if n.hint == "" { n.message.clone() } else { "${n.message}\n${n.hint}" })) }
+            }
+            let said = listed(all)
+            // Others in the folder are told about only if something is different for them.
+            if !s.open[i].is_new && s.open[i].said == said { continue }
+            s.open[i].is_new = false
+            s.open[i].said = said.clone()
+            let version = if s.open[i].version is .Some(n) { ",\"version\":$n" } else { "" }
+            notify("textDocument/publishDiagnostics", "{\"uri\":${quoted(s.open[i].uri)}$version,\"diagnostics\":$said}")?
+        }
+    }
+}
+
+priv fn problem(range: str, text: str) -> str { "{\"range\":$range,\"severity\":1,\"source\":\"goblish\",\"message\":${quoted(text)}}" }
+
+// Questions
+
+/// Where a question is about.
+priv struct Place { project: u64, name: str, at: u64, lines: Lines }
+
+priv fn Server.place(s: Server, params: std.json.Value) -> Option<Place> {
+    let (dir, name) = home_of(text_at(params, ["textDocument", "uri"]))
+    let project = s.project_of(dir) ?? return .None
+    if !s.projects[project].folder.names().contains(name) { return .None }
+    let lines = Lines.new(s.projects[project].folder.text(name))
+    let at = lines.at(part(params, ["position", "line"]).as_u64() ?? 0, part(params, ["position", "character"]).as_u64() ?? 0, s.in_bytes)
+    .Some(Place { project, name, at, lines })
+}
+
+priv fn Server.range_of(s: Server, lines: Lines, from: u64, to: u64) -> str {
+    let (a, b) = (lines.place(from, s.in_bytes), lines.place(to, s.in_bytes))
+    "{\"start\":{\"line\":${a.0},\"character\":${a.1}},\"end\":{\"line\":${b.0},\"character\":${b.1}}}"
+}
+
+priv fn Server.range(s: Server, lines: Lines, span: goblish.syntax.Span) -> str { s.range_of(lines, span.from.to_u64(), span.to.to_u64()) }
+
+/// The address of a file in a project, as the editor wrote it if it's open.
+priv fn Server.uri_in(s: Server, project: u64, file: str) -> str {
+    if file == goblish.API { return uri_of(s.projects[project].api_path) }
+    let dir = s.projects[project].dir.clone()
+    for o in s.open { if o.dir == dir && o.name == file { return o.uri.clone() } }
+    uri_of("$dir$file")
+}
+
+priv fn Server.location(s: Server, project: u64, spot: goblish.Spot) -> str {
+    let lines = Lines.new(if spot.file == goblish.API { s.projects[project].api.clone() } else { s.projects[project].folder.text(spot.file) })
+    "{\"uri\":${quoted(s.uri_in(project, spot.file))},\"range\":${s.range(lines, spot.span)}}"
+}
+
+priv fn Server.asked(mut s: Server, method: str, params: std.json.Value) -> Result<str, Refusal> {
+    if method == "initialize" {
+        if s.is_ready { return .Err(Refusal { code: NOT_A_REQUEST, why: "this was said already" }) }
+        return .Ok(s.initialize(params))
+    }
+    if !s.is_ready { return .Err(Refusal { code: TOO_EARLY, why: "`initialize` comes first" }) }
+    if s.is_shut { return .Err(Refusal { code: NOT_A_REQUEST, why: "the server was told to shut down" }) }
+    if method == "shutdown" {
+        s.is_shut = true
+        return .Ok("null")
+    }
+    if !is_answered(method) { return .Err(Refusal { code: UNKNOWN, why: "there's no `$method` here" }) }
+    // An editor can ask about a file that isn't open, or not any more.
+    let .Some(p) = s.place(params) else { return .Ok("null") }
+    match method {
+        "textDocument/hover" => .Ok(s.hover(p))
+        "textDocument/definition" => .Ok(if s.projects[p.project].folder.definition(p.name, p.at) is .Some(spot) { s.location(p.project, spot) } else { "null" })
+        "textDocument/references" => .Ok(s.references(p, is_on(params, ["context", "includeDeclaration"])))
+        "textDocument/documentHighlight" => {
+            let out: Vec<str> = []
+            for spot in s.projects[p.project].folder.uses(p.name, p.at) { if spot.file == p.name { out.push("{\"range\":${s.range(p.lines, spot.span)}}") } }
+            .Ok(listed(out))
+        }
+        "textDocument/prepareRename" => s.can_rename(p)
+        "textDocument/rename" => s.rename(p, params)
+        "textDocument/completion" => .Ok(s.complete(p))
+        "textDocument/signatureHelp" => .Ok(s.signature(p))
+        _ => .Ok(s.symbols(p))
+    }
+}
+
+priv fn is_answered(method: str) -> bool {
+    for one in ANSWERS { if one == method { return true } }
+    false
+}
+
+priv const ANSWERS: [str; 9] = ["textDocument/hover", "textDocument/definition", "textDocument/references", "textDocument/documentHighlight", "textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol"]
+
+priv fn Server.initialize(mut s: Server, params: std.json.Value) -> str {
+    s.is_ready = true
+    let can = part(params, ["capabilities"])
+    if part(can, ["general", "positionEncodings"]) is .List { items } { for i in 0..items.len() { if items[i].as_str() == .Some("utf-8") { s.in_bytes = true } } }
+    // What's first is what it likes best.
+    if part(can, ["textDocument", "hover", "contentFormat"]) is .List { items } && items.len() > 0 { s.takes_markdown = items[0].as_str() == .Some("markdown") }
+    s.takes_offsets = is_on(can, ["textDocument", "signatureHelp", "signatureInformation", "parameterInformation", "labelOffsetSupport"])
+    s.takes_parts = is_on(can, ["textDocument", "documentSymbol", "hierarchicalDocumentSymbolSupport"])
+    s.can_watch = is_on(can, ["workspace", "didChangeWatchedFiles", "dynamicRegistration"])
+    let rename = if is_on(can, ["textDocument", "rename", "prepareSupport"]) { "{\"prepareProvider\":true}" } else { "true" }
+    let encoding = if s.in_bytes { "utf-8" } else { "utf-16" }
+    "{\"capabilities\":{\"positionEncoding\":\"$encoding\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"documentSymbolProvider\":true,\"renameProvider\":$rename,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\" \",\"(\"]}},\"serverInfo\":{\"name\":\"goblish\"}}"
+}
+
+priv fn Server.hover(mut s: Server, p: Place) -> str {
+    let .Some(h) = s.projects[p.project].folder.hover(p.name, p.at) else { return "null" }
+    let (kind, text) = if s.takes_markdown { ("markdown", "```goblish\n${h.text}\n```${if h.notes == "" { "" } else { "\n\n${as_markdown(h.notes)}" }}") } else { ("plaintext", "${h.text}${if h.notes == "" { "" } else { "\n\n${h.notes}" }}") }
+    "{\"contents\":{\"kind\":\"$kind\",\"value\":${quoted(text)}},\"range\":${s.range(p.lines, h.span)}}"
+}
+
+/// Comments mostly read well as Markdown. But outside of backticks, `List<Int>` would lose a part, and `a * b * c` its stars.
+priv fn as_markdown(notes: str) -> str {
+    let out: Vec<u8> = []
+    let is_code = false
+    for c in std.bytes.of_str(notes) {
+        if c == '`' { is_code = !is_code }
+        if !is_code && (c == '<' || c == '*' || c == '_') { out.push('\\') }
+        // Each line stays one.
+        if c == '\n' { out.push_bytes(b"  ") }
+        out.push(c)
+    }
+    out.to_str() catch { std.Malformed { .. } => notes.clone() }
+}
+
+priv fn Server.references(mut s: Server, p: Place, with_definition: bool) -> str {
+    let own = s.projects[p.project].folder.definition(p.name, p.at)
+    let out: Vec<str> = []
+    for spot in s.projects[p.project].folder.uses(p.name, p.at) {
+        if !with_definition && own is .Some(d) && d.file == spot.file && d.span.from == spot.span.from { continue }
+        out.push(s.location(p.project, spot))
+    }
+    listed(out)
+}
+
+/// What would get a new name, or why it can't.
+priv fn Server.can_rename(mut s: Server, p: Place) -> Result<str, Refusal> {
+    let .Some(h) = s.projects[p.project].folder.hover(p.name, p.at) else { return .Ok("null") }
+    let own = p.lines.src[h.span.from.to_u64()..h.span.to.to_u64()].clone()
+    match s.projects[p.project].folder.rename(p.name, p.at, own) {
+        .Ok(_) => .Ok(s.range(p.lines, h.span))
+        .Err(why) => .Err(Refusal { code: FAILED, why: why.clone() })
+    }
+}
+
+priv fn Server.rename(mut s: Server, p: Place, params: std.json.Value) -> Result<str, Refusal> {
+    let .Some(new) = part(params, ["newName"]).as_str() else { return .Err(Refusal { code: WRONG, why: "`newName` is missing" }) }
+    let all = match s.projects[p.project].folder.rename(p.name, p.at, new) {
+        .Ok(all) => all.clone()
+        .Err(why) => return .Err(Refusal { code: FAILED, why: why.clone() })
+    }
+    let files: Vec<str> = []
+    for c in all { if !files.contains(c.file) { files.push(c.file.clone()) } }
+    let out: Vec<str> = []
+    for file in files {
+        let lines = Lines.new(s.projects[p.project].folder.text(file))
+        let edits: Vec<str> = []
+        for c in all { if c.file == file { edits.push("{\"range\":${s.range(lines, c.span)},\"newText\":${quoted(c.text)}}") } }
+        out.push("${quoted(s.uri_in(p.project, file))}:${listed(edits)}")
+    }
+    .Ok("{\"changes\":{${std.text.join(out, ",")}}}")
+}
+
+priv fn is_function(ty: str) -> bool { ty.contains(" -> ") || ty.contains(" => ") }
+
+priv fn Server.complete(mut s: Server, p: Place) -> str {
+    let out: Vec<str> = []
+    for o in s.projects[p.project].folder.complete(p.name, p.at) {
+        let kind: u64 = if o.is_key { 14 } else { match o.kind { .Value => if is_function(o.detail) { 3 } else { 6 }, .Type => 22, .Case => 20, .Field => 5, .Module => 9 } }
+        let detail = if o.detail == "" { "" } else { ",\"detail\":${quoted(o.detail)}" }
+        // They come in the order that they should be shown in, which is otherwise that of the alphabet.
+        let n = "${100000 + out.len()}"
+        out.push("{\"label\":${quoted(o.name)},\"kind\":$kind$detail,\"sortText\":\"$n\"}")
+    }
+    listed(out)
+}
+
+priv fn Server.signature(mut s: Server, p: Place) -> str {
+    let .Some(c) = s.projects[p.project].folder.calling(p.name, p.at) else { return "null" }
+    let label = "${c.name} : "
+    let params: Vec<str> = []
+    for i in 0..c.parts.len() {
+        // These are in UTF-16 whatever columns are in.
+        let from = units_of(label)
+        label.push(c.parts[i])
+        if i >= c.arrows.len() { break }
+        params.push("{\"label\":${if s.takes_offsets { "[$from,${units_of(label)}]" } else { quoted(c.parts[i]) }}}")
+        label.push(c.arrows[i])
+    }
+    let notes = if c.notes == "" { "" } else { ",\"documentation\":${quoted(c.notes)}" }
+    "{\"signatures\":[{\"label\":${quoted(label)}$notes,\"parameters\":${listed(params)}}],\"activeSignature\":0,\"activeParameter\":${c.active}}"
+}
+
+priv fn Server.symbols(mut s: Server, p: Place) -> str {
+    let all = s.projects[p.project].folder.symbols(p.name)
+    let out: Vec<str> = []
+    for one in all { out.push(s.symbol(p, one)) }
+    listed(out)
+}
+
+priv fn Server.symbol(s: Server, p: Place, one: goblish.Symbol) -> str {
+    let kind: u64 = match one.kind {
+        .Value => if is_function(one.detail) { 12 } else { 13 }
+        .Type => if one.parts.len() > 0 && one.parts[0].kind is .Case { 10 } else { 23 }
+        .Case => 22
+        .Field => 8
+        .Module => 2
+    }
+    let whole = s.range_of(p.lines, one.all.0, one.all.1)
+    if !s.takes_parts { return "{\"name\":${quoted(one.name)},\"kind\":$kind,\"location\":{\"uri\":${quoted(s.uri_in(p.project, p.name))},\"range\":$whole}}" }
+    let detail = if one.detail == "" { "" } else { ",\"detail\":${quoted(one.detail)}" }
+    let parts: Vec<str> = []
+    for x in one.parts { parts.push(s.symbol(p, x)) }
+    "{\"name\":${quoted(one.name)}$detail,\"kind\":$kind,\"range\":$whole,\"selectionRange\":${s.range(p.lines, one.span)},\"children\":${listed(parts)}}"
+}

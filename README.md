@@ -229,6 +229,14 @@ module Ui
 `host.outline()` gives this text, so the program can write it, or a test can make sure that it's still right. The examples do the
 latter. Files that others import, and those that are modules of the host, don't have to define what's expected.
 
+### In an editor
+
+`goblish lsp` is a language server. An editor that has it for `.goblish` files shows mistakes while you type, types and comments of what's
+under the cursor, and what can come next or what a function takes. It goes to definitions, finds uses, and gives things another name in all
+scripts of a folder. It uses `goblish.api` as `goblish check` does, and files that are open count as they are in the editor.
+
+It wants the whole text at each change, counts columns in UTF-8 or UTF-16, and needs no settings.
+
 ## Examples
 
 [`examples/tour.goblish`](examples/tour.goblish) is the language on one page. The others are programs with scripts:

@@ -10,8 +10,9 @@ pub struct Note { pub span: goblish.syntax.Span, pub message: str, pub hint: str
 /// What can come next.
 pub struct Offer { pub name: str, pub kind: Kind, pub detail: str = "", pub is_key: bool = false }
 
-/// The function that's being given arguments. `parts` is its type, cut into parameters and what it gives.
-pub struct Calling { pub name: str, pub parts: Vec<str>, pub active: u64, pub notes: str }
+/// The function that's being given arguments. `parts` is its type, cut into parameters and what it gives, and `arrows` is what's after
+/// each parameter: ` -> ` or ` => `.
+pub struct Calling { pub name: str, pub parts: Vec<str>, pub active: u64, pub notes: str, pub arrows: Vec<str> = [] }
 
 /// A definition at the top of a file, with all of its text from `all.0` up to `all.1`.
 pub struct Symbol { pub name: str, pub kind: Kind, pub span: goblish.syntax.Span, pub all: (u64, u64), pub detail: str, pub parts: Vec<Symbol> = [] }
@@ -612,15 +613,16 @@ pub fn Folder.calling(mut f: Folder, name: str, at: u64) -> Option<Calling> {
             env.refill()
             let ty = match k.expr_refs[callee] { .Binder(id) => k.binders[id].ty, .Extern(id) => env.values[id].ty, _ => k.expr_types[callee] }
             let vars: Vec<u32> = []
-            let parts: Vec<str> = []
-            while env.nodes[env.find(ty)] is .Fun { from, to, .. } {
+            let (parts, arrows): (Vec<str>, Vec<str>) = ([], [])
+            while env.nodes[env.find(ty)] is .Fun { from, to, effect } {
                 parts.push(env.show_param(from, mut vars))
+                arrows.push(if env.nodes[env.find(effect)] is .Effect(_) { " => " } else { " -> " })
                 ty = to
             }
             parts.push(env.show(ty, mut vars))
             if n + 1 >= parts.len() { return .None }
             let module = if called.module == goblish.syntax.NONE { "" } else { s.names[called.module].clone() }
-            return .Some(Calling { name: s.text_of(called), parts, active: n, notes: f.notes_of(name, k, callee, module, s.names[called.name]) })
+            return .Some(Calling { name: s.text_of(called), parts, active: n, notes: f.notes_of(name, k, callee, module, s.names[called.name]), arrows })
         }
     }
     .None

@@ -1,0 +1,82 @@
+/// Places in a text as editors count them, and files as they call them.
+namespace goblish_cli
+
+/// `starts` is where each line does.
+struct Lines { src: str, starts: Vec<u64> }
+
+fn Lines.new(src: str) -> Lines {
+    let starts: Vec<u64> = [0]
+    for i in 0..src.len() { if src.byte(i) == '\n' { starts.push(i + 1) } }
+    Lines { src: src.clone(), starts }
+}
+
+/// The units of UTF-16 that the character starting with this byte takes. Those inside one take none.
+priv fn units(c: u8) -> u64 { if c & 0xC0 == 0x80 { 0 } else if c >= 0xF0 { 2 } else { 1 } }
+
+/// How long a text is in UTF-16.
+fn units_of(text: str) -> u64 {
+    let n = 0u64
+    for i in 0..text.len() { n += units(text.byte(i)) }
+    n
+}
+
+/// The line and column of a byte, both from 0.
+fn Lines.place(l: Lines, at: u64, in_bytes: bool) -> (u64, u64) {
+    let to = std.num.min(at, l.src.len())
+    let (low, high) = (0u64, l.starts.len())
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if l.starts[mid] <= to { low = mid } else { high = mid }
+    }
+    let from = l.starts[low]
+    (low, if in_bytes { to - from } else { units_of(l.src[from..to]) })
+}
+
+/// The byte at a line and column, never within a character. A column past the end of a line is its end.
+fn Lines.at(l: Lines, line: u64, column: u64, in_bytes: bool) -> u64 {
+    if line >= l.starts.len() { return l.src.len() }
+    let at = l.starts[line]
+    let end = if line + 1 < l.starts.len() { l.starts[line + 1] - 1 } else { l.src.len() }
+    if end > at && l.src.byte(end - 1) == '\r' { end -= 1 }
+    let left = column
+    while at < end {
+        let next = at + 1
+        while next < end && l.src.byte(next) & 0xC0 == 0x80 { next += 1 }
+        let n = if in_bytes { next - at } else { units(l.src.byte(at)) }
+        if n > left { break }
+        left -= n
+        at = next
+    }
+    at
+}
+
+priv const HEX: str = "0123456789ABCDEF"
+
+fn uri_of(path: str) -> str {
+    let out = "file://"
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '-' || c == '_' || c == '~' { out.push(path[i..i + 1]); continue }
+        out.push("%")
+        for n in [(c >> 4).to_u64(), (c & 15).to_u64()] { out.push(HEX[n..n + 1]) }
+    }
+    out
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+/// The other way. `None` if it isn't a file here.
+fn path_of(uri: str) -> Option<str> {
+    if !uri.starts_with("file:///") { return .None }
+    let b = std.bytes.of_str(uri[7..uri.len()])
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == '%' && i + 2 < b.len() && hex(b[i + 1]) is .Some(x) && hex(b[i + 2]) is .Some(y) { out.push(x * 16 + y); i += 3; continue }
+        out.push(b[i])
+        i += 1
+    }
+    .Some(out.to_str() catch { std.Malformed { .. } => return .None })
+}
