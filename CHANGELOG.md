@@ -7,6 +7,21 @@ under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
 For Blood 0.0.30. It also works with 0.0.28. On ARM, Blood now takes Clang 18 or newer, or Apple's Clang 17 or newer.
 
+To change:
+- A line between the column of a `match`, `if` or `fun` and that of what's in it was read as an argument for what the whole `match`
+  gives. Nobody means that, so now it's a mistake:
+
+  ```
+  let f x =
+      match x with
+      | _ ->
+          Some
+        (x)        // this line isn't part of anything
+  ```
+
+  Indent such a line further to go on with the one above. To really call what the `match` gives, put brackets around the `match`.
+  Lines that start with an operator, such as `|>`, mean what they did.
+
 ## 0.6.1
 
 More editors, and fixes for them. Scripts and programs don't have to change.

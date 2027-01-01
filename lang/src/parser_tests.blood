@@ -127,6 +127,28 @@ test "what's wrong and where" {
     assert dump("let f =\n    \ta") == "2:5 this line mixes tabs and spaces with the rest of the script (indent with only one of them)"
 }
 
+test "a line between a match, if or function and what's in it" {
+    for (src, line, col, key) in [
+        ("let f x =\n    match x with\n    | _ ->\n        Some\n      (x)", 5u32, 7u32, "match")
+        ("let f x =\n    match x with\n    | 1 -> Some 1\n    | _ ->\n        Some\n      2", 6, 7, "match")
+        ("let f x =\n    if x then 1\n    else\n        g\n      -1", 5, 7, "if")
+        ("let f =\n    fun x ->\n            g\n        x", 4, 9, "fun")
+        ("let f =\n    function\n    | _ ->\n        g\n      [1]", 5, 7, "function")
+    ] {
+        let found = parse(src)
+        assert found.problems.len() == 1
+        assert found.problems[0].message == "this line isn't part of anything" && found.problems[0].hint.contains("around the `$key` to")
+        assert found.problems[0].span.line == line && found.problems[0].span.col == col
+    }
+    // In brackets, further right, or with an operator, it is.
+    for src in [
+        "let f x =\n    (match x with\n    | _ ->\n        Some)\n      (x)"
+        "let f x =\n    match x with\n    | _ ->\n        Some\n          (x)"
+        "let f x =\n    match x with\n    | _ ->\n        x\n      + 1"
+        "let f x =\n    if x then\n        1\n    else\n        2\n    |> g"
+    ] { assert parse(src).problems.len() == 0 }
+}
+
 test "columns count characters" {
     assert dump("let x = \"éé\" ;") == "1:14 `;` means nothing here (put things on lines of their own, or `,` between them)"
 }

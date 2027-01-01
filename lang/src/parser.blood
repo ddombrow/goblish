@@ -783,6 +783,12 @@ priv fn Parser.call(mut p: Parser) -> u32 fails { Stop } {
     let from = p.raw().span
     let start = p.at
     let callee = p.postfix()?
+    // What these end with takes all arguments that are right of it. So this is a line between its column and theirs, and who wrote it
+    // can't have meant to call what they give.
+    if p.tokens[start].kind is .Key(k) && k is .Fun | .Function | .If | .Match && p.starts_argument() && !(p.peek() is .Bad) {
+        p.complain(p.raw().span, "this line isn't part of anything", "indent it further to go on with the line above, or put brackets around the `${key_text(k)}` to call what it gives")
+        fail Stop {}
+    }
     let args: Vec<u32> = []
     while p.starts_argument() {
         p.mark(p.at, .In, start)

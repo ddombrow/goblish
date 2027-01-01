@@ -38,8 +38,9 @@ test "the usual form" {
 test "what can't be formatted" {
     assert formatted("let a = ") == "expected an expression after `=`, but found the end of the script"
     assert formatted("") == "" && formatted("\n// only this") == "// only this\n"
-    // The last line is another argument of the whole `match`, which can't be said in steps of 4.
-    assert formatted("let f x =\n    match x with\n    | _ ->\n        Error\n      (x)").starts_with("formatting this would change")
+    assert formatted("let f x =\n    match x with\n    | _ ->\n        Error\n      (x)") == "this line isn't part of anything"
+    // The `/` goes with the whole function, which can't be said in steps of 4.
+    assert formatted("let x =\n    List.map (fun a ->\n            1\n         /\n              a) [1]").starts_with("formatting this would change")
 }
 
 test "the scripts here are in the usual form" {
