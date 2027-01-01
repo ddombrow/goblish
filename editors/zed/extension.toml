@@ -1,6 +1,6 @@
 id = "goblish"
 name = "Goblish"
-version = "0.6.0"
+version = "0.6.1"
 schema_version = 1
 authors = ["Daniel Dombrowsky"]
 description = "Colours, mistakes while typing, types, completion and more for Goblish scripts"

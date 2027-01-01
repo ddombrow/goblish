@@ -3,7 +3,9 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
-## Next
+## 0.6.1
+
+More editors, and fixes for them. Scripts and programs don't have to change.
 
 Added:
 - Setups for Helix and Neovim, in `editors`.

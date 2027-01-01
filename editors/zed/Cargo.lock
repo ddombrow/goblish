@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "zed_goblish"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "zed_extension_api",
 ]
