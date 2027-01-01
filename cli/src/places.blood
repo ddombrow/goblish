@@ -69,8 +69,12 @@ priv fn hex(c: u8) -> Option<u8> {
 
 /// The other way. `None` if it isn't a file here.
 fn path_of(uri: str) -> Option<str> {
-    if !uri.starts_with("file:///") { return .None }
-    let b = std.bytes.of_str(uri[7..uri.len()])
+    // Mostly `file:///a`, but `file://localhost/a` and `file:/a` are the same.
+    if !uri.starts_with("file:") { return .None }
+    let path = uri[5..uri.len()].clone()
+    if path.starts_with("//localhost/") { path = path[11..path.len()].clone() } else if path.starts_with("///") { path = path[2..path.len()].clone() }
+    if !path.starts_with("/") || (path.starts_with("//") && !uri.starts_with("file:///")) { return .None }
+    let b = std.bytes.of_str(path)
     let out: Vec<u8> = []
     let i = 0u64
     while i < b.len() {

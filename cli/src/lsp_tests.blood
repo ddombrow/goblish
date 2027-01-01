@@ -68,6 +68,8 @@ test "places in a text" {
 
 test "files and their addresses" {
     for (path, uri) in [("/a/b-c.goblish", "file:///a/b-c.goblish"), ("/a b/é%.goblish", "file:///a%20b/%C3%A9%25.goblish")] { assert uri_of(path) == uri && path_of(uri) == .Some(path.clone()) }
+    for uri in ["file:///a/b", "file://localhost/a/b", "file:/a/b"] { assert path_of(uri) == .Some("/a/b") }
+    for uri in ["file://server/a", "file://", "file:", "file:a", "file://localhost"] { assert path_of(uri) == .None }
     assert path_of("untitled:x") == .None && path_of("file:///a%zz") == .Some("/a%zz") && path_of("file:///%ff") == .None
 }
 
@@ -88,6 +90,7 @@ test "how a session starts and ends" {
         assert s.ask("initialize", "{}")?.contains("-32600") && s.ask("made/up", "{}")?.contains("-32601") && s.tell("$$/made/up", "{}")? == ""
         assert s.says(message("{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"made/up\"}"))?.contains("\"id\":\"a\\\"b\",")
         assert s.says(message("{oh"))?.contains("-32700") && s.says(message("[1]"))?.contains("-32600")
+        assert s.says(message("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":3}"))?.contains("\"id\":5,\"error\":{\"code\":-32600")
         // About a file that isn't there.
         assert s.ask_at("hover", "file:///no.goblish", 0, 0)? == "null" && s.ask("textDocument/hover", "null")? == "null"
         assert s.ask("shutdown", "null")? == "null" && s.ask_at("hover", "file:///no.goblish", 0, 0)?.contains("-32600")
@@ -142,6 +145,31 @@ test "what's wrong, in both kinds of columns" {
             assert s.change(uri, 4, "let b = 2")? == none(uri, 4)
             assert s.tell("textDocument/didClose", "{\"textDocument\":{\"uri\":\"$uri\"}}")?.contains("\"diagnostics\":[]") && s.projects.len() == 0
         }
+    }
+}
+
+test "changes of parts, though whole texts are asked for" {
+    provide { std.sys.MemFs } {
+        let uri = "file:///p/a.goblish"
+        for (can, from, to) in [("{}", 13u64, 14u64), (ALL, 16, 17)] {
+            let s = started(can)?
+            let _ = s.open_file(uri, "let a = \"é𝄞\"+1\nlet b = 2\n")?
+            // Each one goes by the text that the one before it left.
+            let _ = s.tell("textDocument/didChange", "{\"textDocument\":{\"uri\":\"$uri\",\"version\":2},\"contentChanges\":[{\"range\":${span(0, from, to)},\"text\":\"\\nlet c = \"},{\"range\":${span(1, 8, 9)},\"text\":\"3\"},{\"range\":${span(9, 0, 0)},\"text\":\"// end\"}]}")?
+            assert s.open[0].text == "let a = \"é𝄞\"\nlet c = 3\nlet b = 2\n// end"
+            let _ = s.tell("textDocument/didChange", "{\"textDocument\":{\"uri\":\"$uri\",\"version\":3},\"contentChanges\":[{\"range\":${span(0, 9, 2)},\"text\":\"x\"},{\"text\":\"let a = 1\"}]}")?
+            assert s.open[0].text == "let a = 1"
+        }
+    }
+}
+
+test "nothing is said after the end" {
+    provide { std.sys.MemFs } {
+        let uri = "file:///p/a.goblish"
+        let s = started("{}")?
+        let all = message("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"$uri\",\"version\":1,\"text\":\"let a = nix\"}}}")
+        all.push(message("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"shutdown\"}"))
+        assert s.says(all)? == "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":null}\n"
     }
 }
 

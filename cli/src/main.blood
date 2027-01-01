@@ -139,7 +139,7 @@ fn api_for(folder: str) -> Option<(str, str)> needs { std.sys.Fs } {
         if real != "" && real == last { break }
         last = move real
         let path = "$at${goblish.API}"
-        if std.sys.Fs.exists(path) ?? false {
+        if is_file(path) {
             let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
             return .Some((path, text))
         }
@@ -231,11 +231,19 @@ priv fn is_imported(path: str) -> bool needs { std.sys.Fs } {
     false
 }
 
+/// Whether there's a file, or a link to one. Reading something else, such as a named pipe, might never end.
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let kind = std.sys.Fs.stat(path)?.kind
+        kind == .File || (kind == .Symlink && std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind == .File)
+    } catch { std.sys.IoError { .. } => false }
+}
+
 /// The scripts in a folder, by name.
 fn scripts_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let all = std.sys.Fs.list(if folder == "" { "." } else { folder }) ?? return []
-    for e in all { if e.name.ends_with(".goblish") { out.push(e.name.clone()) } }
+    for e in all { if e.name.ends_with(".goblish") && (e.kind == .File || (e.kind == .Symlink && is_file("$folder${e.name}"))) { out.push(e.name.clone()) } }
     out.sort()
     out
 }

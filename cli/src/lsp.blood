@@ -96,7 +96,8 @@ fn Server.take(mut s: Server) needs { std.sys.Fs, std.sys.Stdio } fails { std.sy
         s.got.clear()
         s.got.push_bytes(rest)
     }
-    if !s.is_over { s.tell_problems()? }
+    // Once it's told to shut down, the editor only waits for the end.
+    if !s.is_over && !s.is_shut { s.tell_problems()? }
 }
 
 priv fn send(body: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(std.bytes.of_str("Content-Length: ${body.len()}\r\n\r\n$body"))? }
@@ -128,6 +129,7 @@ priv fn Server.hear(mut s: Server, v: std.json.Value) needs { std.sys.Fs, std.sy
     let id = v.get_first_view("id")
     if method == "" {
         // The answer to something we asked doesn't matter.
+        if id is .Some(_) && v.get_first_view("method") is .Some(_) { s.refuse(part(v, ["id"]).encode(), Refusal { code: NOT_A_REQUEST, why: "`method` has to be a text" })?; return }
         if id is .None || (v.get_first_view("result") is .None && v.get_first_view("error") is .None) { s.refuse("null", Refusal { code: NOT_A_REQUEST, why: "this is neither a question nor an answer" })? }
         return
     }
@@ -157,10 +159,19 @@ priv fn Server.told(mut s: Server, method: str, params: std.json.Value) needs { 
         }
         "textDocument/didChange" => {
             let .Some(i) = s.open_at(uri) else { return }
-            // Only whole texts were asked for. Of several, the last one counts.
             let .List { items } = part(params, ["contentChanges"]) else { return }
             if items.len() == 0 { return }
-            let .Some(text) = part(items[items.len() - 1], ["text"]).as_str() else { return }
+            let text = s.open[i].text.clone()
+            for j in 0..items.len() {
+                let .Some(new) = part(items[j], ["text"]).as_str() else { return }
+                // Only whole texts were asked for. But taking a part for one would lose the rest.
+                text = if part(items[j], ["range"]) is .Object { .. } {
+                    let lines = Lines.new(text)
+                    let from = s.spot(lines, part(items[j], ["range", "start"]))
+                    let to = std.num.max(from, s.spot(lines, part(items[j], ["range", "end"])))
+                    "${text[0..from]}$new${text[to..text.len()]}"
+                } else { new.clone() }
+            }
             s.open[i].version = part(params, ["textDocument", "version"]).as_i64()
             s.open[i].is_new = true
             s.open[i].text = text.clone()
@@ -282,9 +293,12 @@ priv fn Server.place(s: Server, params: std.json.Value) -> Option<Place> {
     let project = s.project_of(dir) ?? return .None
     if !s.projects[project].folder.names().contains(name) { return .None }
     let lines = Lines.new(s.projects[project].folder.text(name))
-    let at = lines.at(part(params, ["position", "line"]).as_u64() ?? 0, part(params, ["position", "character"]).as_u64() ?? 0, s.in_bytes)
+    let at = s.spot(lines, part(params, ["position"]))
     .Some(Place { project, name, at, lines })
 }
+
+/// The byte at a line and column as the editor says them.
+priv fn Server.spot(s: Server, lines: Lines, v: std.json.Value) -> u64 { lines.at(part(v, ["line"]).as_u64() ?? 0, part(v, ["character"]).as_u64() ?? 0, s.in_bytes) }
 
 priv fn Server.range_of(s: Server, lines: Lines, from: u64, to: u64) -> str {
     let (a, b) = (lines.place(from, s.in_bytes), lines.place(to, s.in_bytes))

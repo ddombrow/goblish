@@ -11,6 +11,9 @@ Added:
 Fixed:
 - In the tree-sitter grammar, something unfinished in brackets that are closed already, such as `(fun x ->)`, keeps its tree and colours.
   Its queries for indenting work in Helix.
+- `goblish lsp` and `goblish check` no longer wait for ever if there's a named pipe called `x.goblish` in the folder.
+- `goblish lsp` takes changes of parts of a text, finds what's next to `file://localhost/x` and `file:/x`, answers with the right `id` if
+  `method` isn't a text, and says nothing more after `shutdown`.
 
 ## 0.6.0
 
