@@ -31,7 +31,7 @@ priv struct Conn {
 
 /// Serves until `is_over`, or until something is wrong, and says what. What clients got an answer for is on the disk.
 pub fn serve(mut e: Engine, listener: std.os.Fd, is_over: std.sync.Atomic<bool>) -> str
-    needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio }
+    needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio }
 {
     match (try serve_all(mut e, listener, is_over)) {
         .Ok(broken) => if broken is .Some(fault) { "the store: $fault" } else { "" }
@@ -40,7 +40,7 @@ pub fn serve(mut e: Engine, listener: std.os.Fd, is_over: std.sync.Atomic<bool>)
 }
 
 priv fn serve_all(mut e: Engine, listener: std.os.Fd, is_over: std.sync.Atomic<bool>) -> Option<kv.Error>
-    needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError }
+    needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError }
 {
     let poller = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut poller) }
@@ -118,7 +118,7 @@ priv fn Conn.receive(mut c: Conn) needs { std.sys.Net } {
 }
 
 /// Does the commands that are there, but not too many at once.
-priv fn Conn.work(mut c: Conn, mut e: Engine) needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+priv fn Conn.work(mut c: Conn, mut e: Engine) needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
     c.is_more = false
     if !c.is_open { return }
     let count = 0u64

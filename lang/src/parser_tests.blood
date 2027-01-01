@@ -1,0 +1,392 @@
+namespace goblish.syntax
+
+test "literals" {
+    assert one("()") == "()"
+    assert one("1_000") == "1000"
+    assert one("0xfF") == "255"
+    assert one("0b101") == "5"
+    assert one("0o17") == "15"
+    assert one("-9223372036854775808") == "-9223372036854775808"
+    assert one("9223372036854775807") == "9223372036854775807"
+    assert one("1.5") == "1.5f"
+    assert one("2e3") == "2000.0f"
+    assert one("'a'") == "97"
+    assert one("'\\n'") == "10"
+    assert one("'\\''") == "39"
+    assert one("\"é\\t\\\"x\"") == "'é\t\"x'"
+    assert one("true") == "true"
+}
+
+test "operators bind as in F#" {
+    assert one("1 + 2 * 3 - 4") == "((1 + (2 * 3)) - 4)"
+    assert one("a || b && c = d") == "(a || (b && (c = d)))"
+    assert one("a |> f x |> g") == "((a |> (f x)) |> g)"
+    assert one("a |> f = b") == "((a |> f) = b)"
+    assert one("1 :: 2 :: xs") == "(1 :: (2 :: xs))"
+    assert one("f x + g y z") == "((f x) + (g y z))"
+    assert one("a <> b") == "(a <> b)"
+}
+
+test "a minus goes by the blanks around it" {
+    assert one("a - 1") == "(a - 1)"
+    assert one("a-1") == "(a - 1)"
+    assert one("f -1") == "(f -1)"
+    assert one("f -x y") == "(f (- x) y)"
+    assert one("-f x") == "(- (f x))"
+    assert one("- 1") == "-1"
+    assert one("2 * -x") == "(2 * (- x))"
+}
+
+test "names and fields" {
+    assert one("List.map f r.items") == "(List.map f r.items)"
+    assert one("a.b.c") == "a.b.c"
+    assert one("Some (f x).y") == "(Some (f x).y)"
+    assert one("Editor.Status s") == "(Editor.Status s)"
+}
+
+test "containers" {
+    assert one("[]") == "[]"
+    assert one("[1, 2,]") == "[1, 2]"
+    assert one("(1, a, ())") == "(1, a, ())"
+    assert one("{ x = 1, y = f 2 }") == "{x=1, y=(f 2)}"
+    assert one("{ r.a with x = 1 }") == "{r.a with x=1}"
+    assert one("[\n    1\n    2 ]") == "[1, 2]"
+    assert one("[\n    f 1,\n    2,\n]") == "[(f 1), 2]"
+    assert one("{\n    a = 1\n    b =\n        2\n}") == "{a=1, b=2}"
+    assert one("([1, 2] : List<Int>)") == "([1, 2] : List<Int>)"
+}
+
+test "text with holes" {
+    assert one("$$\"a{x + 1}b{{}}{\"q\"}\"") == "(text 'a' (x + 1) 'b{}' 'q')"
+    assert one("$$\"{ { r with a = 1 } }\"") == "(text {r with a=1})"
+    assert one("$$\"\"") == "(text )"
+    assert one("$$\"{$$\"{a}\"}\"") == "(text (text a))"
+}
+
+test "functions, if and match" {
+    assert one("fun (a, _) () -> a") == "(fun (a, _) () -> a)"
+    assert one("if a then b else if c then d else e") == "(if a b (if c d e))"
+    assert one("match x with Some y when y > 1 -> y | None | Some _ -> 0") == "(match x [(Some y) when (y > 1) -> y] [(None | (Some _)) -> 0])"
+    assert one("match x with [a, -1] -> 1 | h :: \"s\" :: _ -> 2 | { from = 0, to = t } -> t") == "(match x [[a, -1] -> 1] [(h :: ('s' :: _)) -> 2] [{from=0, to=t} -> t])"
+}
+
+test "blocks go by columns" {
+    assert dump("let f x =\n    let y = x\n    y + 1\n\nlet g = f") == "f x = {let y = x; (y + 1)}\ng = f"
+    // Further right goes on, and so does a line that starts with an operator.
+    assert dump("let f =\n    a\n        b\n    |> c") == "f = ((a b) |> c)"
+    assert dump("let f = a\n    |> c\n    |> d") == "f = ((a |> c) |> d)"
+    assert dump("let f =\n    g 1\n    -x") == "f = {(g 1); (- x)}"
+    assert dump("let f =\n    g 1\n    - x") == "f = ((g 1) - x)"
+    assert dump("let f =\n    if a then\n        b\n    else if c then\n        d\n    else\n        e") == "f = (if a b (if c d e))"
+    assert dump("let f = xs |> List.map (fun x ->\n    let y = x\n    y)\n\nlet g = 1") == "f = (xs |> (List.map (fun x -> {let y = x; y})))\ng = 1"
+}
+
+test "a case belongs to the match it lines up with" {
+    assert dump("let f =\n    match a with\n    | 1 ->\n        match b with\n        | 2 -> x\n        | _ -> y\n    | _ -> z") == "f = (match a [1 -> (match b [2 -> x] [_ -> y])] [_ -> z])"
+    assert dump("let f =\n    match a with\n    | 1 -> match b with\n           | 2 -> x\n           | _ -> y\n    | _ -> z") == "f = (match a [1 -> (match b [2 -> x] [_ -> y])] [_ -> z])"
+}
+
+test "mutable locals and loops" {
+    let src = "let f xs =\n    let mut n = 0\n    while n < 3 do\n        n <- n + 1\n    for (a, b) in xs do n <- n + a\n    if n > 1 then n <- 0\n    n"
+    assert dump(src) == "f xs = {let mut n = 0; while (n < 3) {n <- (n + 1)}; for (a, b) in xs {n <- (n + a)}; (if (n > 1) {n <- 0}); n}"
+}
+
+test "definitions" {
+    assert dump("let f (x: Int) : Str = g x") == "f (x : Int) : Str = (g x)"
+    assert dump("let rec f x = g x\nand g x = f x") == "rec f x = (g x) and g x = (f x)"
+    assert dump("let (a, b) = p") == "(a, b) = p"
+    assert dump("type Span = { from: Int, to: Int }") == "record Span = from: Int, to: Int"
+    assert dump("type T<'a, 'b> =\n    | A\n    | B of List<'a> * Map<Str, List<'b>>\n    | C of ('a -> 'b) -> Int") == "union T 'a 'b = A, B: (List<'a> * Map<Str, List<'b>>), C: (('a -> 'b) -> Int)"
+    assert dump("type R = {\n    a: Int -> Str -> Bool\n    b: Editor.Text\n}") == "record R = a: (Int -> (Str -> Bool)), b: Editor.Text"
+}
+
+test "nothing but blanks and comments" {
+    assert dump("") == ""
+    assert dump("  \r\n// hello\r\n") == ""
+    assert dump("let a = 1 // one\r\nlet b = 2") == "a = 1\nb = 2"
+}
+
+test "what's wrong and where" {
+    assert dump("let x = ") == "1:9 expected an expression after `=`, but found the end of the script"
+    assert dump("let x =\n1") == "2:1 expected an expression after `=`, but found a number (indent it further than the line it belongs to)"
+    assert dump("let x = a == b") == "1:11 `==` means nothing here (write `=` to compare)"
+    assert dump("let x = \"a") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break, and text between `\"\"\"` can have several lines)"
+    assert dump("let x = 9223372036854775808") == "1:9 this number is too large (an Int goes up to 9223372036854775807)"
+    assert dump("let x = 0xffffffffffffffff") == "1:9 this number is too large (an Int goes up to 9223372036854775807)"
+    assert dump("let x = 12ab") == "1:9 `12ab` is not a number"
+    assert dump("let x = 1e999") == "1:9 `1e999` is not a number"
+    assert dump("let x = 'é'").starts_with("1:9 this isn't a character")
+    assert dump("let f x =\n    let y = x") == "2:5 this ends with a `let`, so it has no value (add a line below it that says what the result is)"
+    assert dump("let mut x = 1").starts_with("1:1 only something inside a function can be `mut`")
+    assert dump("let f x =\n    x.a <- 1") == "2:9 expected the end of this expression, but found `<-` (only a name made with `let mut` can be changed; for a record, write `{ r with x = 1 }`)"
+    assert dump("x = 1") == "1:1 expected `let` or `type`, but found `x` (a script is a list of definitions)"
+    assert dump("let x = if a b") == "1:15 expected `then` after the condition, but found the end of the script"
+    assert dump("let X = 1") == "X = 1"
+    assert dump("let f = 1\n+ 2") == "f = (1 + 2)"
+    assert dump("let f =\n    a\n  b") == "3:3 expected the end of this definition, but found `b`"
+    assert dump("let f =\n    \ta") == "2:5 this line mixes tabs and spaces with the rest of the script (indent with only one of them)"
+}
+
+test "columns count characters" {
+    assert dump("let x = \"éé\" ;") == "1:14 `;` means nothing here (put things on lines of their own, or `,` between them)"
+}
+
+test "each definition gets its own diagnostics" {
+    assert dump("let a = (1\nlet b = )\nlet c = 1\nlet d = then") == "2:1 expected `)` or `,` after this, but found `let`\n2:9 expected an expression, but found `)`\n4:9 expected an expression, but found `then`"
+}
+
+test "no script can run the parser out of stack" {
+    for open in ["(", "[", "-", "fun x -> ", "if a then ", "x :: ", "match x with _ -> ", "$$\"{", "{ a = "] {
+        let out = dump("let x = ${open.repeat(20000)}")
+        assert out.contains("nested too deeply")
+    }
+    assert dump("let x = a${" + a".repeat(20000)}").contains("too long")
+    assert dump("let x = a${".a".repeat(20000)}").contains("too long")
+    assert dump("let x = ${"(a".repeat(150)}${" + a)".repeat(150)}").starts_with("x = ")
+    assert dump("type T = A of ${"(".repeat(20000)}").contains("nested too deeply")
+    assert dump("let ${"(".repeat(20000)}").contains("nested too deeply")
+    assert dump(" ".repeat(2000000)).contains("too long")
+}
+
+test "every beginning of a script ends in a verdict" {
+    let src = "type T<'a> = A of 'a | B\nlet rec f (x: Int) y =\n    let mut n = -1\n    while n < 'c' do\n        n <- n + 0x1f\n    match { x with a = [1, 2] } with\n    | { a = h :: _ } when h > 1.5 -> $$\"a{h}\\n\"\n    | _ -> if y then \"é\" else r.b\n"
+    for n in 0..src.len() + 1 {
+        if !src.is_char_boundary(n) { continue }
+        let r = parse(src[0..n].clone())
+        assert r.problems.len() <= 20
+        for d in r.problems { assert d.render("t", src).len() > 0 }
+    }
+    assert parse(src).problems.len() == 0
+}
+
+test "a rendered diagnostic" {
+    let src = "let a = 1\n\tlet é = a ! b"
+    let problems = parse(src).problems
+    assert problems[problems.len() - 1].render("x.goblish", src) == "x.goblish:2:12: `!` means nothing here\n  |\n2 | \tlet é = a ! b\n  | \t          ^\n  = write `not x`\n"
+}
+
+test "the comment plugin parses" {
+    provide { std.sys.Host } {
+        let src = std.sys.Fs.read_text("examples/goblin/comment.goblish")?
+        let r = parse(src)
+        for d in r.problems { std.sys.Stdio.eprintln(d.render("comment.goblish", src)) }
+        assert r.problems.len() == 0
+        assert r.script.items.len() == 8
+        let text = dump(src)
+        assert text.contains("is_commented style line = {let text = (Str.trim line); let mark = (Comments.marker style.marks text); ((mark <> '') && (Str.ends_with style.close (Str.drop_prefix mark text)))}")
+        assert text.contains("add style lines = {let used = (lines |> (List.filter (fun l -> (not (is_blank l)))));")
+    }
+}
+
+test "a match on one line leaves the cases below it to the match around it" {
+    let want = "f = (match a [1 -> (match b [2 -> x] [3 -> y])] [_ -> z])"
+    assert dump("let f =\n    match a with\n    | 1 -> match b with 2 -> x | 3 -> y\n    | _ -> z") == want
+    assert dump("let f =\n    match a with\n    | 1 -> match b with | 2 -> x | 3 -> y\n    | _ -> z") == want
+    assert dump("let f = match a with 1 -> x\n    | 2 -> match b with 2 -> x\n    | _ -> z") == "f = (match a [1 -> x] [2 -> (match b [2 -> x])] [_ -> z])"
+    // With no other match to belong to, they can be further left.
+    assert dump("let f = match a with 1 -> x\n    | _ -> z") == "f = (match a [1 -> x] [_ -> z])"
+    assert dump("let f =\n    match a with\n    | 1 -> (match b with 2 -> x\n    | 3 -> y)\n    | _ -> z") == want
+}
+
+test "an if on one line leaves the else below it to the if around it" {
+    assert dump("let f =\n    if a then if b then c\n    else d") == "f = (if a (if b c) d)"
+    assert dump("let f =\n    if a then b\n    else if c then d\n    else e") == "f = (if a b (if c d e))"
+    assert dump("let f = if a then b\n    else c") == "f = (if a b c)"
+    assert one("if a then if b then c else d") == "(if a (if b c d))"
+    assert dump("let f =\n    if a then (if b then c\n    else d)\n    else e") == "f = (if a (if b c d) e)"
+}
+
+test "a token starts where it starts, whatever is wrong inside it" {
+    assert dump("let x = \"ab\\qcd") == "1:9 this text has no closing quote (text ends on the line it starts on; `\\n` is a line break, and text between `\"\"\"` can have several lines)\n1:12 there's no such escape (these are: \\n \\t \\r \\0 \\\\ \\\" \\' \\u00e9)"
+    for src in ["let x = \"ab\\qcd\" 1", "let x = '\\q' 1"] {
+        let l = lex(src)
+        assert l.problems.len() == 1
+        assert l.tokens[3].span.col == 9
+        assert l.tokens[3].span.from == 8
+        assert l.tokens[4].span.col.to_u64() == src.len()
+    }
+    for src in ["let x = $$\"ab}cd\"", "let x = $$\"ab\\qcd\""] {
+        let l = lex(src)
+        assert l.problems.len() == 1
+        assert l.problems[0].span.col == 13
+        assert l.tokens[4].span.col == 11
+    }
+}
+
+test "a record pattern needs a field" {
+    assert dump("let f {} = 1") == "1:7 a record needs at least one field"
+}
+
+test "taking a list apart with let" {
+    assert dump("let f =\n    let h :: t = xs\n    h") == "f = {let (h :: t) = xs; h}"
+    assert dump("let h :: _ :: t = xs") == "(h :: (_ :: t)) = xs"
+}
+
+test "the type of nothing is Unit" {
+    assert dump("let f () : Unit = ()") == "f () : Unit = ()"
+    assert dump("let f () : () = ()") == "1:13 expected a type, but found `)` (the type of `()` is `Unit`)"
+}
+
+test "underscores go between digits" {
+    assert one("1_000.000_1") == "1000.0001f"
+    assert one("0xff_ff") == "65535"
+    for bad in ["1_", "0x_ff", "0xff_", "1_.5", "1e_3", "1_e3", "1.5_"] {
+        assert one(bad) == "1:9 `$bad` is not a number"
+    }
+}
+
+test "text in single quotes" {
+    assert one("'hello'") == "1:9 this isn't a character (between single quotes goes one ASCII character, and text goes between double quotes)"
+}
+
+test "a hole that isn't closed ends with its definition" {
+    let out = dump("let a = $$\"{x\nlet b = { y = 1 }\nlet c = }\nlet d = 1")
+    assert out == "2:1 expected `}` after this expression, but found `let`\n3:9 expected an expression, but found `}`"
+}
+
+test "every part of a broken script ends in a verdict" {
+    let src = "let f = $$\"a{x\\é}}\" 'ab' '\\\nlet h :: t = 1_ {} | - \"\\\ntype A = { let }\n if a then if b then match c with 1 -> match d with\n | 2 -> x\nelse '\\é' $$\"{\""
+    let tried: u64 = 0
+    for from in 0..src.len() + 1 {
+        for to in from..src.len() + 1 {
+            if !src.is_char_boundary(from) || !src.is_char_boundary(to) { continue }
+            assert parse(src[from..to].clone()).problems.len() <= 20
+            tried += 1
+        }
+    }
+    assert tried > 5000
+}
+
+test "an else belongs to the if of its own block" {
+    let inner = "if a then\n        if b then 1\n        else if c then 2\n        else 3\n    else 4"
+    assert dump("let f a b c =\n    $inner") == "f a b c = (if a (if b 1 (if c 2 3)) 4)"
+    // Without an `else` of its own, the outer one doesn't get another's.
+    assert dump("let f a b c =\n    if a then\n        if b then g 1\n        else if c then g 2\n        else g 3\n    g 4") == "f a b c = {(if a (if b (g 1) (if c (g 2) (g 3)))); (g 4)}"
+    assert dump("let f a b =\n    if a then\n        let x = if b then 1\n            else 2\n        x\n    else 3") == "f a b = (if a {let x = (if b 1 2); x} 3)"
+    // On one line it's told by the column, as before.
+    assert dump("let f a b =\n    if a then if b then 1 else 2\n    else 3") == "f a b = (if a (if b 1 2) 3)"
+}
+
+test "a block in a list or record can start left of it" {
+    let got = dump("let x = [fun () ->\n    let a = 1\n    a, fun () ->\n    2]")
+    assert got == dump("let x = [(fun () ->\n    let a = 1\n    a), (fun () -> 2)]") && got.starts_with("x = [")
+    assert dump("let x = { f = 1, g = fun () ->\n    2 }") == dump("let x = { f = 1, g = fun () -> 2 }")
+    // Things on lines of their own still have to go on further to the right, and the next definition isn't a part of this.
+    assert dump("let x = [\n        fun () ->\n    2]").contains("indent it further")
+    assert dump("let x = [fun () ->\nlet y = 1").contains("indent it further")
+    assert dump("let x = [fun () ->\n    ]").contains("an expression after `->`")
+}
+
+test "ranges, functions of cases, and operators as functions" {
+    assert one("[1..n]") == "(List.[..] 1 n)"
+    assert one("[a.b .. f x]") == "(List.[..] a.b (f x))"
+    assert one("a @ b @ c") == "(List.append a (List.append b c))"
+    assert one("a :: b @ c = d") == "((List.append (a :: b) c) = d)"
+    assert one("function A -> 1 | B x -> x") == "(fun the argument -> (match the argument [A -> 1] [(B x) -> x]))"
+    assert dump("let f =\n    function\n    | [] -> 0\n    | x :: _ ->\n        match x with\n        | 1 -> 2\n        | _ -> 3\nlet y = 1") == "f = (fun the argument -> (match the argument [[] -> 0] [(x :: _) -> (match x [1 -> 2] [_ -> 3])]))\ny = 1"
+    // `fn`, `fun` and `function` are the same, wherever that's clear.
+    for word in ["fn", "fun", "function"] {
+        assert one("$word x y -> x") == "(fun x y -> x)"
+        assert one("$word _ (a, b) -> a") == "(fun _ (a, b) -> a)"
+        assert one("$word (a, b) _ -> a") == "(fun (a, b) _ -> a)"
+        assert one("$word { x = a } [b] -> a") == one("fun { x = a } [b] -> a")
+        // The `|` on the next line isn't its own.
+        assert parse("let f a =\n    match a with\n    | 1 ->\n        $word\n    | _ -> 2").problems[0].message.starts_with(if word == "function" { "expected `|` and a pattern after `function`" } else { "expected a parameter after `fun`" })
+        assert one("$word | A -> 1 | B x -> x") == one("function A -> 1 | B x -> x")
+        assert one("$word\n    | A -> 1\n    | B -> 2") == one("function A -> 1 | B -> 2")
+    }
+    assert parse("let f a =\n    match a with\n    | 1 ->\n        match a with\n    | _ -> 2").problems[0].message.starts_with("expected `|` and a pattern after `with`")
+    assert one("function (a, b) -> a | _ -> 1").contains("[_ -> 1]")
+    assert one("match a with A -> fn x -> x | B -> b") == "(match a [A -> (fun x -> x)] [B -> b])"
+    assert one("match a with A -> function x -> x | B -> b") == "(match a [A -> ${one("function x -> x | B -> b")}])"
+    assert one("(+)") == "(fun the left side the right side -> (the left side + the right side))"
+    assert one("(- 1)") == "-1"
+    for (src, hint) in [
+        ("let x = 1\nimport A", "above the definitions"), ("import a", "such as `import Shapes`"), ("import", "such as `import Shapes`"), ("import A.B", ""), ("import A B", ""), ("open Shapes\nlet x = 1", "write `import Shapes`"), ("#load \"shapes.fsx\"\nlet x = 1", "write `import Shapes`"), ("let import = 1", "")
+        ("let x = [1..2..5]", "goes up by 1"), ("let x = \"a\" ^ \"b\"", "`+`")
+    ] {
+        let problems = parse(src).problems
+        assert problems.len() == 1 && problems[0].hint.contains(hint)
+    }
+    for src in [
+        "let f a b =\n    if a then 1\n    elif b then 2\n    elif a then 3\n    else 4", "let f a b = if a then 1 elif b then 2 else 3", "let f a b =\n    if a then g ()\n    elif b then g ()\n    a"
+        "let f a b =\n    if a then\n        if b then 1\n        elif a then 2\n        else 3\n    elif b then\n        let c = 4\n        c\n    else\n        5"
+        "let f a b =\n    if a then\n        if b then g ()\n    elif b then g ()\n    else h ()"
+    ] {
+        assert parse(src).problems.len() == 0 && dump(src) == dump(src.replace("elif", "else if"))
+    }
+    let changing = "let f x =\n    let mut y = x\n    y <- y + 1\n    y"
+    assert dump(changing.replace("mut", "mutable")) == dump(changing) && dump(changing).contains("let mut y")
+    assert parse("let mutable y = 1").problems[0].message == parse("let mut y = 1").problems[0].message
+}
+
+test "text over several lines" {
+    provide { goblish.Natives.None } {
+        let host = goblish.Host.new()
+        let q = "\"\"\""
+        for (src, want) in [
+            ("let x = ${q}a \"b\" \\n\nc$q", "a \"b\" \\n\nc")
+            ("let x = $q$q", "")
+            ("let x = ${q}a\r\n  b\rc\r\n$q", "a\n  b\rc\n")
+            // What's further to the left than the block it's in doesn't end it, and things can follow the closing quotes.
+            ("let f (a: Str) b = a + b\nlet x =\n    let y = f $q\none\n  two$q \"!\"\n    y + \"?\"", "\none\n  two!?")
+            ("let x = $q\nlet y = 1\n$q", "\nlet y = 1\n")
+            ("let x = match ${q}a\nb$q with\n    | ${q}a\nb$q -> \"yes\"\n    | _ -> \"no\"", "yes")
+            ("let n = 3\nlet x = $$${q}{n}\n{{\"n\": {n + 1}}}\\{$q\n$q}\n{\n  n\n}$q", "3\n{\"n\": 4}\\\n\n3")
+            // An ordinary one in a hole, and the other way round.
+            ("let x = $$${q}a{$$\"b{1}\"}\n{Str.concat [$q\"-$q, \"}\"]}$q", "ab1\n\"-}")
+            ("let x = $$\"a{${q}b\nc$q}d\"", "ab\ncd")
+        ] {
+            let got = match host.compile(src) {
+                .Ok(p) => match p.call("x", [], goblish.Limits {})? { .Str(s) => s.clone(), _ => "not a text" }
+                .Err(problems) => problems[0].render("x", src)
+            }
+            assert got == want
+        }
+        // What's after them is still where it is.
+        assert dump("let x = ${q}é\né$q + 1a") == "2:8 `1a` is not a number"
+        assert dump("let x = $$${q}\né{\n 1a}$q") == "3:2 `1a` is not a number"
+        assert dump("let x = $$${q}a\n  é}$q") == "2:4 this `}` closes nothing (write `}}` for a brace in this kind of text)"
+        assert dump("let x = 1\nlet y = ${q}a\nlet z = 1") == "2:9 this text has no closing `\"\"\"`"
+        assert dump("let y = $$${q}a\n{1}\nb") == "1:9 this text has no closing `\"\"\"`"
+        assert dump("let x = ${q}a\n$q\nlet y = 1").ends_with("y = 1")
+    }
+}
+
+test "any text can be between three quotes" {
+    provide { goblish.Natives.None } {
+        let host = goblish.Host.new()
+        let bits = ["\"", "\"\"", "\"\"\"", "$$", "{", "}", "{{", "}}", "\n", "\r\n", "\\", "a", "é", " ", "//", "let", "1"]
+        let seed = 7u64
+        for _i in 0..3000 {
+            let inside = ""
+            for _j in 0..seed / 65536 % 12 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                inside.push(bits[seed / 4294967296 % bits.len()])
+            }
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            for start in ["let x = \"\"\"", "let x = $$\"\"\""] {
+                let src = "$start$inside\"\"\"\nlet y = 1a"
+                let l = lex(src)
+                for d in l.problems { assert d.span.from <= d.span.to && d.span.to.to_u64() <= src.len() && d.render("x", src) != "" }
+                let is_plain = !inside.contains("\"\"\"") && !inside.ends_with("\"")
+                if !is_plain || (start.contains("$$") && (inside.contains("{") || inside.contains("}"))) { continue }
+                // The only mistake is the one after it, and that's on the right line.
+                assert l.problems.len() == 1 && l.problems[0].span.line.to_u64() == inside.split("\n").len() + 1 && l.problems[0].span.col == 9
+                let p = match host.compile("$start$inside\"\"\"") { .Ok(p) => p.clone(), .Err(_) => fail std.NotFound {} }
+                assert p.call("x", [], goblish.Limits {})? is .Str(s) && s == inside.replace("\r\n", "\n")
+            }
+        }
+    }
+}
+
+test "characters by their numbers" {
+    assert dump("let x = \"\\u00e9\\u20AC\\U0001F600\\u0041\\u0000\\U0010ffff\"") == dump("let x = \"é€😀A\\0\u{10FFFF}\"")
+    assert dump("let x = '\\u0041'") == dump("let x = 65")
+    assert dump("let x = \"\"\"\\u00e9\"\"\"") == dump("let x = \"\\\\u00e9\"")
+    for (src, why) in [
+        ("\"\\u12\"", "1:10 this escape needs 4 hexadecimal digits"), ("\"\\u{e9}\"", "1:10 this escape needs 4 hexadecimal digits"), ("\"\\U0001F60\"", "1:10 this escape needs 8 hexadecimal digits")
+        ("\"\\ud83d\"", "1:10 there's no character with this number"), ("\"\\U00110000\"", "1:10 there's no character with this number"), ("\"\\Uffffffff\"", "1:10 there's no character with this number")
+        ("'\\u00e9'", "1:9 this isn't a character")
+    ] { assert dump("let x = $src").starts_with(why) }
+}

@@ -1,9 +1,9 @@
-/// Migrations for SQLite, as Heme scripts.
+/// Migrations for SQLite, as Goblish scripts.
 Package {
     name: "migrate"
     src: "src"
     deps: [
-        Dep { name: "heme", source: .Path { path: "heme" } }
+        Dep { name: "goblish", source: .Path { path: "goblish" } }
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     entry: "migrate.main"

@@ -6,7 +6,7 @@ priv struct Guest { conn: http.ConnId, call: u64, page: str, slot: u64 }
 
 /// What one loop knows. Nothing in here is for the others.
 priv struct Desk {
-    calls: heme_loop.Calls
+    calls: goblish_loop.Calls
     guests: Map<u64, Guest>
     /// When each guest has waited long enough, by its `slot`, and which guest that is.
     ends: std.sys.TimerHeap
@@ -21,7 +21,7 @@ priv struct Desk {
 }
 
 /// Runs until the hall is closed.
-pub fn work(hall: Hall, at: u64, ready: std.sync.Channel<Option<std.sys.IoError>>) needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, tls.Tls } {
+pub fn work(hall: Hall, at: u64, ready: std.sync.Channel<Option<std.sys.IoError>>) needs { goblish.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, tls.Tls } {
     let n = hall.boxes.len_linear()
     let loads = Loads.open(hall.settings, std.num.max(hall.settings.loads / n, 1)) catch { e => {
         let _ = ready.try_send(.Some(e))
@@ -39,8 +39,8 @@ pub fn work(hall: Hall, at: u64, ready: std.sync.Channel<Option<std.sys.IoError>
             return
         }
     }
-    let room = heme_loop.Room { calls: hall.settings.requests, bytes: hall.settings.bytes / n }
-    let desk = Desk { calls: heme_loop.Calls.new(room), guests: Map.new(), ends: std.sys.TimerHeap.new(), pages: Map.new(), loads: move loads }
+    let room = goblish_loop.Room { calls: hall.settings.requests, bytes: hall.settings.bytes / n }
+    let desk = Desk { calls: goblish_loop.Calls.new(room), guests: Map.new(), ends: std.sys.TimerHeap.new(), pages: Map.new(), loads: move loads }
     while true {
         let now = std.sys.Clock.now()
         for e in desk.calls.turn(now) { desk.hear(hall, e, now) }
@@ -66,7 +66,7 @@ pub fn work(hall: Hall, at: u64, ready: std.sync.Channel<Option<std.sys.IoError>
     loads.shutdown()
 }
 
-priv fn Desk.get(mut d: Desk, hall: Hall, move mail: Mail) needs { heme.Natives, std.sys.Clock } {
+priv fn Desk.get(mut d: Desk, hall: Hall, move mail: Mail) needs { goblish.Natives, std.sys.Clock } {
     match move mail {
         .Asked { key, conn, req } => d.begin(hall, key, conn, req)
         .Left { key } => {
@@ -77,7 +77,7 @@ priv fn Desk.get(mut d: Desk, hall: Hall, move mail: Mail) needs { heme.Natives,
     }
 }
 
-priv fn Desk.begin(mut d: Desk, hall: Hall, key: u64, conn: http.ConnId, req: http.Request) needs { heme.Natives, std.sys.Clock } {
+priv fn Desk.begin(mut d: Desk, hall: Hall, key: u64, conn: http.ConnId, req: http.Request) needs { goblish.Natives, std.sys.Clock } {
     d.renew(hall)
     let path = std.bytes.to_str(req.path()) ?? ""
     let page = "index"
@@ -136,15 +136,15 @@ priv fn Desk.renew(mut d: Desk, hall: Hall) {
     }
 }
 
-priv fn text_at(args: Vec<heme.Value>, i: u64) -> str { args[i].text() ?? "" }
+priv fn text_at(args: Vec<goblish.Value>, i: u64) -> str { args[i].text() ?? "" }
 
-priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, tls.Tls } {
+priv fn Desk.hear(mut d: Desk, hall: Hall, e: goblish_loop.Event, now: u64) needs { goblish.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, tls.Tls } {
     match e {
         .Gone { call, id } => d.loads.forget(call, id)
         .Done { tag, answer, .. } => {
             let guest = d.leave(tag) ?? return
             for line in (match answer { .Ok(a) => a.logs.clone(), .Err(f) => f.logs.clone() }) {
-                std.sys.Stdio.eprintln("${guest.page}.heme: ${line.replace("\r", " ").replace("\n", " ")}")
+                std.sys.Stdio.eprintln("${guest.page}.goblish: ${line.replace("\r", " ").replace("\n", " ")}")
             }
             let problem = match answer {
                 .Ok(a) => match response(a.value) {
@@ -157,12 +157,12 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
                 .Err(f) => "${if f.span is .Some(s) { ":${s.line}" } else { "" }}: ${f.fault.message}"
             }
             // Why is for who runs the server, and not for who asks.
-            std.sys.Stdio.eprintln("${guest.page}.heme$problem")
+            std.sys.Stdio.eprintln("${guest.page}.goblish$problem")
             hall.answer(guest.conn, http.Response.text(500, "this page is broken\n"))
         }
         .Ask { call, id, name, args } => {
             let ends = now + std.num.clamp(args[0].int() ?? 0, 0, 1000000000000).to_u64() * 1000000
-            let given: heme.Value = match name {
+            let given: goblish.Value = match name {
                 "Cache.get" => match hall.cache.with({ mut c => c.get(text_at(args, 0), now) }) {
                     .Some(t) => .Case { name: "Some", held: [.Str(t.clone())] }
                     .None => .Case { name: "None", held: [] }
@@ -192,7 +192,7 @@ priv fn Desk.hear(mut d: Desk, hall: Hall, e: heme_loop.Event, now: u64) needs {
 }
 
 /// The address of a page. A script has the upstreams it was given and a path, and can't get anywhere else with these.
-priv fn Hall.target(hall: Hall, upstream: heme.Value, path: str) -> Result<(str, Vec<str>), str> {
+priv fn Hall.target(hall: Hall, upstream: goblish.Value, path: str) -> Result<(str, Vec<str>), str> {
     if !path.starts_with("/") { return .Err("`$path` has to begin with /") }
     for i in 0..path.len() {
         let b = path.byte(i)

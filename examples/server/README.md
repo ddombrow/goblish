@@ -1,6 +1,6 @@
 # A small OpenResty
 
-Each file in `routes` answers what's below its name: `routes/users.heme` is for `/users` and `/users/1`, and `index.heme` for
+Each file in `routes` answers what's below its name: `routes/users.goblish` is for `/users` and `/users/1`, and `index.goblish` for
 `/`. A script gets a request and gives a response, and in between it can wait. Nothing else is held up by that.
 
 ```sh
@@ -9,7 +9,7 @@ curl 'http://localhost:8080/both?one=/slow&two=/hello'
 ```
 
 ```fsharp
-// routes/profile.heme
+// routes/profile.goblish
 let handle request =
     let id = Map.get "id" request.query |> Option.default "1"
     match Cache.get $"profile {id}" with
@@ -28,7 +28,7 @@ let handle request =
 - `Cache.get key`, `Cache.set ms key text`, and `Cache.add ms key text`, which says whether it was put there: at most one of
   the requests that come at the same time gets `true`. The cache is for all requests.
 - `Log.info text`, and `Task` with all it has, such as `Task.both` and `Task.sleep`.
-- What `web.heme` has can be used as `Web.x`.
+- What `web.goblish` has can be used as `Web.x`.
 
 When a file changes, the next request gets the new script, and those that have begun go on with the old one. If there's
 something wrong with it, the server says what, and the old one stays.

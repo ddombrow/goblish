@@ -1,0 +1,218 @@
+/// The library functions that are written in Goblish: those that take a function, as they can then be run like any other.
+/// Their types are in `library.blood`.
+namespace goblish
+
+pub const PRELUDE: [(str, str); 8] = [
+    ("Int", """
+let max = 9223372036854775807
+let min = -9223372036854775807 - 1
+""")
+    ("Float", """
+let pi = 3.141592653589793
+""")
+    ("Bytes", """
+let count_while f b =
+    let n = Bytes.len b
+    let mut i = 0
+    while i < n && f (Core.byte i b) do i <- i + 1
+    i
+let all f b = count_while f b = Bytes.len b
+let any f b = count_while (fun x -> not (f x)) b < Bytes.len b
+let fold f init b =
+    let mut acc = init
+    let mut i = 0
+    while i < Bytes.len b do
+        acc <- f acc (Core.byte i b)
+        i <- i + 1
+    acc
+""")
+    ("List", """
+let map f xs =
+    let mut out = []
+    for x in xs do out <- List.push (f x) out
+    out
+let mapi f xs =
+    let mut out = []
+    for x in xs do out <- List.push (f (List.len out) x) out
+    out
+let flat_map f xs =
+    let mut out = []
+    for x in xs do out <- List.append out (f x)
+    out
+let filter f xs =
+    let mut out = []
+    for x in xs do
+        if f x then out <- List.push x out
+    out
+let filter_map f xs =
+    let mut out = []
+    for x in xs do
+        match f x with
+        | Some y -> out <- List.push y out
+        | None -> ()
+    out
+let partition f xs =
+    let mut yes = []
+    let mut no = []
+    for x in xs do
+        if f x then yes <- List.push x yes
+        else no <- List.push x no
+    (yes, no)
+let fold f init xs =
+    let mut acc = init
+    for x in xs do acc <- f acc x
+    acc
+let fold_back f xs init =
+    let mut acc = init
+    for x in List.rev xs do acc <- f x acc
+    acc
+let rec find f xs =
+    match xs with
+    | [] -> None
+    | x :: rest -> if f x then Some x else find f rest
+let rec index_from n f xs =
+    match xs with
+    | [] -> None
+    | x :: rest -> if f x then Some n else index_from (n + 1) f rest
+let find_index f xs = index_from 0 f xs
+let rec all f xs =
+    match xs with
+    | [] -> true
+    | x :: rest -> f x && all f rest
+let rec any f xs =
+    match xs with
+    | [] -> false
+    | x :: rest -> f x || any f rest
+let sort_by f xs = Core.sort_keys (map f xs) xs
+let reduce f xs =
+    match xs with
+    | [] -> None
+    | x :: rest -> Some (fold f x rest)
+let scan f init xs =
+    let mut acc = init
+    let mut out = [init]
+    for x in xs do
+        acc <- f acc x
+        out <- List.push acc out
+    out
+let prefix f xs = match find_index (fun x -> not (f x)) xs with Some n -> n | None -> List.len xs
+let take_while f xs = List.take (prefix f xs) xs
+let drop_while f xs = List.drop (prefix f xs) xs
+let pairwise xs = List.zip xs (List.drop 1 xs)
+let chunk n xs =
+    if n < 1 then failwith $"this can't make parts of {n}"
+    let mut out = []
+    let mut rest = xs
+    while not (List.is_empty rest) do
+        out <- List.push (List.take n rest) out
+        rest <- List.drop n rest
+    out
+let sum_by f xs = List.sum (map f xs)
+let sum_by_float f xs = (List.sum (map f xs) : Float)
+let distinct xs =
+    let (_, groups) = Core.groups xs
+    filter_map (fun (first, _) -> List.get first xs) groups
+let count_by f xs =
+    let keys = map f xs
+    let (_, groups) = Core.groups keys
+    let mut out = []
+    for (first, n) in groups do
+        match List.get first keys with
+        | Some k -> out <- List.push (k, n) out
+        | None -> ()
+    out
+let group_by f xs =
+    let keys = map f xs
+    let (numbers, groups) = Core.groups keys
+    let sorted = Core.sort_keys numbers xs
+    let mut out = []
+    let mut from = 0
+    for (first, n) in groups do
+        match List.get first keys with
+        | Some k -> out <- List.push (k, List.slice from (from + n) sorted) out
+        | None -> ()
+        from <- from + n
+    out
+let rec merge order out a b =
+    match a with
+    | [] -> List.append out b
+    | x :: more ->
+        match b with
+        | [] -> List.append out a
+        | y :: rest ->
+            if order x y <= 0 then merge order (List.push x out) more b
+            else merge order (List.push y out) a rest
+let rec sort_with order xs =
+    let half = List.len xs / 2
+    if half = 0 then xs
+    else merge order [] (sort_with order (List.take half xs)) (sort_with order (List.drop half xs))
+""")
+    ("Map", """
+let empty = Map.of_list []
+let map f m =
+    let mut out = []
+    for (k, v) in Map.to_list m do out <- List.push (k, f k v) out
+    Map.of_list out
+let fold f init m =
+    let mut acc = init
+    for (k, v) in Map.to_list m do acc <- f acc k v
+    acc
+""")
+    ("Json", """
+let get key j = match j with Json.Object m -> Map.get key m | _ -> None
+""")
+    ("Option", """
+let map f o = match o with Some x -> Some (f x) | None -> None
+let bind f o = match o with Some x -> f x | None -> None
+let default d o = match o with Some x -> x | None -> d
+let is_some o = match o with Some _ -> true | None -> false
+let is_none o = match o with Some _ -> false | None -> true
+""")
+    ("Result", """
+let map f r = match r with Ok x -> Ok (f x) | Error e -> Error e
+let map_error f r = match r with Ok x -> Ok x | Error e -> Error (f e)
+let bind f r = match r with Ok x -> f x | Error e -> Error e
+let default d r = match r with Ok x -> x | Error _ -> d
+let is_ok r = match r with Ok _ -> true | Error _ -> false
+let to_option r = match r with Ok x -> Some x | Error _ -> None
+""")
+]
+
+/// What `Task` is made of, which scripts can't use.
+pub const TOGETHER: [(str, str, Together); 3] = [
+    ("Core.all", "Int -> List<Unit => 'a> => List<'a>", .All)
+    ("Core.try_all", "List<Unit => Result<'a, 'e>> => Result<List<'a>, 'e>", .TryAll)
+    ("Core.race", "List<Unit => 'a> => 'a", .Race)
+]
+
+/// See `Host.tasks`.
+pub const TASKS: str = """
+let both f g =
+    match Core.all 0 [fun () -> Ok (f ()), fun () -> Error (g ())] with
+    | [Ok a, Error b] -> (a, b)
+    | _ -> failwith ""
+let all fs = Core.all 0 fs
+let try_all fs = Core.try_all fs
+let map n f xs =
+    if n < 1 then failwith $"this can't do {n} at a time"
+    else Core.all n (List.map (fun x -> fun () -> f x) xs)
+let race fs = Core.race fs
+let late n =
+    Task.sleep n
+    None
+let timeout n f = Core.race [fun () -> Some (f ()), fun () -> late n]
+"""
+
+/// - Everything that's begun is over when these are, so nothing goes on by itself.
+/// - `all`, `try_all` and `map` give what they've got in the order of the list.
+/// - `race` gives what the first one that's done gives, and `try_all` the first `Error`. The others stop where they wait.
+/// - `map` does at most as many at once as it's told.
+/// - `timeout` is `None` if it takes longer than that many milliseconds.
+pub const TASK_TYPES: [(str, str); 6] = [
+    ("both", "(Unit => 'a) -> (Unit => 'b) => 'a * 'b")
+    ("all", "List<Unit => 'a> => List<'a>")
+    ("try_all", "List<Unit => Result<'a, 'e>> => Result<List<'a>, 'e>")
+    ("map", "Int -> ('a => 'b) -> List<'a> => List<'b>")
+    ("race", "List<Unit => 'a> => 'a")
+    ("timeout", "Int -> (Unit => 'a) => Option<'a>")
+]

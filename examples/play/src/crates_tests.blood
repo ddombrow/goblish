@@ -1,4 +1,4 @@
-/// The rules of `crates.heme`, and that its levels can be solved. What's added to the script looks at its state.
+/// The rules of `crates.goblish`, and that its levels can be solved. What's added to the script looks at its state.
 namespace play
 
 priv const LOOK_IN: str = """
@@ -19,24 +19,24 @@ let count = List.len levels
 @derive(Eq, Show)
 priv struct Seen { number: i64, me: i64, crates: Vec<i64>, before: i64, is_solved: bool }
 
-priv fn all_of(v: heme.Value) -> Vec<i64> {
+priv fn all_of(v: goblish.Value) -> Vec<i64> {
     let out: Vec<i64> = []
     if v is .List(all) { for x in all { out.push(x.int() ?? -99) } }
     out
 }
 
-priv fn crates() -> heme.Program needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
-    let host = heme.Host.new()
-    for d in host.module("Play", std.sys.Fs.read_text("play.heme")?) { fail Bad { why: d.message.clone() } }
-    let src = "${std.sys.Fs.read_text("crates.heme")?}$LOOK_IN"
-    match host.compile(src) { .Ok(p) => p.clone(), .Err(problems) => fail Bad { why: problems[0].render("crates.heme", src) } }
+priv fn crates() -> goblish.Program needs { std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
+    let host = goblish.Host.new()
+    for d in host.module("Play", std.sys.Fs.read_text("play.goblish")?) { fail Bad { why: d.message.clone() } }
+    let src = "${std.sys.Fs.read_text("crates.goblish")?}$LOOK_IN"
+    match host.compile(src) { .Ok(p) => p.clone(), .Err(problems) => fail Bad { why: problems[0].render("crates.goblish", src) } }
 }
 
-priv fn seen(p: heme.Program, number: i64, keys: [str]) -> Vec<Seen> needs { heme.Natives } fails { heme.RunError } {
-    let names: Vec<heme.Value> = []
+priv fn seen(p: goblish.Program, number: i64, keys: [str]) -> Vec<Seen> needs { goblish.Natives } fails { goblish.RunError } {
+    let names: Vec<goblish.Value> = []
     for k in keys { names.push(.Str(k.clone())) }
     let out: Vec<Seen> = []
-    if p.call("run", [.Int(number), .List(move names)], heme.Limits { max_steps: 2000000000, max_bytes: 1000000000 })? is .List(all) {
+    if p.call("run", [.Int(number), .List(move names)], goblish.Limits { max_steps: 2000000000, max_bytes: 1000000000 })? is .List(all) {
         for x in all { if x is .Tuple(t) { out.push(Seen { number: t[0].int() ?? -1, me: t[1].int() ?? -1, crates: all_of(t[2]), before: t[3].int() ?? -1, is_solved: t[4] is .Bool(true) }) } }
     }
     out
@@ -60,10 +60,10 @@ priv fn keys_of(way: str) -> Vec<str> {
 }
 
 test "each level can be solved" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let p = crates()?
         let ways = solutions()
-        assert p.call("count", [], heme.Limits {})?.int() == .Some(ways.len().to_i64())
+        assert p.call("count", [], goblish.Limits {})?.int() == .Some(ways.len().to_i64())
         for i in 0..ways.len() {
             let keys = keys_of(ways[i])
             let all = seen(p, i.to_i64(), keys)?
@@ -84,11 +84,11 @@ test "each level can be solved" {
 }
 
 test "random walks" (seed: u64) {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let p = crates()?
         let s = seed
         for level in 0..5i64 {
-            let .Tuple(about) = p.call("about", [.Int(level)], heme.Limits {})? else { assert false; return }
+            let .Tuple(about) = p.call("about", [.Int(level)], goblish.Limits {})? else { assert false; return }
             let (width, walls, marks, floor) = (about[0].int() ?? 0, all_of(about[1]), all_of(about[2]), all_of(about[3]))
             let keys: Vec<str> = []
             for _i in 0..300u64 {
@@ -132,8 +132,8 @@ test "random walks" (seed: u64) {
 }
 
 test "crates, played to the end" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
-        let g = small(std.sys.Fs.read_text("crates.heme")?)?
+    provide { std.sys.SystemFs, goblish.Natives.None } {
+        let g = small(std.sys.Fs.read_text("crates.goblish")?)?
         assert g.title == "Crates"
         let first = g.shapes.clone()
         for way in solutions() {

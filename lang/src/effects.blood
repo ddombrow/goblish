@@ -1,0 +1,129 @@
+/// What functions do besides giving something, which is nothing or making the script wait for its host.
+///
+/// Nobody has to write that down. Every arrow has an effect that's found like the rest of its type, except that something
+/// pure can be where something with effects can: so there are no equations here, but `Flow`s that say that one effect is at
+/// most another. They're settled at the end of the `let` they're in, and what nothing says anything about is pure.
+namespace goblish.check
+
+/// Why a function has effects: it calls `name` there.
+pub struct Cause { pub name: str, pub line: u32 }
+
+/// The effect `a` is at most `b`, because of what's at `span`. If that's a call, `cause` is which, or else `NONE`.
+@derive(Copy)
+pub struct Flow { a: u32, b: u32, cause: u32, span: goblish.syntax.Span }
+
+/// Makes sure that `a` is at most `b`, now or later.
+pub fn Env.at_most(mut v: Env, a: u32, b: u32, cause: u32) -> Option<Clash> {
+    if a == PURE || !v.step(0) { return .None }
+    let x = v.root(a)
+    let y = v.root(b)
+    if x == y { return .None }
+    match (v.nodes[x], v.nodes[y]) {
+        (.Effect(_), .Pure) => .Some(.Effect(x))
+        (.Effect(_), .Var { level, class, .. }) => {
+            v.nodes[y] = .Var { link: if cause == NONE { x } else { v.add(.Effect(cause)) }, level, class }
+            .None
+        }
+        (.Var { level, class, .. }, .Pure) => {
+            v.nodes[x] = .Var { link: PURE, level, class }
+            .None
+        }
+        (.Var { .. }, .Var { .. }) => {
+            v.flows.push(Flow { a: x, b: y, cause, span: v.here })
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// Settles the flows from `mark` on, which are those from inside a `let` that's at its end. None of the ones before that
+/// can say anything about what's from inside. Gives those that can't be, with the effect that's too much.
+pub fn Env.settle_flows(mut v: Env, mark: u64, level: u32) -> Vec<(Flow, u32)> {
+    let wrong: Vec<(Flow, u32)> = []
+    let is_changed = true
+    while is_changed && !v.is_dead {
+        is_changed = false
+        let old: Vec<Flow> = []
+        for i in mark..v.flows.len() { old.push(v.flows[i]) }
+        v.flows.truncate(mark)
+        for f in old {
+            let is_open = v.is_var(f.a) && v.is_var(f.b)
+            v.here = f.span
+            if v.at_most(f.a, f.b, f.cause) is .Some(.Effect(e)) { wrong.push((f, e)) }
+            if !is_open { is_changed = true }
+        }
+    }
+    // Two from inside can as well be the same: a function waits when what it's given does.
+    for i in mark..v.flows.len() {
+        let x = v.root(v.flows[i].a)
+        let y = v.root(v.flows[i].b)
+        if x == y { continue }
+        if v.nodes[x] is .Var { level: own, class, .. } && v.nodes[y] is .Var { level: other, class: same, .. } && own > level && other > level {
+            v.nodes[y] = .Var { link: NONE, level: std.num.min(own, other), class: same }
+            v.nodes[x] = .Var { link: y, level: own, class }
+        }
+    }
+    // One that depends on something from outside isn't known before that is.
+    let kept: Vec<Flow> = []
+    for i in mark..v.flows.len() {
+        let f = v.flows[i]
+        let x = v.root(f.a)
+        let y = v.root(f.b)
+        if x == y { continue }
+        if v.nodes[x] is .Var { level: own, .. } && v.nodes[y] is .Var { level: other, .. } {
+            if own > level && other > level { continue }
+            v.lower(x, level)
+            v.lower(y, level)
+            kept.push(f)
+        }
+    }
+    v.flows.truncate(mark)
+    for f in kept { v.flows.push(f) }
+    wrong
+}
+
+/// Makes a function whose effect depends on nothing pure. `t` is the only type that has anything from inside `level`.
+pub fn Env.close(mut v: Env, t: u32, level: u32) {
+    let froms: Vec<u32> = []
+    let at = v.root(t)
+    let last = PURE
+    while v.nodes[at] is .Fun { from, to, effect } {
+        froms.push(from)
+        last = effect
+        at = v.root(to)
+    }
+    let e = v.root(last)
+    let .Var { level: own, class, .. } = v.nodes[e] else { return }
+    if own <= level || own == GENERIC || v.mentions(at, e, 0) { return }
+    for from in froms { if v.mentions(from, e, 0) { return } }
+    v.nodes[e] = .Var { link: PURE, level: own, class }
+}
+
+/// Whether the effect `e` is that of a function in `t`.
+priv fn Env.mentions(mut v: Env, t: u32, e: u32, depth: u32) -> bool {
+    if !v.step(depth) { return true }
+    match v.nodes[v.root(t)] {
+        .Fun { from, to, effect } => v.root(effect) == e || v.mentions(from, e, depth + 1) || v.mentions(to, e, depth + 1)
+        .Con { first, count, .. } | .Tuple { first, count } => {
+            for i in 0..count { if v.mentions(v.args[first + i], e, depth + 1) { return true } }
+            false
+        }
+        _ => false
+    }
+}
+
+/// The function type `t` with an effect of its own that's at least the one it has, for a value that may end up together with
+/// others, as in `if fast then f else g`. What `f` does itself then doesn't depend on `g`.
+pub fn Env.open(mut v: Env, t: u32, level: u32) -> u32 {
+    let at = v.root(t)
+    let .Fun { from, to, effect } = v.nodes[at] else { return t }
+    let next = v.root(to)
+    if v.nodes[next] is .Fun { .. } {
+        let new = v.open(next, level)
+        return if new == next { at } else { v.fun(from, new, effect) }
+    }
+    if v.nodes[v.root(effect)] is .Effect(_) { return at }
+    let own = v.fresh(level, .Any)
+    let _ = v.at_most(effect, own, NONE)
+    v.fun(from, to, own)
+}

@@ -1,15 +1,15 @@
 namespace game
 
-priv fn alone(script: str) -> Result<Game, str> needs { heme.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let host = match new_host(std.sys.Fs.read_text("examples/game/world.heme")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
+priv fn alone(script: str) -> Result<Game, str> needs { goblish.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let host = match new_host(std.sys.Fs.read_text("examples/game/world.goblish")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     let g = Game { size: Point { x: 4, y: 3 }, creatures: [], food: [Point { x: 3, y: 2 }] }
     if g.add(host, "one", script, Point { x: 1, y: 1 }) is .Err(why) { return .Err(why.clone()) }
     .Ok(move g)
 }
 
 test "a creature finds food" {
-    provide { std.sys.Host, heme.Natives.None } {
-        let .Ok(g) = alone(std.sys.Fs.read_text("examples/game/hungry.heme")?)? else { assert false; return }
+    provide { std.sys.Host, goblish.Natives.None } {
+        let .Ok(g) = alone(std.sys.Fs.read_text("examples/game/hungry.goblish")?)? else { assert false; return }
         for _i in 0..3 { g.step() }
         assert g.creatures[0].at == Point { x: 3, y: 2 }
         assert g.creatures[0].energy == 27
@@ -17,8 +17,8 @@ test "a creature finds food" {
 }
 
 test "a creature remembers what it gave" {
-    provide { std.sys.Host, heme.Natives.None } {
-        let .Ok(g) = alone(std.sys.Fs.read_text("examples/game/guard.heme")?)? else { assert false; return }
+    provide { std.sys.Host, goblish.Natives.None } {
+        let .Ok(g) = alone(std.sys.Fs.read_text("examples/game/guard.goblish")?)? else { assert false; return }
         let xs: Vec<i64> = []
         for _i in 0..8 { g.step(); xs.push(g.creatures[0].at.x) }
         assert xs == [2, 3, 2, 1, 0, 1, 2, 3]
@@ -26,7 +26,7 @@ test "a creature remembers what it gave" {
 }
 
 test "one that takes too long loses its turn, and only that" {
-    provide { std.sys.Host, heme.Natives.None } {
+    provide { std.sys.Host, goblish.Natives.None } {
         let .Ok(g) = new_game()? else { assert false; return }
         let lost = 0u64
         for _i in 0..19 { g.step(); if g.creatures[2].trouble == "this took too long" { lost += 1 } }
@@ -40,15 +40,15 @@ test "one that takes too long loses its turn, and only that" {
 }
 
 test "a script that doesn't fit isn't let in" {
-    provide { std.sys.Host, heme.Natives.None } {
+    provide { std.sys.Host, goblish.Natives.None } {
         let .Err(why) = alone("let start = Map.empty\nlet tick sees = { move = Up, memory = sees.memory }")? else { assert false; return }
         assert why.starts_with("one:2:26: there's no case `Up`")
     }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
-        let .Ok(host) = new_host(std.sys.Fs.read_text("examples/game/world.heme")?) else { assert false; return }
-        assert std.sys.Fs.read_text("examples/game/heme.api")? == host.outline()
+        let .Ok(host) = new_host(std.sys.Fs.read_text("examples/game/world.goblish")?) else { assert false; return }
+        assert std.sys.Fs.read_text("examples/game/goblish.api")? == host.outline()
     }
 }

@@ -21,8 +21,8 @@ git fetch -q --tags origin
 [ -n "$(tools/notes.sh "$version")" ] || stop "CHANGELOG.md says nothing about $version"
 
 # Nothing here had changes, so this only takes back what's done below.
-trap 'git checkout -q -- heme/package.blood tasks/package.blood loop/package.blood' EXIT
-for p in heme tasks loop; do
+trap 'git checkout -q -- lang/package.blood tasks/package.blood loop/package.blood' EXIT
+for p in lang tasks loop; do
     sed "s/^    version: \".*\"/    version: \"$version\"/" "$p/package.blood" > "$p/package.blood.new"
     mv "$p/package.blood.new" "$p/package.blood"
 done
@@ -31,9 +31,9 @@ tools/check.sh
 tools/check_pin.sh
 [ "$dry" != --dry ] || { git diff --stat; echo "$tag would be next"; exit; }
 
-git add CHANGELOG.md heme/package.blood tasks/package.blood loop/package.blood
-git diff --cached --quiet || git commit -qm "Heme $version"
+git add CHANGELOG.md lang/package.blood tasks/package.blood loop/package.blood
+git diff --cached --quiet || git commit -qm "Goblish $version"
 trap - EXIT
-git tag -a "$tag" -m "Heme $version"
+git tag -a "$tag" -m "Goblish $version"
 git push --atomic origin master "$tag"
-echo "$tag is on its way: https://github.com/ddombrow/heme/actions"
+echo "$tag is on its way: https://github.com/ddombrow/goblish/actions"

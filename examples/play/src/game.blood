@@ -2,7 +2,7 @@
 namespace play
 
 /// The steps are for one event, and take about a tenth of a second. The memory is for all that a game has and needs.
-priv const LIMITS: heme.Limits = heme.Limits { max_steps: 20000000, max_bytes: 134217728 }
+priv const LIMITS: goblish.Limits = goblish.Limits { max_steps: 20000000, max_bytes: 134217728 }
 
 /// The longest step in time, in milliseconds. A window that was asleep goes on from where it was.
 priv const LONGEST: i64 = 100
@@ -10,7 +10,7 @@ priv const LONGEST: i64 = 100
 /// How long it's said that something went wrong.
 priv const SHOWN: i64 = 5000
 
-/// What's called. A script's `Game` has functions in it, so only Heme can use one.
+/// What's called. A script's `Game` has functions in it, so only Goblish can use one.
 priv const DRIVER: str = """
 let start seed = Script.game seed
 let about (g: Game) = (g.title, g.size)
@@ -22,7 +22,7 @@ let view (g: Game) = g.view ()
 @derive(Copy, Eq, Show)
 pub struct Color { r: u8, g: u8, b: u8 }
 
-/// The same as in `play.heme`.
+/// The same as in `play.goblish`.
 @derive(Eq, Show)
 pub enum Shape {
     Rect { x: f64, y: f64, w: f64, h: f64, color: Color }
@@ -31,7 +31,7 @@ pub enum Shape {
 
 pub struct Game {
     /// The script, which keeps its game as `game`. Only the script knows what's in that.
-    one: heme.Instance
+    one: goblish.Instance
     title: str = ""
     w: f64 = 1.0
     h: f64 = 1.0
@@ -43,16 +43,16 @@ pub struct Game {
     left: i64 = 0
 }
 
-pub fn new_host(play: str) -> Result<heme.Host, str> {
-    let host = heme.Host.new()
-    for d in host.module("Play", play) { return .Err(d.render("play.heme", play)) }
+pub fn new_host(play: str) -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
+    for d in host.module("Play", play) { return .Err(d.render("play.goblish", play)) }
     host.expect("game", "Int -> Game") catch { d => return .Err(d.message.clone()) }
     for d in host.driver(DRIVER) { return .Err(d.render("driver", DRIVER)) }
     .Ok(move host)
 }
 
 /// Starts the script `src`, or says what's wrong with it. The same `seed` gives the same game.
-pub fn Game.open(host: heme.Host, name: str, src: str, seed: i64) -> Result<Game, str> needs { heme.Natives } {
+pub fn Game.open(host: goblish.Host, name: str, src: str, seed: i64) -> Result<Game, str> needs { goblish.Natives } {
     let program = match host.compile(src) {
         .Ok(p) => p.clone()
         .Err(problems) => return .Err(problems[0].render(name, src))
@@ -73,17 +73,17 @@ pub fn Game.open(host: heme.Host, name: str, src: str, seed: i64) -> Result<Game
 }
 
 /// Time has passed. If what happens makes the script fail, it's as if it hadn't happened.
-pub fn Game.update(mut g: Game, ms: i64) needs { heme.Natives } {
+pub fn Game.update(mut g: Game, ms: i64) needs { goblish.Natives } {
     if ms <= 0 { return }
     g.left -= std.num.min(ms, SHOWN)
     if g.left <= 0 { g.trouble = "" }
     g.step("update", [.Kept("game"), .Int(std.num.min(ms, LONGEST))])
 }
 
-pub fn Game.key(mut g: Game, name: str, is_repeat: bool) needs { heme.Natives } { g.step("key", [.Kept("game"), .Str(name.clone()), .Bool(is_repeat)]) }
+pub fn Game.key(mut g: Game, name: str, is_repeat: bool) needs { goblish.Natives } { g.step("key", [.Kept("game"), .Str(name.clone()), .Bool(is_repeat)]) }
 
 /// Asks what it looks like now. If that fails, it still looks as it did.
-pub fn Game.look(mut g: Game) needs { heme.Natives } {
+pub fn Game.look(mut g: Game) needs { goblish.Natives } {
     try { g.shapes = shapes_of(g.one.call("view", [.Kept("game")])?) } catch { e => g.say(why_of(e)) }
 }
 
@@ -93,14 +93,14 @@ pub fn Game.say(mut g: Game, why: str) {
     g.left = SHOWN
 }
 
-priv fn Game.step(mut g: Game, name: str, args: [heme.Value]) needs { heme.Natives } {
+priv fn Game.step(mut g: Game, name: str, args: [goblish.Value]) needs { goblish.Natives } {
     g.one.keep("game", name, args) catch { e => g.say(why_of(e)) }
 }
 
-priv fn why_of(e: heme.RunError) -> str { if e.span is .Some(s) { "line ${s.line}: ${e.fault.message}" } else { e.fault.message.clone() } }
+priv fn why_of(e: goblish.RunError) -> str { if e.span is .Some(s) { "line ${s.line}: ${e.fault.message}" } else { e.fault.message.clone() } }
 
 /// Leaves out what has a place or a size that's no number.
-priv fn shapes_of(v: heme.Value) -> Vec<Shape> {
+priv fn shapes_of(v: goblish.Value) -> Vec<Shape> {
     let out: Vec<Shape> = []
     let .List(all) = v else { return out }
     out.reserve(all.len())
@@ -119,11 +119,11 @@ priv fn shapes_of(v: heme.Value) -> Vec<Shape> {
     out
 }
 
-priv fn number(v: heme.Value) -> f64 { if v is .Float(x) { x } else { std.f64.NAN } }
+priv fn number(v: goblish.Value) -> f64 { if v is .Float(x) { x } else { std.f64.NAN } }
 
-priv fn color_of(v: heme.Value) -> Color {
+priv fn color_of(v: goblish.Value) -> Color {
     if v is .Case { held, .. } && held[0] is .Tuple(c) && c.len() == 3 { return Color { r: part(c[0]), g: part(c[1]), b: part(c[2]) } }
     Color { r: 0, g: 0, b: 0 }
 }
 
-priv fn part(v: heme.Value) -> u8 { std.num.min(std.num.max(v.int() ?? 0, 0), 255).to_u8() }
+priv fn part(v: goblish.Value) -> u8 { std.num.min(std.num.max(v.int() ?? 0, 0), 255).to_u8() }

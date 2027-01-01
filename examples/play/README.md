@@ -3,21 +3,21 @@
 A game is one script. The program opens the window, and knows none of the games:
 
 ```sh
-./blood build --release play.main -o ~/.local/bin/heme-play     # with a whole path, as this runs in a folder of its own
-heme-play blocks.heme
+./blood build --release play.main -o ~/.local/bin/goblish-play     # with a whole path, as this runs in a folder of its own
+goblish-play blocks.goblish
 ```
 
 | Game | Keys |
 |---|---|
-| [`blocks.heme`](blocks.heme), falling blocks | `left` `right` `down` move, `up` and `z` turn, `space` drops, `p` pauses, `r` starts again |
-| [`crates.heme`](crates.heme), pushing crates to their marks | arrows walk and push, `u` undoes, `r` starts the level again, `space` goes on once it's solved, `n` `p` other levels |
-| [`many.heme`](many.heme), no game, but many squares that fly about | `up` doubles them, `down` halves them, `space` stops them |
+| [`blocks.goblish`](blocks.goblish), falling blocks | `left` `right` `down` move, `up` and `z` turn, `space` drops, `p` pauses, `r` starts again |
+| [`crates.goblish`](crates.goblish), pushing crates to their marks | arrows walk and push, `u` undoes, `r` starts the level again, `space` goes on once it's solved, `n` `p` other levels |
+| [`many.goblish`](many.goblish), no game, but many squares that fly about | `up` doubles them, `down` halves them, `space` stops them |
 
 `F11` fills the screen, and `Ctrl+Q` closes the window. When you save a script, its game starts anew.
 
 ## A game of your own
 
-[`play.heme`](play.heme) is what games are made of, and has to be beside the script. This is a whole one, a square that moves by itself:
+[`play.goblish`](play.goblish) is what games are made of, and has to be beside the script. This is a whole one, a square that moves by itself:
 
 ```fsharp
 let red = Play.Rgb (220, 60, 60)
@@ -35,11 +35,11 @@ let game seed = Play.game { title = "Square", size = (400, 300), start = 0, upda
 - What's later in the list is drawn over what's before.
 - If a script fails or takes too long, only that event is lost, and the window says why at the bottom.
 
-`heme-play FILE --picture out.png KEYS...` writes what a game looks like after these keys, without opening a window.
+`goblish-play FILE --picture out.png KEYS...` writes what a game looks like after these keys, without opening a window.
 
 ## How much fits
 
-`heme-play FILE --time KEYS...` says how long each part of a picture takes after these keys, without opening a window. For `many.heme` on a
+`goblish-play FILE --time KEYS...` says how long each part of a picture takes after these keys, without opening a window. For `many.goblish` on a
 laptop with Intel graphics, in ms, and 60 pictures a second leave 16 for all of it:
 
 | Squares | `update` | `view` | Drawing | All |

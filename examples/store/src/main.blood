@@ -1,13 +1,13 @@
 /// A small Redis whose scripts are transactions.
 ///
 ///     cd examples/store && ./blood run --release store.main
-///     redis-cli -x SCRIPT.LOAD transfer < transfer.heme
+///     redis-cli -x SCRIPT.LOAD transfer < transfer.goblish
 ///     redis-cli CALL transfer ann bob 30
 namespace store
 
 /// `store.main [port] [folder]`
 pub fn main() -> u8 {
-    provide { std.sys.Host, heme.Natives.None } {
+    provide { std.sys.Host, goblish.Natives.None } {
         let args = std.os.args()
         let port = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 0 } else { 6379 }
         let why = if port == 0 || port > 65535 { "`${args[0]}` isn't a port" } else { start(port.to_u16(), if args.len() > 1 { args[1] } else { "data" }) }
@@ -18,8 +18,8 @@ pub fn main() -> u8 {
 }
 
 /// Goes on until something is wrong, and says what.
-priv fn start(port: u16, dir: str) -> str needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
-    let reply = std.sys.Fs.read_text("reply.heme") catch { std.sys.IoError { .. } | std.Malformed { .. } => return "reply.heme can't be read" }
+priv fn start(port: u16, dir: str) -> str needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let reply = std.sys.Fs.read_text("reply.goblish") catch { std.sys.IoError { .. } | std.Malformed { .. } => return "reply.goblish can't be read" }
     let host = match new_host(reply) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
     // Only from this computer, as there are no passwords.
     let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), std.sys.ListenOptions {}) catch { e => return "port $port: $e" }

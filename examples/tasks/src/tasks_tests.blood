@@ -2,8 +2,8 @@ namespace tasks
 
 @timeout(ms: 10000)
 test "pages are the same in any way they're loaded" {
-    provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Server } {
-        let one = match started(std.sys.Fs.read_text("examples/tasks/pages.heme")?) { .Ok(one) => one.clone(), .Err(why) => { assert why == ""; return } }
+    provide { goblish.Natives.None, std.sys.Host, std.tasks.PoolTasks, Server } {
+        let one = match started(std.sys.Fs.read_text("examples/tasks/pages.goblish")?) { .Ok(one) => one.clone(), .Err(why) => { assert why == ""; return } }
         let urls = ["/home", "/news", "/shop", "/nowhere"]
         let plain = titles(mut one, "one_by_one", urls)
         assert plain == ["/home: Welcome", "/news: News", "/shop: Shop", "/nowhere: not found"]
@@ -13,9 +13,9 @@ test "pages are the same in any way they're loaded" {
     }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
         let .Ok(host) = new_host() else { assert false; return }
-        assert std.sys.Fs.read_text("examples/tasks/heme.api")? == host.outline()
+        assert std.sys.Fs.read_text("examples/tasks/goblish.api")? == host.outline()
     }
 }

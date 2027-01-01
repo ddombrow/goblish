@@ -7,7 +7,7 @@ priv fn asked(method: http.Method, target: str, body: str) -> (u16, str) needs {
 }
 
 test "pages answer" {
-    provide { std.sys.Host, heme.Natives.None } {
+    provide { std.sys.Host, goblish.Natives.None } {
         let .Ok(pages) = load(["hello", "count", "average"])? else { assert false; return }
         provide { Pages(pages) } {
             let (status, text) = asked(.Get, "/hello?name=%3Cb%3EAda", "")
@@ -22,9 +22,9 @@ test "pages answer" {
 
 test "a page that fails is a 500, and the next request is fine" {
     let broken = (500u16, "this page is broken\n")
-    provide { std.sys.Host, heme.Natives.None } {
+    provide { std.sys.Host, goblish.Natives.None } {
         let .Ok(pages) = load(["average"])? else { assert false; return }
-        let .Ok(host) = new_host(std.sys.Fs.read_text("http.heme")?) else { assert false; return }
+        let .Ok(host) = new_host(std.sys.Fs.read_text("http.goblish")?) else { assert false; return }
         for (name, src) in [("endless", "let rec go n = go (n + 1)\nlet handle _ = go 0"), ("odd", "let handle _ = Http.error 99 \"\"")] {
             let .Ok(page) = compiled(host, name, src) else { assert src == ""; return }
             pages.push(page.clone())
@@ -37,14 +37,14 @@ test "a page that fails is a 500, and the next request is fine" {
                 assert asked(.Get, "/endless", "") == broken
                 assert asked(.Get, "/odd", "") == broken
             }
-            assert std.sys.Stdio.Capture.stderr_text()? == "average.heme:4: this divides by zero\nendless.heme:1: this took too long\nodd.heme: 99 is no status\n"
+            assert std.sys.Stdio.Capture.stderr_text()? == "average.goblish:4: this divides by zero\nendless.goblish:1: this took too long\nodd.goblish: 99 is no status\n"
         }
     }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
-        let .Ok(host) = new_host(std.sys.Fs.read_text("http.heme")?) else { assert false; return }
-        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+        let .Ok(host) = new_host(std.sys.Fs.read_text("http.goblish")?) else { assert false; return }
+        assert std.sys.Fs.read_text("goblish.api")? == host.outline()
     }
 }

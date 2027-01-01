@@ -1,8 +1,8 @@
 namespace rules
 
-priv fn off(name: str, items: [Item]) -> Result<i64, str> needs { heme.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let host = match shop(std.sys.Fs.read_text("examples/rules/shop.heme")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
-    match compiled(host, name, std.sys.Fs.read_text("examples/rules/$name.heme")?) {
+priv fn off(name: str, items: [Item]) -> Result<i64, str> needs { goblish.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let host = match shop(std.sys.Fs.read_text("examples/rules/shop.goblish")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
+    match compiled(host, name, std.sys.Fs.read_text("examples/rules/$name.goblish")?) {
         .Ok(rule) => discount(rule, "Ada", items)
         .Err(why) => .Err(why.clone())
     }
@@ -32,9 +32,9 @@ test "a bad rule harms nobody" {
     }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
-        let .Ok(host) = shop(std.sys.Fs.read_text("examples/rules/shop.heme")?) else { assert false; return }
-        assert std.sys.Fs.read_text("examples/rules/heme.api")? == host.outline()
+        let .Ok(host) = shop(std.sys.Fs.read_text("examples/rules/shop.goblish")?) else { assert false; return }
+        assert std.sys.Fs.read_text("examples/rules/goblish.api")? == host.outline()
     }
 }

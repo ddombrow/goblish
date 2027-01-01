@@ -1,7 +1,7 @@
-/// `heme run` and `heme check`.
+/// `goblish run` and `goblish check`.
 ///
-///     ./blood build heme_cli.main --release -o heme
-///     ./heme run examples/tour.heme
+///     ./blood build goblish_cli.main --release -o goblish
+///     ./goblish run examples/tour.goblish
 ///
 /// A script to run defines `main`, which gets the arguments and gives what's written to stdout. If it has a second
 /// parameter, that's everything on stdin, which isn't read otherwise:
@@ -9,11 +9,11 @@
 ///     let main args = ...
 ///     let main args input = ...
 ///
-/// It can use the files next to it: after `import Users`, `Users.x` is `x` in `users.heme`.
-namespace heme_cli
+/// It can use the files next to it: after `import Users`, `Users.x` is `x` in `users.goblish`.
+namespace goblish_cli
 
 @derive(cli.Command)
-@cli.Command(name: "heme", about: "Runs and checks Heme scripts")
+@cli.Command(name: "goblish", about: "Runs and checks Goblish scripts")
 pub enum Command {
     @cli.Command(help: "Run a script's `main`, and write what it gives to stdout")
     Run {
@@ -28,7 +28,7 @@ pub enum Command {
         @cli.Command(positional: true, value_name: "ARG", help: "What it's given; after `--` also what starts with a dash")
         args: Vec<str>
     }
-    @cli.Command(help: "Say what's wrong with scripts, without running them. What a program gives them has to be in a `heme.api` next to them or above")
+    @cli.Command(help: "Say what's wrong with scripts, without running them. What a program gives them has to be in a `goblish.api` next to them or above")
     Check {
         @cli.Command(positional: true, value_name: "FILE", help: "The scripts")
         files: Vec<str>
@@ -43,11 +43,11 @@ priv const DRIVER_WITH_INPUT: str = "let start args input = Script.main args inp
 priv fn source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
     try { .Some(std.sys.Fs.read_text(path)?) } catch {
         std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("heme: can't read $path: $kind")
+            std.sys.Stdio.eprintln("goblish: can't read $path: $kind")
             .None
         }
         std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("heme: $path isn't text")
+            std.sys.Stdio.eprintln("goblish: $path isn't text")
             .None
         }
     }
@@ -61,7 +61,7 @@ priv fn Script.path_of(s: Script, module: str) -> str {
     if module == "" { return s.path.clone() }
     let end = 0u64
     for i in 0..s.path.len() { if s.path.byte(i) == '/' { end = i + 1 } }
-    "${s.path[0..end]}${heme.file_of(module)}"
+    "${s.path[0..end]}${goblish.file_of(module)}"
 }
 
 priv fn Script.source_of(s: Script, module: str) -> str {
@@ -70,25 +70,25 @@ priv fn Script.source_of(s: Script, module: str) -> str {
 }
 
 /// Reads all of it, or says why that's not possible.
-priv fn load(host: heme.Host, path: str) -> Option<Script> needs { std.sys.Fs, std.sys.Stdio } {
+priv fn load(host: goblish.Host, path: str) -> Option<Script> needs { std.sys.Fs, std.sys.Stdio } {
     let s = Script { path: path.clone(), src: source(path) ?? return .None }
-    let todo = heme.imports(s.src)
+    let todo = goblish.imports(s.src)
     let seen: Vec<str> = []
     while todo.len() > 0 {
         let name = todo.pop() ?? break
         if seen.contains(name) { continue }
         seen.push(name.clone())
-        // If it's one of Heme's own, or there's no file, that's said where it's imported.
+        // If it's one of Goblish's own, or there's no file, that's said where it's imported.
         if host.has_module(name) || !(std.sys.Fs.exists(s.path_of(name)) ?? true) { continue }
         let src = source(s.path_of(name)) ?? return .None
-        for n in heme.imports(src) { todo.push(n.clone()) }
+        for n in goblish.imports(src) { todo.push(n.clone()) }
         s.files.push((name, src))
     }
     .Some(s)
 }
 
 /// Makes it ready to run, or says what's wrong with it.
-priv fn Script.ready(s: Script, host: heme.Host) -> Option<heme.Program> needs { std.sys.Stdio } {
+priv fn Script.ready(s: Script, host: goblish.Host) -> Option<goblish.Program> needs { std.sys.Stdio } {
     match host.compile_all(s.files.view_of(), s.src) {
         .Ok(p) => .Some(p.clone())
         .Err(problems) => {
@@ -98,12 +98,12 @@ priv fn Script.ready(s: Script, host: heme.Host) -> Option<heme.Program> needs {
     }
 }
 
-priv fn show_problems(problems: Vec<heme.syntax.Diagnostic>, path: str, src: str) needs { std.sys.Stdio } {
+priv fn show_problems(problems: Vec<goblish.syntax.Diagnostic>, path: str, src: str) needs { std.sys.Stdio } {
     for p in problems { std.sys.Stdio.eprintln(p.render(path, src)) }
 }
 
 /// What's at `span`, up to the end of the line.
-priv fn first_line(src: str, span: heme.syntax.Span) -> str {
+priv fn first_line(src: str, span: goblish.syntax.Span) -> str {
     let end = span.from.to_u64()
     while end < std.num.min(src.len(), span.to.to_u64()) && src.byte(end) != '\n' && src.byte(end) != '\r' { end += 1 }
     src[span.from.to_u64()..end].clone()
@@ -116,7 +116,7 @@ fn folder_of(path: str) -> str {
     path[0..end].clone()
 }
 
-/// The text of the `heme.api` that's for the scripts in a folder: the one there, or in the closest folder above it that has one.
+/// The text of the `goblish.api` that's for the scripts in a folder: the one there, or in the closest folder above it that has one.
 /// It's `None` if there's none.
 fn api_for(folder: str) -> Option<(str, str)> needs { std.sys.Fs } {
     let at = folder.clone()
@@ -126,7 +126,7 @@ fn api_for(folder: str) -> Option<(str, str)> needs { std.sys.Fs } {
         let real = std.sys.Fs.resolve(if at == "" { "." } else { at }) ?? ""
         if real != "" && real == last { break }
         last = move real
-        let path = "$at${heme.API}"
+        let path = "$at${goblish.API}"
         if std.sys.Fs.exists(path) ?? false {
             let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
             return .Some((path, text))
@@ -138,10 +138,10 @@ fn api_for(folder: str) -> Option<(str, str)> needs { std.sys.Fs } {
 }
 
 /// A host for looking at the scripts in a folder, and the outline it's from, or what's wrong with that and where.
-fn host_for(folder: str) -> Result<(heme.Host, str, str), str> needs { std.sys.Fs } {
-    let .Some(found) = api_for(folder) else { return .Ok((heme.Host.new(), "", "")) }
+fn host_for(folder: str) -> Result<(goblish.Host, str, str), str> needs { std.sys.Fs } {
+    let .Some(found) = api_for(folder) else { return .Ok((goblish.Host.new(), "", "")) }
     let (path, text) = found
-    match try { Result<heme.Host, heme.syntax.Diagnostic>.Ok(heme.Host.from_outline(text)?) } catch { d => .Err(d.clone()) } {
+    match try { Result<goblish.Host, goblish.syntax.Diagnostic>.Ok(goblish.Host.from_outline(text)?) } catch { d => .Err(d.clone()) } {
         .Ok(host) => .Ok((host.clone(), path, text))
         .Err(d) => .Err("$path:${d.span.line}: ${d.message}")
     }
@@ -152,7 +152,7 @@ pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let is_fine = true
     // Those of the last folder, as most are in the same one.
     let last = "?"
-    let host = heme.Host.new()
+    let host = goblish.Host.new()
     for path in paths {
         let folder = folder_of(path)
         if folder != last {
@@ -170,7 +170,7 @@ pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
             continue
         }
         // One that others import doesn't have to define what the host wants, nor one that the host makes a module of.
-        let own = if is_imported(path) || host.has_module(heme.module_of(path[folder.len()..path.len()].clone())) { host.without_expected() } else { host.clone() }
+        let own = if is_imported(path) || host.has_module(goblish.module_of(path[folder.len()..path.len()].clone())) { host.without_expected() } else { host.clone() }
         if s.ready(own) is .None { is_fine = false }
     }
     is_fine
@@ -179,12 +179,12 @@ pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
 /// Whether another script next to it imports it.
 priv fn is_imported(path: str) -> bool needs { std.sys.Fs } {
     let folder = folder_of(path)
-    let module = heme.module_of(path[folder.len()..path.len()].clone())
+    let module = goblish.module_of(path[folder.len()..path.len()].clone())
     if module == "" { return false }
     for other in scripts_in(folder) {
         if "$folder$other" == path { continue }
         let src = try { std.sys.Fs.read_text("$folder$other")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
-        if heme.imports(src).contains(module) { return true }
+        if goblish.imports(src).contains(module) { return true }
     }
     false
 }
@@ -193,14 +193,14 @@ priv fn is_imported(path: str) -> bool needs { std.sys.Fs } {
 fn scripts_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let all = std.sys.Fs.list(if folder == "" { "." } else { folder }) ?? return []
-    for e in all { if e.name.ends_with(".heme") { out.push(e.name.clone()) } }
+    for e in all { if e.name.ends_with(".goblish") { out.push(e.name.clone()) } }
     out.sort()
     out
 }
 
 /// Whether it went well.
-pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool needs { heme.Natives, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let host = heme.Host.new()
+pub fn run(path: str, args: Vec<str>, limits: goblish.Limits, stats: bool) -> bool needs { goblish.Natives, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let host = goblish.Host.new()
     let .Some(s) = load(host, path) else { return false }
     // What it takes says which `main` it is. If there's something wrong with it, that's said below.
     let wants_input = if host.compile_all(s.files.view_of(), s.src) is .Ok(p) && p.entries.get_view("main") is .Some(main) { main.types.len() == 3 } else { false }
@@ -210,20 +210,20 @@ pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool 
     if wrong.len() > 0 { show_problems(wrong, "driver", driver); return false }
     let .Some(program) = s.ready(host) else { return false }
 
-    let list: Vec<heme.Value> = []
+    let list: Vec<goblish.Value> = []
     list.reserve(args.len())
     for a in args { list.push(.Str(a.clone())) }
-    let given: Vec<heme.Value> = [.List(move list)]
+    let given: Vec<goblish.Value> = [.List(move list)]
     if wants_input {
         let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
-        let input = bytes.to_str() catch { std.Malformed { .. } => { std.sys.Stdio.eprintln("heme: stdin isn't text"); return false } }
+        let input = bytes.to_str() catch { std.Malformed { .. } => { std.sys.Stdio.eprintln("goblish: stdin isn't text"); return false } }
         given.push(.Str(move input))
     }
     let answer = program.answer("start", given, limits) catch { e => {
         for line in e.logs { std.sys.Stdio.eprintln(line) }
         // Where it failed is shown as for what's wrong with a script.
         if e.span is .Some(span) {
-            let out = heme.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }.render(s.path_of(e.file), s.source_of(e.file))
+            let out = goblish.syntax.Diagnostic { message: e.fault.message.clone(), hint: "", span }.render(s.path_of(e.file), s.source_of(e.file))
             for c in e.callers { out.push("called from ${s.path_of(c.file)}:${c.span.line}:${c.span.col}: ${first_line(s.source_of(c.file), c.span)}\n") }
             std.sys.Stdio.eprintln(out)
         } else { std.sys.Stdio.eprintln("$path: ${e.fault.message}") }
@@ -235,11 +235,11 @@ pub fn run(path: str, args: Vec<str>, limits: heme.Limits, stats: bool) -> bool 
     true
 }
 
-pub fn main() -> u8 needs { heme.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { goblish.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
         let is_fine = match cli.parse<Command>(std.os.args())? {
             .Run { steps, memory, stats, file, args } => {
-                let limits = heme.Limits { max_steps: std.num.min(steps, 1000000000) * 1000000, max_bytes: std.num.min(memory, 4095) * 1048576 }
+                let limits = goblish.Limits { max_steps: std.num.min(steps, 1000000000) * 1000000, max_bytes: std.num.min(memory, 4095) * 1048576 }
                 run(file, args, limits, stats)?
             }
             .Check { files } => check(files)

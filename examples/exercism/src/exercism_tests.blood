@@ -4,9 +4,9 @@ namespace exercism
 priv const DRIVER: str = "let count = List.len Script.tests\nlet wrong = Script.tests |> List.filter (fun (_, test) -> not (test ())) |> List.map fst"
 
 /// Nothing, or what's wrong with the exercise.
-priv fn problem(host: heme.Host, src: str, count: i64) -> str needs { heme.Natives } {
+priv fn problem(host: goblish.Host, src: str, count: i64) -> str needs { goblish.Natives } {
     let p = match host.compile(src) { .Ok(p) => p.clone(), .Err(list) => return "${list[0].span.line}:${list[0].span.col} ${list[0].message}" }
-    let one = p.start(heme.Limits {}) catch { e => return e.fault.message.clone() }
+    let one = p.start(goblish.Limits {}) catch { e => return e.fault.message.clone() }
     try {
         // So that none gets lost.
         let .Int(is) = one.call("count", [])? else { return "`count` isn't a number" }
@@ -18,10 +18,10 @@ priv fn problem(host: heme.Host, src: str, count: i64) -> str needs { heme.Nativ
 }
 
 test "exercises from Exercism" {
-    let host = heme.Host.new()
+    let host = goblish.Host.new()
     host.expect("tests", "List<Str * (Unit -> Bool)>")?
     assert host.driver(DRIVER).len() == 0
-    provide { heme.Natives.None, std.sys.SystemFs } {
+    provide { goblish.Natives.None, std.sys.SystemFs } {
         for (name, count) in [
             ("acronym", 9i64), ("all_your_base", 21), ("allergies", 50), ("anagram", 17), ("armstrong_numbers", 9),
             ("atbash_cipher", 14), ("binary_search_tree", 10), ("bob", 26), ("bowling", 31), ("change", 13),
@@ -32,7 +32,7 @@ test "exercises from Exercism" {
             ("roman_numerals", 27), ("run_length_encoding", 13), ("say", 19), ("spiral_matrix", 6), ("sublist", 18),
             ("triangle", 21), ("word_count", 14), ("wordy", 27), ("yacht", 29)
         ] {
-            let why = problem(host, std.sys.Fs.read_text("examples/exercism/$name.heme")?, count)
+            let why = problem(host, std.sys.Fs.read_text("examples/exercism/$name.goblish")?, count)
             assert "$name: $why" == "$name: "
         }
     }

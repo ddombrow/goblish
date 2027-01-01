@@ -1,0 +1,124 @@
+/// `Debug.show` and `Debug.log`. The compiler makes one of each for every type they're used with, so they know the names in it.
+namespace goblish
+
+/// What's deeper than this isn't shown, as Blood's stack is needed for it.
+priv const DEEPEST: u32 = 100
+
+priv fn Heap.word(mut h: Heap, text: str) fails { Fault } {
+    h.byte_room(text.len())?
+    h.bytes.push_str(text)
+}
+
+/// Writes `v` at the end of the heap, as it would be in a script. `is_part` is for what a case holds, which needs parentheses
+/// if it's more than one word.
+priv fn Heap.show(mut h: Heap, all: Vec<Layout>, id: u32, v: Val, depth: u32, is_part: bool) fails { Fault } {
+    h.work(1)?
+    if depth > DEEPEST { return h.word("...")? }
+    match (all[id], v) {
+        (.Record { fields, .. }, .Data { .. }) => {
+            for i in 0..fields.len() {
+                h.word(if i == 0 { "{ " } else { ", " })?
+                h.word(fields[i].0)?
+                h.word(" = ")?
+                h.show(all, fields[i].1, h.part(v, i), depth + 1, false)?
+            }
+            h.word(" }")?
+        }
+        (.Union { cases, prefix, .. }, .Data { case, count, .. }) => {
+            let (name, part) = cases[case]
+            if count > 0 && is_part { h.word("(")? }
+            h.word(prefix)?
+            h.word(name)?
+            if count == 0 { return }
+            h.word(" ")?
+            h.show(all, part, h.part(v, 0), depth + 1, true)?
+            if is_part { h.word(")")? }
+        }
+        (.Tuple(parts), .Data { .. }) => {
+            for i in 0..parts.len() {
+                h.word(if i == 0 { "(" } else { ", " })?
+                h.show(all, parts[i], h.part(v, i), depth + 1, false)?
+            }
+            h.word(")")?
+        }
+        (layout, .List { from, len, .. }) => {
+            let item = if layout is .List(i) { i } else { ANY }
+            h.word("[")?
+            for i in 0..len {
+                if i > 0 { h.word(", ")? }
+                h.show(all, item, h.vals[from + i], depth + 1, false)?
+            }
+            h.word("]")?
+        }
+        (layout, .Map { count, .. }) => {
+            let item = if layout is .Map(i) { i } else { ANY }
+            if is_part { h.word("(")? }
+            h.word("Map.of_list [")?
+            let at = h.vals.len()
+            h.map_walk(v, .Both)?
+            for i in 0..count.to_u64() {
+                h.word(if i == 0 { "(" } else { ", (" })?
+                h.show(all, goblish.check.STR, h.vals[at + i * 2], depth + 1, false)?
+                h.word(", ")?
+                h.show(all, item, h.vals[at + i * 2 + 1], depth + 1, false)?
+                h.word(")")?
+            }
+            h.vals.truncate(at)
+            h.word(if is_part { "])" } else { "]" })?
+        }
+        (_, .Str { at, len }) => {
+            h.byte_room(len.to_u64() * 2 + 2)?
+            h.work(len.to_u64() / 4)?
+            h.bytes.push_byte('"')
+            for i in at.to_u64()..at.to_u64() + len.to_u64() {
+                let b = h.bytes.byte(i)
+                match b {
+                    '\n' => h.bytes.push_str("\\n")
+                    '\t' => h.bytes.push_str("\\t")
+                    '\r' => h.bytes.push_str("\\r")
+                    0 => h.bytes.push_str("\\0")
+                    '"' => h.bytes.push_str("\\\"")
+                    '\\' => h.bytes.push_str("\\\\")
+                    _ => h.bytes.push_byte(b)
+                }
+            }
+            h.bytes.push_byte('"')
+        }
+        // Without its number, which is nobody's business.
+        (.Handle(kind), .Handle(_)) => h.word("<$kind>")?
+        (_, .Unit) => h.word("()")?
+        (_, .Int(_) | .Float(_) | .Bool(_)) => h.write(v)?
+        (_, .Bytes { len, .. }) => h.word("<$len bytes>")?
+        (_, .Fun { .. } | .Native(_) | .Maker(_) | .Partial { .. }) => h.word("<function>")?
+        // In a function for anything, nobody knows what its parts are called.
+        _ => h.word("<something>")?
+    }
+}
+
+pub fn Heap.shown(mut h: Heap, all: Vec<Layout>, id: u32, v: Val) -> Val fails { Fault } {
+    let at = h.bytes.len()
+    h.show(all, id, v, 0, false)?
+    h.str_from(at)
+}
+
+/// Keeps `label: v` for whoever runs this.
+pub fn Heap.log(mut h: Heap, all: Vec<Layout>, id: u32, label: Val, v: Val) fails { Fault } {
+    let start = h.bytes.len()
+    h.write(label)?
+    h.word(": ")?
+    h.show(all, id, v, 0, false)?
+    let line = std.text.from_utf8_lossy(h.bytes.view_of()[start..h.bytes.len()])
+    h.bytes.truncate(start)
+    let cost = line.len() + 48
+    if cost > h.left { fail out_of_memory() }
+    h.left -= cost
+    h.log_cost += cost
+    h.logs.push(move line)
+}
+
+/// The lines there are, which are no longer in the heap then.
+pub fn Heap.take_logs(mut h: Heap) -> Vec<str> {
+    h.left += h.log_cost
+    h.log_cost = 0
+    std.mem.replace<Vec<str>>(mut h.logs, [])
+}

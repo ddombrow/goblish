@@ -1,11 +1,11 @@
-namespace heme_cli
+namespace goblish_cli
 
 /// Runs `src` with these arguments and this on stdin, and gives what was written to stdout and to stderr.
-priv fn outcome(src: str, args: Vec<str>, input: str, limits: heme.Limits) -> (bool, str, str) needs { heme.Natives, std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.write_text("s.heme", src)?
+priv fn outcome(src: str, args: Vec<str>, input: str, limits: goblish.Limits) -> (bool, str, str) needs { goblish.Natives, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("s.goblish", src)?
     provide { std.sys.Stdio.Capture } {
         std.sys.Stdio.Capture.feed_text(input)
-        let is_fine = run("s.heme", args, limits, false)?
+        let is_fine = run("s.goblish", args, limits, false)?
         let out = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stdout_bytes().view_of())
         let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
         (is_fine, move out, move err)
@@ -13,88 +13,88 @@ priv fn outcome(src: str, args: Vec<str>, input: str, limits: heme.Limits) -> (b
 }
 
 test "a script gets arguments and stdin" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         provide { std.sys.MemFs } {
-            assert outcome("let main args = Str.join \"+\" args", ["a", "b"], "", heme.Limits {})? == (true, "a+b", "")
-            assert outcome("let main _ = \"fixed\"", [], "unread", heme.Limits {})? == (true, "fixed", "")
-            assert outcome("let main args input = $\"{List.len args}:{Str.to_upper input}\"", ["a"], "text", heme.Limits {})? == (true, "1:TEXT", "")
+            assert outcome("let main args = Str.join \"+\" args", ["a", "b"], "", goblish.Limits {})? == (true, "a+b", "")
+            assert outcome("let main _ = \"fixed\"", [], "unread", goblish.Limits {})? == (true, "fixed", "")
+            assert outcome("let main args input = $\"{List.len args}:{Str.to_upper input}\"", ["a"], "text", goblish.Limits {})? == (true, "1:TEXT", "")
         }
     }
 }
 
 test "what goes wrong is on stderr, with where" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         provide { std.sys.MemFs } {
             for (src, why) in [
-                ("let main args = args", "s.heme:1:5: `main` is "),
-                ("let other = 1", "s.heme:1:1: this has to define `main`"),
-                ("let main args =\n    $\"{1 / List.len args}\"", "s.heme:2:8: this divides by zero"),
-                ("let rec f x = f x\nlet main args = f args", "s.heme:"),
-                ("let main args =", "s.heme:")
+                ("let main args = args", "s.goblish:1:5: `main` is "),
+                ("let other = 1", "s.goblish:1:1: this has to define `main`"),
+                ("let main args =\n    $\"{1 / List.len args}\"", "s.goblish:2:8: this divides by zero"),
+                ("let rec f x = f x\nlet main args = f args", "s.goblish:"),
+                ("let main args =", "s.goblish:")
             ] {
-                let (is_fine, out, err) = outcome(src, [], "", heme.Limits { max_steps: 10000 })?
+                let (is_fine, out, err) = outcome(src, [], "", goblish.Limits { max_steps: 10000 })?
                 assert !is_fine && out == ""
                 assert err.starts_with(why)
             }
             provide { std.sys.Stdio.Capture } {
-                assert !run("none.heme", [], heme.Limits {}, false)?
-                assert std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of()).starts_with("heme: can't read none.heme")
+                assert !run("none.goblish", [], goblish.Limits {}, false)?
+                assert std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of()).starts_with("goblish: can't read none.goblish")
             }
         }
     }
 }
 
 test "a script can use the files next to it" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         provide { std.sys.MemFs } {
-            std.sys.write_text("user_pages.heme", "import Html\nlet show n =\n    Html.tag \"b\" (100 / n)")?
-            std.sys.write_text("html.heme", "let tag name x = $\"<{name}>{x}</{name}>\"")?
-            assert outcome("import UserPages\nlet main args = UserPages.show 4", [], "", heme.Limits {})? == (true, "<b>25</b>", "")
+            std.sys.write_text("user_pages.goblish", "import Html\nlet show n =\n    Html.tag \"b\" (100 / n)")?
+            std.sys.write_text("html.goblish", "let tag name x = $\"<{name}>{x}</{name}>\"")?
+            assert outcome("import UserPages\nlet main args = UserPages.show 4", [], "", goblish.Limits {})? == (true, "<b>25</b>", "")
             // Where it is, in whichever file.
-            let (_, _, err) = outcome("import UserPages\nlet main args = UserPages.show 0", [], "", heme.Limits {})?
-            assert err.starts_with("user_pages.heme:3:") && err.contains("Html.tag") && err.contains("\ncalled from s.heme:2:17: UserPages.show 0\n")
-            let (_, _, err) = outcome("import Users\nlet main args = Users.show 0", [], "", heme.Limits {})?
-            assert err.starts_with("s.heme:1:8: there's no file for `Users`")
-            std.sys.write_text("html.heme", "let tag name x = nam")?
-            let (_, _, err) = outcome("import UserPages\nlet main args = UserPages.show 4", [], "", heme.Limits {})?
-            assert err.starts_with("html.heme:1:18: there's no `nam`")
+            let (_, _, err) = outcome("import UserPages\nlet main args = UserPages.show 0", [], "", goblish.Limits {})?
+            assert err.starts_with("user_pages.goblish:3:") && err.contains("Html.tag") && err.contains("\ncalled from s.goblish:2:17: UserPages.show 0\n")
+            let (_, _, err) = outcome("import Users\nlet main args = Users.show 0", [], "", goblish.Limits {})?
+            assert err.starts_with("s.goblish:1:8: there's no file for `Users`")
+            std.sys.write_text("html.goblish", "let tag name x = nam")?
+            let (_, _, err) = outcome("import UserPages\nlet main args = UserPages.show 4", [], "", goblish.Limits {})?
+            assert err.starts_with("html.goblish:1:18: there's no `nam`")
             std.sys.Fs.create_dir("a")?
             std.sys.Fs.create_dir("a/b")?
-            std.sys.write_text("a/b/one.heme", "import Two\nlet x = Two.x")?
-            std.sys.write_text("a/b/two.heme", "let x = 1")?
-            provide { std.sys.Stdio.Capture } { assert check(["a/b/one.heme", "a/b/two.heme"]) }
+            std.sys.write_text("a/b/one.goblish", "import Two\nlet x = Two.x")?
+            std.sys.write_text("a/b/two.goblish", "let x = 1")?
+            provide { std.sys.Stdio.Capture } { assert check(["a/b/one.goblish", "a/b/two.goblish"]) }
         }
     }
 }
 
 test "check looks at every file" {
     provide { std.sys.MemFs } {
-        std.sys.write_text("good.heme", "let x = 1")?
-        std.sys.write_text("bad.heme", "let x = y")?
+        std.sys.write_text("good.goblish", "let x = 1")?
+        std.sys.write_text("bad.goblish", "let x = y")?
         provide { std.sys.Stdio.Capture } {
-            assert check(["good.heme"])
-            assert !check(["bad.heme", "good.heme", "none.heme"])
+            assert check(["good.goblish"])
+            assert !check(["bad.goblish", "good.goblish", "none.goblish"])
             let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
-            assert err.contains("bad.heme:1:9: ") && err.contains("none.heme") && !err.contains("good.heme")
+            assert err.contains("bad.goblish:1:9: ") && err.contains("none.goblish") && !err.contains("good.goblish")
         }
     }
 }
 
 test "the tour runs" {
-    provide { heme.Natives.None } {
-        let src = provide { std.sys.Host } { std.sys.Fs.read_text("examples/tour.heme")? }
+    provide { goblish.Natives.None } {
+        let src = provide { std.sys.Host } { std.sys.Fs.read_text("examples/tour.goblish")? }
         provide { std.sys.MemFs } {
-            let (is_fine, out, err) = outcome(src, ["Ada", "Grace"], "", heme.Limits {})?
+            let (is_fine, out, err) = outcome(src, ["Ada", "Grace"], "", goblish.Limits {})?
             assert is_fine && err == ""
             for line in ["Hello, Ada and Grace!\n", "\nsum_of_even_squares = 20\n", "\ndescribe = nothing, just 1, something that starts below 0, 1 and 2 more\n", "\ncount_words = be:2 not:1 or:1 to:2\n"] { assert out.contains(line) }
         }
     }
 }
 
-/// The scripts in this folder, as `heme check` sees them.
-priv fn opened(folder: str) -> heme.Folder needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let (host, api) = match host_for(folder) { .Ok(found) => (found.0.clone(), if found.1 == "" { "" } else { std.sys.Fs.read_text(found.1)? }), .Err(why) => { assert why == ""; (heme.Host.new(), "") } }
-    let f = heme.Folder.new(host, api)
+/// The scripts in this folder, as `goblish check` sees them.
+priv fn opened(folder: str) -> goblish.Folder needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let (host, api) = match host_for(folder) { .Ok(found) => (found.0.clone(), if found.1 == "" { "" } else { std.sys.Fs.read_text(found.1)? }), .Err(why) => { assert why == ""; (goblish.Host.new(), "") } }
+    let f = goblish.Folder.new(host, api)
     for name in scripts_in(folder) { f.set(name, std.sys.Fs.read_text("$folder$name")?) }
     f
 }
@@ -108,18 +108,18 @@ test "every name in the examples is known" {
             let f = opened(folder)?
             for name in f.names() {
                 // The first is only for goblin itself, and the other is wrong on purpose.
-                if name == "driver.heme" { continue }
-                if name == "broken.heme" { assert f.problems(name).len() == 1; continue }
+                if name == "driver.goblish" { continue }
+                if name == "broken.goblish" { assert f.problems(name).len() == 1; continue }
                 for p in f.problems(name) { wrong.push("$folder$name:${p.span.line}:${p.span.col}: ${p.message}") }
                 let src = f.text(name)
-                let lexed = heme.syntax.lex(src)
+                let lexed = goblish.syntax.lex(src)
                 for t in lexed.tokens {
                     let word = if t.kind is .Lower(n) | .Upper(n) { lexed.names[n].clone() } else { continue }
                     let at = t.span.from.to_u64()
                     if f.hover(name, at) is .None { wrong.push("$folder$name:${t.span.line}:${t.span.col}: `$word` isn't known"); continue }
                     seen += 1
                     let .Some(spot) = f.definition(name, at) else { continue }
-                    if spot.file == heme.API || f.text(spot.file) == "" { elsewhere += 1; continue }
+                    if spot.file == goblish.API || f.text(spot.file) == "" { elsewhere += 1; continue }
                     // From where it's defined, this is one of the places it's used. A module is all of its file.
                     if spot.span.to == 0 { continue }
                     if f.text(spot.file)[spot.span.from.to_u64()..spot.span.to.to_u64()] != word { wrong.push("$folder$name:${t.span.line}: `$word` is defined at something else") }
@@ -139,7 +139,7 @@ test "scripts that aren't finished" (seed: u64) {
     provide { std.sys.Host } {
         let s = seed
         let known = 0u64
-        for (folder, name) in [("examples/play/", "crates.heme"), ("examples/panel/", "tests.heme"), ("examples/server/routes/", "cached.heme"), ("examples/", "tour.heme")] {
+        for (folder, name) in [("examples/play/", "crates.goblish"), ("examples/panel/", "tests.goblish"), ("examples/server/routes/", "cached.goblish"), ("examples/", "tour.goblish")] {
             let f = opened(folder)?
             let src = f.text(name)
             for round in 0..12u64 {
@@ -166,7 +166,7 @@ test "scripts that aren't finished" (seed: u64) {
     }
 }
 
-/// Whether `heme check` finds nothing wrong, and what it says.
+/// Whether `goblish check` finds nothing wrong, and what it says.
 priv fn checked(paths: Vec<str>) -> (bool, str) needs { std.sys.Fs } {
     provide { std.sys.Stdio.Capture } {
         let is_fine = check(paths)
@@ -174,28 +174,28 @@ priv fn checked(paths: Vec<str>) -> (bool, str) needs { std.sys.Fs } {
     }
 }
 
-test "heme.api says what scripts are checked with" {
+test "goblish.api says what scripts are checked with" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("a/b")?
-        std.sys.write_text("a/heme.api", "Http.get : Str => Str\nmodule Ui\n    type Look = Plain\nexpect show : Unit => Ui.Look")?
-        std.sys.write_text("a/b/good.heme", "import Tools\nlet show () = Tools.twice (Http.get \"x\")")?
-        std.sys.write_text("a/b/tools.heme", "let twice (x: Str) = if x = x + x then Ui.Plain else Plain")?
-        std.sys.write_text("a/ui.heme", "type Look = Plain")?
-        std.sys.write_text("a/b/bad.heme", "let show () = Http.put \"x\"")?
-        std.sys.write_text("a/b/none.heme", "let x = 1")?
+        std.sys.write_text("a/goblish.api", "Http.get : Str => Str\nmodule Ui\n    type Look = Plain\nexpect show : Unit => Ui.Look")?
+        std.sys.write_text("a/b/good.goblish", "import Tools\nlet show () = Tools.twice (Http.get \"x\")")?
+        std.sys.write_text("a/b/tools.goblish", "let twice (x: Str) = if x = x + x then Ui.Plain else Plain")?
+        std.sys.write_text("a/ui.goblish", "type Look = Plain")?
+        std.sys.write_text("a/b/bad.goblish", "let show () = Http.put \"x\"")?
+        std.sys.write_text("a/b/none.goblish", "let x = 1")?
         // In a folder above, and files for others don't have to have `show`.
-        assert checked(["a/b/good.heme", "a/b/tools.heme", "a/ui.heme"]) == (true, "")
-        let (is_fine, said) = checked(["a/b/bad.heme", "a/b/none.heme"])
-        assert !is_fine && said.starts_with("a/b/bad.heme:1:15: `Http` has no `put`") && said.contains("a/b/none.heme:1:1: this has to define `show`")
+        assert checked(["a/b/good.goblish", "a/b/tools.goblish", "a/ui.goblish"]) == (true, "")
+        let (is_fine, said) = checked(["a/b/bad.goblish", "a/b/none.goblish"])
+        assert !is_fine && said.starts_with("a/b/bad.goblish:1:15: `Http` has no `put`") && said.contains("a/b/none.goblish:1:1: this has to define `show`")
         // The closest one counts, and nothing is said about scripts if it's wrong.
-        std.sys.write_text("a/b/heme.api", "\nHttp.put : Strr => Str")?
-        assert checked(["a/b/bad.heme"]) == (false, "a/b/heme.api:2: there's no type `Strr`\n")
-        std.sys.write_text("a/b/heme.api", "Http.put : Str => Str")?
-        assert checked(["a/b/bad.heme"]) == (true, "")
+        std.sys.write_text("a/b/goblish.api", "\nHttp.put : Strr => Str")?
+        assert checked(["a/b/bad.goblish"]) == (false, "a/b/goblish.api:2: there's no type `Strr`\n")
+        std.sys.write_text("a/b/goblish.api", "Http.put : Str => Str")?
+        assert checked(["a/b/bad.goblish"]) == (true, "")
     }
 }
 
-test "looking for heme.api ends at the top" {
+test "looking for goblish.api ends at the top" {
     provide { std.sys.Host } {
         assert std.sys.Fs.resolve("../../../../../../../../../../../../../../../../../../../../")? == "/"
         assert std.sys.Fs.resolve(".")? != "/"

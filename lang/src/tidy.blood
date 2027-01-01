@@ -1,0 +1,257 @@
+/// Makes room in a heap: what can't be reached any more goes, and the rest moves together.
+///
+/// This is a garbage collector of the kind called sliding mark-compact, with the marks in a bitmap. One that copies would be simpler, but
+/// needs room for all of it twice, and couldn't keep parts of lists and texts shared as easily.
+///
+/// Lists and texts can be parts of others, so what's marked is places and not whole values. Everything stays in its order,
+/// so what's next to each other still is. This takes time for how large the heap is, however its values overlap.
+namespace goblish
+
+/// Some places out of many, by their numbers.
+priv struct Marks {
+    bits: Vec<u64>
+    /// For each word of `bits`, the next one that may have room, or itself. After `Marks.count`, how many are marked before it.
+    next: Vec<u32>
+}
+
+priv const ALL: u64 = 18446744073709551615
+
+priv fn Marks.new(n: u64) -> Marks {
+    let words = n / 64 + 1
+    let next: Vec<u32> = []
+    next.reserve(words + 1)
+    for i in 0..words + 1 { next.push(i.to_u32()) }
+    Marks { bits: Vec.filled(words, 0u64), next: move next }
+}
+
+/// The first word from `w` on that isn't full, or the end. What's been skipped once is skipped at once after that.
+priv fn Marks.word(mut m: Marks, w: u64) -> u64 {
+    let at = w
+    while m.next[at].to_u64() != at {
+        let to = m.next[at].to_u64()
+        m.next[at] = m.next[to]
+        at = m.next[at].to_u64()
+    }
+    at
+}
+
+/// The bits of word `w` for places from `from` up to `to`.
+priv fn within_word(w: u64, from: u64, to: u64) -> u64 {
+    let low = if from > w * 64 { ALL << (from - w * 64) } else { ALL }
+    let high = if to < w * 64 + 64 { (1u64 << (to - w * 64)) - 1 } else { ALL }
+    low & high
+}
+
+priv fn Marks.set(mut m: Marks, w: u64, bits: u64) {
+    m.bits[w] |= bits
+    if m.bits[w] == ALL { m.next[w] = (w + 1).to_u32() }
+}
+
+/// Marks the places from `from` up to `to`.
+priv fn Marks.add(mut m: Marks, from: u64, to: u64) {
+    let w = m.word(from / 64)
+    while w * 64 < to {
+        m.set(w, within_word(w, from, to))
+        w = m.word(w + 1)
+    }
+}
+
+/// Marks the first place from `from` up to `to` that isn't yet, and says which that is, or `to`.
+priv fn Marks.take(mut m: Marks, from: u64, to: u64) -> u64 {
+    let w = m.word(from / 64)
+    while w * 64 < to {
+        let free = within_word(w, from, to) & ~m.bits[w]
+        if free != 0 {
+            let i = free.trailing_zeros()
+            m.set(w, 1u64 << i)
+            return w * 64 + i
+        }
+        w = m.word(w + 1)
+    }
+    to
+}
+
+/// Gets it ready for `place`, and says how many are marked. Nothing can be marked after this.
+priv fn Marks.count(mut m: Marks) -> u64 {
+    let n: u64 = 0
+    for w in 0..m.bits.len() {
+        m.next[w] = n.to_u32()
+        n += m.bits[w].popcount()
+    }
+    n
+}
+
+/// Where a marked place goes: how many are marked before it.
+@inline
+priv fn Marks.place(m: Marks, at: u32) -> u32 {
+    let w = at.to_u64() / 64
+    m.next[w] + (m.bits[w] & ((1u64 << (at.to_u64() % 64)) - 1)).popcount().to_u32()
+}
+
+/// The values that `v` is made of: from where, and how many.
+priv fn parts_of(v: Val, protos: Vec<Proto>) -> (u32, u32) {
+    match v {
+        .List { from, len, .. } => (from, len)
+        .Data { at, count, .. } => (at, count.to_u32())
+        .Map { at, height, .. } => (at, if height > 0 { 4 } else { 0 })
+        .Fun { proto, at } => (at, protos[proto].held)
+        .Partial { at, count } => (at, count + 1)
+        _ => (0, 0)
+    }
+}
+
+/// `v` with everything where it is now.
+priv fn moved(v: Val, vals: Marks, bytes: Marks) -> Val {
+    match v {
+        .Str { at, len } => .Str { at: if len > 0 { bytes.place(at) } else { 0 }, len }
+        .Bytes { at, len } => .Bytes { at: if len > 0 { bytes.place(at) } else { 0 }, len }
+        // There's no more room next to it.
+        .List { from, len, .. } => .List { block: NO_BLOCK, from: if len > 0 { vals.place(from) } else { 0 }, len }
+        .Data { at, case, count } => .Data { at: if count > 0 { vals.place(at) } else { 0 }, case, count }
+        .Map { at, count, height } => .Map { at: if height > 0 { vals.place(at) } else { 0 }, count, height }
+        // One that holds nothing can be anywhere, also past the end.
+        .Fun { proto, at } => .Fun { proto, at: if at.to_u64() < vals.bits.len() * 64 && vals.has(at) { vals.place(at) } else { 0 } }
+        .Partial { at, count } => .Partial { at: vals.place(at), count }
+        _ => v
+    }
+}
+
+priv fn Marks.has(m: Marks, at: u32) -> bool { m.bits[at.to_u64() / 64] >> (at.to_u64() % 64) & 1 == 1 }
+
+/// What `Heap.tidy` needs besides the heap, for so many roots.
+pub fn Heap.tidy_cost(h: Heap, roots: u64) -> u64 { (h.vals.len() + h.bytes.len()) / 64 * 12 + 32 + roots * 17 }
+
+/// Keeps what `roots` are made of, and the first `fixed` bytes, which are those of the code. The roots are changed to what
+/// they are now, and nothing else that was in the heap can be used.
+///
+/// If it's `strict`, this takes no more memory than there's left, and only does it if that gives back at least an eighth. So over many
+/// times it takes no longer than what the script does itself. If it's `false`, nothing has changed.
+pub fn Heap.tidy(mut h: Heap, protos: Vec<Proto>, fixed: u64, mut roots: Vec<Val>, strict: bool) -> bool {
+    h.settle_debts()
+    let cost = h.tidy_cost(roots.len())
+    if strict && cost > h.left { return false }
+    // For `todo`, which can take twice of what's in it.
+    let most = if strict { (h.left - cost) / 16 } else { 4294967295 }
+    let vals = Marks.new(h.vals.len())
+    let bytes = Marks.new(h.bytes.len())
+    bytes.add(0, fixed)
+
+    // What's still to be looked at: from one place up to another.
+    let todo: Vec<(u32, u32)> = []
+    for root in roots {
+        let v = root
+        while true {
+            if v is .Str { at, len } | .Bytes { at, len } { bytes.add(at.to_u64(), at.to_u64() + len.to_u64()) }
+            let (from, count) = parts_of(v, protos)
+            if count > 0 {
+                if todo.len() >= most { return false }
+                todo.push((from, from + count))
+            }
+            // The next one that hasn't been seen. A range goes as soon as nothing is left in it, so this doesn't grow with
+            // how deep something goes at its end, such as a long chain.
+            let found = false
+            while todo.len() > 0 && !found {
+                let last = todo.len() - 1
+                let (start, end) = todo[last]
+                let at = vals.take(start.to_u64(), end.to_u64())
+                found = at < end.to_u64()
+                if at + 1 >= end.to_u64() { todo.truncate(last) } else { todo[last] = ((at + 1).to_u32(), end) }
+                if found { v = h.vals[at] }
+            }
+            if !found { break }
+        }
+    }
+
+    // Its room is needed for what's next.
+    todo = []
+
+    let count = vals.count()
+    let size = bytes.count()
+    // What takes no more than what's left goes to a new place, so that the old one can be given back. If it doesn't fit, it
+    // moves within the old one: it only ever goes down, in its order.
+    let left = if strict { h.left - cost } else { std.u64.MAX }
+    if strict && h.shake == 0 {
+        // Within the old place only what goes is gained, and not what nothing was in.
+        let (room, after) = (h.val_room * 16, count * 16)
+        let is_new = after <= left
+        let gained = if is_new { room - after } else { h.vals.len() * 16 - after }
+        gained += if size <= left + (if is_new { gained } else { 0 }) { h.byte_room - size } else { h.bytes.len() - size }
+        if (gained + h.block_room * 16) * 8 < h.rooms() { return false }
+    }
+    if count * 16 <= left {
+        let new: Vec<Val> = Vec.with_capacity<Val>(count)
+        for w in 0..vals.bits.len() {
+            let bits = vals.bits[w]
+            while bits != 0 {
+                let i = bits.trailing_zeros()
+                bits &= bits - 1
+                new.push(moved(h.vals[w * 64 + i], vals, bytes))
+            }
+        }
+        h.take_vals(move new)
+    } else {
+        let to: u64 = 0
+        for w in 0..vals.bits.len() {
+            let bits = vals.bits[w]
+            while bits != 0 {
+                let i = bits.trailing_zeros()
+                bits &= bits - 1
+                h.vals[to] = moved(h.vals[w * 64 + i], vals, bytes)
+                to += 1
+            }
+        }
+        h.vals.truncate(count)
+    }
+    if strict { left = h.left - cost }
+    let is_new = size <= left
+    let new_bytes = std.bytes.Bytes.with_capacity(if is_new { size } else { 0 })
+    let to: u64 = 0
+    let at: u64 = 0
+    let end = h.bytes.len()
+    while at < end {
+        // A piece that's kept, and then one that isn't.
+        let from = at
+        while at < end && bytes.has(at.to_u32()) { at += if at % 64 == 0 && bytes.bits[at / 64] == ALL { 64 } else { 1 } }
+        if is_new { new_bytes.push_bytes(h.bytes.view_of()[from..at]) } else if to < from && at > from { h.bytes.copy_within(to, from, at - from) }
+        to += at - from
+        while at < end && !bytes.has(at.to_u32()) { at += if at % 64 == 0 && bytes.bits[at / 64] == 0 { 64 } else { 1 } }
+        at = std.num.min(at, end)
+    }
+    if is_new { h.take_bytes(move new_bytes) } else { h.bytes.truncate(size) }
+    h.drop_blocks()
+    for i in 0..roots.len() { roots[i] = moved(roots[i], vals, bytes) }
+    true
+}
+
+test "marks are those places that were marked" (seed: u64) {
+    let x = seed * 7919 + 1
+    for n in [1u64, 63, 64, 65, 500] {
+        let marks = Marks.new(n)
+        let plain: Vec<bool> = Vec.filled(n, false)
+        for _i in 0..12 {
+            x = (x * 48271) % 2147483647
+            let a = x % (n + 1)
+            x = (x * 48271) % 2147483647
+            let b = std.num.min(n, a + x % 90)
+            if x % 3 == 0 {
+                let first = a
+                while first < b && plain[first] { first += 1 }
+                assert marks.take(a, b) == std.num.max(first, a)
+                if first < b { plain[first] = true }
+            } else {
+                marks.add(a, b)
+                for i in a..b { plain[i] = true }
+            }
+        }
+        let count: u64 = 0
+        let total = marks.count()
+        for i in 0..n {
+            assert marks.has(i.to_u32()) == plain[i]
+            if plain[i] {
+                assert marks.place(i.to_u32()).to_u64() == count
+                count += 1
+            }
+        }
+        assert total == count
+    }
+}

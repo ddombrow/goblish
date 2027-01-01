@@ -4,32 +4,32 @@
 ///     host.effect("Http.get", "Str => Result<Str, Str>")?
 ///     host.tasks()
 ///
-///     layer Web: heme_tasks.Effects { fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> { ... } }
+///     layer Web: goblish_tasks.Effects { fn perform(name: str, args: [goblish.Value]) -> Result<goblish.Value, str> { ... } }
 ///
 ///     provide { std.tasks.PoolTasks, Web } {
-///         let answer = heme_tasks.run(mut one, "main", [], 16)?
+///         let answer = goblish_tasks.run(mut one, "main", [], 16)?
 ///     }
-namespace heme_tasks
+namespace goblish_tasks
 
 /// What the effects of a host do. This is called from many tasks at once. It says `.Err` if something can't be done at all,
 /// which ends the call; what a script should know about is a part of what it gives.
 ///
 /// When nobody waits for one any more it's cancelled, as anything in a `scope` of `std.tasks` is. One that doesn't notice goes
 /// on, and the end of `run` waits for it. `Task.sleep` never gets here.
-pub shareable service Effects { fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> }
+pub shareable service Effects { fn perform(name: str, args: [goblish.Value]) -> Result<goblish.Value, str> }
 
 /// Something to do, and how to hear that it isn't needed any more.
-priv linear struct Job { ask: heme.Ask, stop: std.tasks.CancelSource }
+priv linear struct Job { ask: goblish.Ask, stop: std.tasks.CancelSource }
 
 /// What came of it.
-priv struct News { id: u64, given: Result<heme.Value, str> }
+priv struct News { id: u64, given: Result<goblish.Value, str> }
 
 priv linear struct Running { id: u64, stop: std.tasks.CancelSource }
 
 /// All that has been asked and isn't done yet.
 priv linear struct Desk {
     /// What waits for a place, from `at` on.
-    queue: Vec<heme.Ask> = []
+    queue: Vec<goblish.Ask> = []
     at: u64 = 0
     /// When something is over, as `std.sys.Clock.now` has it, and what.
     sleeps: Vec<(u64, u64)> = []
@@ -41,17 +41,17 @@ priv linear struct Desk {
 /// Calls `name`, and does what it asks for, at most `max_at_once` things at the same time. Each needs up to three threads while
 /// it waits, and Blood has some hundreds: see `std.tasks.Tasks.carrier_limit`. If the scope this is in is cancelled, so is the
 /// call.
-pub fn run(mut one: heme.Instance, name: str, args: [heme.Value], max_at_once: u64) -> heme.Answer
-    needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
-    fails { heme.RunError, std.tasks.Cancelled } {
+pub fn run(mut one: goblish.Instance, name: str, args: [goblish.Value], max_at_once: u64) -> goblish.Answer
+    needs { goblish.Natives, goblish_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
+    fails { goblish.RunError, std.tasks.Cancelled } {
     let step = one.begin(name, args)?
     finish(mut one, move step, max_at_once)?
 }
 
-/// The same, and keeps what it gives as `slot`: see `heme.Instance.keep`.
-pub fn run_keep(mut one: heme.Instance, slot: str, name: str, args: [heme.Value], max_at_once: u64)
-    needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
-    fails { heme.RunError, std.tasks.Cancelled } {
+/// The same, and keeps what it gives as `slot`: see `goblish.Instance.keep`.
+pub fn run_keep(mut one: goblish.Instance, slot: str, name: str, args: [goblish.Value], max_at_once: u64)
+    needs { goblish.Natives, goblish_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
+    fails { goblish.RunError, std.tasks.Cancelled } {
     let step = one.begin_keep(slot, name, args)?
     let _ = finish(mut one, move step, max_at_once)?
 }
@@ -66,21 +66,21 @@ priv enum Came {
 }
 
 /// Why it ended without an answer.
-priv enum End { Failed(heme.RunError), Cancelled }
+priv enum End { Failed(goblish.RunError), Cancelled }
 
-priv fn finish(mut one: heme.Instance, move first: heme.Step, max_at_once: u64) -> heme.Answer
-    needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
-    fails { heme.RunError, std.tasks.Cancelled } {
+priv fn finish(mut one: goblish.Instance, move first: goblish.Step, max_at_once: u64) -> goblish.Answer
+    needs { goblish.Natives, goblish_tasks.Effects, std.sys.Clock, std.tasks.Tasks }
+    fails { goblish.RunError, std.tasks.Cancelled } {
     if first is .Done(a) { return a.clone() }
     let jobs = std.sync.Channel.unbounded<Job>()
     let news = std.sync.Channel.unbounded<News>()
     let desk = Desk {}
     let most = std.num.max(max_at_once, 1)
-    let end: Result<heme.Answer, End> = scope {
+    let end: Result<goblish.Answer, End> = scope {
         let step = move first
         // As many as there have ever been things to do at once.
         let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        let end = Result<heme.Answer, End>.Err(End.Cancelled)
+        let end = Result<goblish.Answer, End>.Err(End.Cancelled)
         while true {
             match step {
                 .Done(a) => {
@@ -130,8 +130,8 @@ priv fn finish(mut one: heme.Instance, move first: heme.Step, max_at_once: u64) 
 }
 
 /// Does jobs, and says that each is over, whatever came of it, as that frees its place.
-priv fn work(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { heme_tasks.Effects, std.tasks.Tasks } {
-    let done = std.sync.Channel.unbounded<Result<heme.Value, str>>()
+priv fn work(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { goblish_tasks.Effects, std.tasks.Tasks } {
+    let done = std.sync.Channel.unbounded<Result<goblish.Value, str>>()
     while true {
         let Job { ask, stop } = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
         // If it's not needed any more, it isn't begun.
@@ -139,14 +139,14 @@ priv fn work(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { 
             // Whichever is first ends the other one, but only `stop` can end the one that waits for it.
             race {
                 {
-                    let _ = done.try_send(heme_tasks.Effects.perform(ask.name, ask.args.view_of()))
+                    let _ = done.try_send(goblish_tasks.Effects.perform(ask.name, ask.args.view_of()))
                     stop.cancel()
                 }
                 std.tasks.CancelToken.wait(stop.token())
             }
         }
         std.tasks.CancelSource.close(move stop)
-        let given: Result<heme.Value, str> = match done.try_recv() { .Ok(g) => g.clone(), .Err(_) => .Err("this was stopped") }
+        let given: Result<goblish.Value, str> = match done.try_recv() { .Ok(g) => g.clone(), .Err(_) => .Err("this was stopped") }
         let _ = news.try_send(News { id: ask.id, given: move given })
     }
     std.sync.Channel.release(move done)
@@ -158,7 +158,7 @@ priv fn Job.close(move job: Job) {
     std.tasks.CancelSource.close(move stop)
 }
 
-priv fn Desk.add(mut d: Desk, new: Vec<heme.Ask>) needs { std.sys.Clock } {
+priv fn Desk.add(mut d: Desk, new: Vec<goblish.Ask>) needs { std.sys.Clock } {
     for ask in new {
         if ask.name != "Task.sleep" {
             d.queue.push(ask.clone())
@@ -188,7 +188,7 @@ priv fn Desk.drop_gone(mut d: Desk, gone: Vec<u64>) {
     if gone.len() == 0 { return }
     let all: Set<u64> = Set.new()
     for id in gone { all.insert(id) }
-    let queue: Vec<heme.Ask> = []
+    let queue: Vec<goblish.Ask> = []
     for i in d.at..d.queue.len() { if !all.contains(d.queue[i].id) { queue.push(d.queue[i].clone()) } }
     d.queue = move queue
     d.at = 0

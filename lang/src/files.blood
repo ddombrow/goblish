@@ -1,0 +1,121 @@
+/// Scripts of several files. A file is a module for the others: what `user_pages.goblish` defines is `UserPages.x` for them.
+///
+/// A file only sees those it imports, so it means the same whatever else there is. An `import` has the name of a module and no path:
+/// where files are is up to the host.
+namespace goblish
+
+/// Something that's wrong, and the module of the file it's in, or nothing for the script itself.
+pub struct Problem { pub file: str, pub what: goblish.syntax.Diagnostic }
+
+priv struct Need { name: str, span: goblish.syntax.Span }
+
+priv fn needs_of(src: str) -> Vec<Need> {
+    let s = goblish.syntax.parse(src).script
+    let out: Vec<Need> = []
+    for i in s.imports { out.push(Need { name: s.names[i.name].clone(), span: i.span }) }
+    out
+}
+
+/// The modules that a script imports, so that a host can find their files.
+pub fn imports(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in needs_of(src) { out.push(n.name.clone()) }
+    out
+}
+
+/// What the file of a module is called: `user_pages.goblish` for `UserPages`.
+pub fn file_of(module: str) -> str {
+    let out = ""
+    // What's before this is in `out`.
+    let from = 0u64
+    for i in 0..module.len() {
+        if !(module.byte(i) >= 'A' && module.byte(i) <= 'Z') { continue }
+        out.push(module[from..i])
+        if i > 0 && module.byte(i - 1) != '_' && !(module.byte(i - 1) >= 'A' && module.byte(i - 1) <= 'Z') { out.push("_") }
+        out.push(module[i..i + 1].lower())
+        from = i + 1
+    }
+    "$out${module[from..module.len()]}.goblish"
+}
+
+/// Whether scripts have a module with this name, apart from their own files.
+pub fn Host.has_module(h: Host, name: str) -> bool { h.env.modules.contains(name) }
+
+/// Types have the same kind of names.
+fn is_module_name(name: str) -> bool {
+    if name.len() == 0 || !(name.byte(0) >= 'A' && name.byte(0) <= 'Z') { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') { return false }
+    }
+    true
+}
+
+/// Makes a script of several files ready to run, or says what's wrong with it. `files` are the others, each with the name of its
+/// module. Only those that are imported are looked at.
+pub fn Host.compile_all(h: Host, files: [(str, str)], main: str) -> Result<Program, Vec<Problem>> {
+    let ids: Map<str, u64> = Map.new()
+    for i in 0..files.len() {
+        let name = files[i].0
+        let why = if !is_module_name(name) { "`$name` can't be the name of a module" }
+            else if h.has_module(name) { "there already is a module `$name`" }
+            else if ids.contains(name) { "there are two files for `$name`" }
+            else { "" }
+        if why != "" { return .Err([Problem { file: name.clone(), what: problem(why, "give this file another name") }]) }
+        ids.insert(name.clone(), i)
+    }
+
+    // Each after those it needs. What's on the way to the one that's being looked at is in `path`.
+    let k = h.clone()
+    let then = k.env.names()
+    k.code.own = k.code.ins.len()
+    for (name, _) in files { k.env.files.push(name.clone()) }
+    let wanted: Vec<Vec<Need>> = []
+    for _i in 0..files.len() + 1 { wanted.push([]) }
+    let next: Vec<u64> = Vec.filled(files.len() + 1, 0)
+    let is_begun: Vec<bool> = Vec.filled(files.len() + 1, false)
+    let path: Vec<u64> = [files.len()]
+    while true {
+        let at = path[path.len() - 1]
+        let (name, src) = if at < files.len() { (files[at].0.clone(), files[at].1.clone()) } else { ("", main.clone()) }
+        if !is_begun[at] {
+            is_begun[at] = true
+            for n in needs_of(src) { if ids.contains(n.name) { wanted[at].push(n.clone()) } }
+        }
+        if next[at] < wanted[at].len() {
+            let n = wanted[at][next[at]].clone()
+            next[at] += 1
+            let to = ids.get(n.name) ?? continue
+            if path.contains(to) {
+                let round = ""
+                let is_in = false
+                for p in path {
+                    if p == to { is_in = true }
+                    if is_in { round.push("`${files[p].0}`, ") }
+                }
+                let message = if to == at { "this is `${n.name}` itself" } else { "these files need each other: $round`${n.name}`" }
+                let hint = if to == at { "leave out this import" } else { "put what several of them need in a file of its own" }
+                return .Err([Problem { file: name, what: goblish.syntax.Diagnostic { message, hint, span: n.span } }])
+            }
+            if !is_begun[to] { path.push(to) }
+            continue
+        }
+
+        let seen: Vec<str> = []
+        for n in wanted[at] { seen.push(n.name.clone()) }
+        k.env.show_only(then, seen)
+        k.code.files.push((k.code.ins.len(), name.clone()))
+        let problems: Vec<Problem> = []
+        if at == files.len() {
+            match k.compile(src) {
+                .Ok(p) => return .Ok(p.clone())
+                .Err(list) => for d in list { problems.push(Problem { file: "", what: d.clone() }) }
+            }
+            return .Err(move problems)
+        }
+        for d in k.module(name, src) { problems.push(Problem { file: name.clone(), what: d.clone() }) }
+        if problems.len() > 0 { return .Err(move problems) }
+        path.truncate(path.len() - 1)
+    }
+    .Err([])
+}

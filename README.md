@@ -1,6 +1,6 @@
-# Heme
+# Goblish
 
-A small scripting language to embed in [Blood](https://github.com/anomalyco/blood) programs. It looks like F# scripts:
+A small scripting language to embed in any [Blood](https://github.com/anomalyco/blood) program. It looks like F# scripts:
 
 ```fsharp
 type Shape =
@@ -22,33 +22,35 @@ let total shapes = shapes |> List.map area |> List.sum
 
 ## Pin a version
 
-In `package.blood` of a program, or with `blood pkg add github:ddombrow/heme@v0.4.1 --path heme`:
+Up to 0.4.1 this was called Heme. [CHANGELOG.md](CHANGELOG.md) says what to change.
+
+In `package.blood` of a program, or with `blood pkg add github:ddombrow/goblish@v0.5.0 --path lang`:
 
 ```blood
 deps: [
-    Dep { name: "heme", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.4.1", path: "heme" }, caps: [] }
+    Dep { name: "goblish", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.5.0", path: "lang" }, caps: [] }
     // Only for scripts that wait for several things at once
-    Dep { name: "heme_tasks", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.4.1", path: "tasks" }, caps: [.Clock, .Scheduler] }
+    Dep { name: "goblish_tasks", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.5.0", path: "tasks" }, caps: [.Clock, .Scheduler] }
     // Only for programs with an event loop of their own
-    Dep { name: "heme_loop", source: .Git { url: "https://github.com/ddombrow/heme.git", tag: "v0.4.1", path: "loop" }, caps: [] }
+    Dep { name: "goblish_loop", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.5.0", path: "loop" }, caps: [] }
 ]
 ```
 
 Then `blood pkg lock` writes the commit and a hash of it to `package.lock`. To go to another version, change `tag` and do that
-again. `caps: []` means that Heme itself can't reach anything. [CHANGELOG.md](CHANGELOG.md) says what's in each version, which
+again. `caps: []` means that Goblish itself can't reach anything. [CHANGELOG.md](CHANGELOG.md) says what's in each version, which
 Blood it's for, and what to change.
 
 ## In a program
 
 ```blood
-pub fn main() needs { heme.Natives, std.sys.Stdio } fails { std.sys.IoError } {
-    let host = heme.Host.new()
+pub fn main() needs { goblish.Natives, std.sys.Stdio } fails { std.sys.IoError } {
+    let host = goblish.Host.new()
     let src = "let greet name = \"Hello, \" + name + \"!\""
     let program = match host.compile(src) {
         .Ok(p) => p.clone()
-        .Err(problems) => { std.sys.Stdio.eprintln(problems[0].render("greet.heme", src)); return }
+        .Err(problems) => { std.sys.Stdio.eprintln(problems[0].render("greet.goblish", src)); return }
     }
-    let answer = program.call("greet", [.Str("Ada")], heme.Limits {}) catch { e => { std.sys.Stdio.eprintln(e.fault.message); return } }
+    let answer = program.call("greet", [.Str("Ada")], goblish.Limits {}) catch { e => { std.sys.Stdio.eprintln(e.fault.message); return } }
     std.sys.Stdio.write_out("${answer.text() ?? ""}\n")?
 }
 ```
@@ -57,19 +59,19 @@ What a host can do besides:
 
 | | |
 |---|---|
-| `host.module("Shop", src)` | Types and functions for all scripts, written in Heme |
+| `host.module("Shop", src)` | Types and functions for all scripts, written in Goblish |
 | `host.native("Shop.matches", "Str -> Str -> Bool")` | A function for all scripts, written in Blood: see below |
 | `host.effect("Http.get", "Str => Str")` | A function that scripts wait for: see "Effects" |
 | `host.expect("discount", "Order -> Int")` | What every script has to define. One that doesn't isn't compiled |
-| `host.driver(src)` | What's called instead of the script itself, in Heme. It can use what can't leave a script, such as a list of functions |
+| `host.driver(src)` | What's called instead of the script itself, in Goblish. It can use what can't leave a script, such as a list of functions |
 | `program.answer(...)` | Like `call`, and says what it took |
 | `program.start(limits)` | An `Instance`, which keeps things from one call to the next |
 
-What `host.native` promises is done by a layer of `heme.Natives`, which `main` provides:
+What `host.native` promises is done by a layer of `goblish.Natives`, which `main` provides:
 
 ```blood
-layer Shop: heme.Natives {
-    fn call(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+layer Shop: goblish.Natives {
+    fn call(name: str, args: [goblish.Value]) -> Result<goblish.Value, str> {
         match name {
             "Shop.matches" => .Ok(.Bool(args[0].text() == args[1].text()))
             _ => .Err("there's no `$name`")
@@ -78,9 +80,9 @@ layer Shop: heme.Natives {
 }
 ```
 
-So functions between `main` and a call of a script say `needs { heme.Natives }`. A program without such functions provides
-nothing, and a test `heme.Natives.None`. A program that has some and forgets its layer still builds: its scripts then fail
-with "nothing provides `heme.Natives`" when they call one.
+So functions between `main` and a call of a script say `needs { goblish.Natives }`. A program without such functions provides
+nothing, and a test `goblish.Natives.None`. A program that has some and forgets its layer still builds: its scripts then fail
+with "nothing provides `goblish.Natives`" when they call one.
 
 ### Effects
 
@@ -97,7 +99,7 @@ let title url = match Http.get url with Ok page -> Str.take 20 page | Error _ ->
 let titles urls = List.map title urls
 ```
 
-Nothing has to be marked. Heme finds out that `titles` has effects, and that `List.map` only has them if its function does.
+Nothing has to be marked. Goblish finds out that `titles` has effects, and that `List.map` only has them if its function does.
 Values at the top of a script and conditions after `when` can't have any. In a type that's written down, `->` is for pure
 functions and `=>` for those that may have effects: `type Command = { name: Str, run: Str => Unit }`. The same goes for
 `host.expect`, so a host can demand a pure function. Only for a parameter, as in `(f: Int -> Str)`, does `->` allow both.
@@ -140,15 +142,15 @@ Nothing goes on by itself: what these begin is over when they are. Only waiting 
 on one thread, each function until it waits, so the same answers in the same order always give the same. All of it shares the
 limits of the call, and a failure anywhere ends it.
 
-The package `heme_tasks`, in [`tasks`](tasks), does what's asked with Blood's tasks. The host says how in a layer:
+The package `goblish_tasks`, in [`tasks`](tasks), does what's asked with Blood's tasks. The host says how in a layer:
 
 ```blood
-pub layer Web: heme_tasks.Effects needs { std.tasks.Tasks } {
-    fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> { ... }
+pub layer Web: goblish_tasks.Effects needs { std.tasks.Tasks } {
+    fn perform(name: str, args: [goblish.Value]) -> Result<goblish.Value, str> { ... }
 }
 
-provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Web } {
-    let answer = heme_tasks.run(mut one, "all", [ids], 16)?    // at most 16 requests at once, whatever the script says
+provide { goblish.Natives.None, std.sys.Host, std.tasks.PoolTasks, Web } {
+    let answer = goblish_tasks.run(mut one, "all", [ids], 16)?    // at most 16 requests at once, whatever the script says
 }
 ```
 
@@ -161,11 +163,11 @@ provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Web } {
 
 ### Thousands of calls
 
-`heme_tasks` has a thread for each thing that's waited for. A server or a game has a loop of its own, and can keep many
-thousands of calls on one thread with the package `heme_loop`, in [`loop`](loop). It does no input or output, and no waiting:
+`goblish_tasks` has a thread for each thing that's waited for. A server or a game has a loop of its own, and can keep many
+thousands of calls on one thread with the package `goblish_loop`, in [`loop`](loop). It does no input or output, and no waiting:
 
 ```blood
-let calls = heme_loop.Calls.new(heme_loop.Room { calls: 10000 })
+let calls = goblish_loop.Calls.new(goblish_loop.Room { calls: 10000 })
 let page = calls.add(program)                                                  // all of its calls share it
 let call = calls.start(tag, page, "handle", [request], limits, now)            // `None` if there's no room
 for e in calls.turn(now) {
@@ -191,7 +193,7 @@ belongs to one task at a time, and gets to another through a `std.sync.Channel`.
 Every `program.call` starts from nothing. An instance works out its top-level values once, and can keep what a call gives:
 
 ```blood
-let one = program.start(heme.Limits {})?
+let one = program.start(goblish.Limits {})?
 one.keep("state", "start", [])?                             // what `start` is, kept as `state`
 one.keep("state", "tick", [.Int(5), .Kept("state")])?       // what `tick` gives for that, in its place
 let shown = one.call("show", [.Kept("state")])?             // only this is converted
@@ -206,14 +208,14 @@ a script's own `let tick n list = List.push n list` works for lists of anything,
 
 ```sh
 tools/get-blood.sh                                 # the Blood compiler for this project, once
-./blood build heme_cli.main --release -o heme
-./heme run examples/tour.heme                      # `main` gets the arguments, and stdin if it wants it
-./heme check examples/tour.heme
+./blood build goblish_cli.main --release -o goblish
+./goblish run examples/tour.goblish                      # `main` gets the arguments, and stdin if it wants it
+./goblish check examples/tour.goblish
 ```
 
 ### Scripts that use what a program gives them
 
-`heme check` finds out what that is from a file `heme.api`, next to the scripts or in a folder above them:
+`goblish check` finds out what that is from a file `goblish.api`, next to the scripts or in a folder above them:
 
 ```
 type Db.Connection
@@ -229,7 +231,7 @@ latter. Files that others import, and those that are modules of the host, don't 
 
 ## Examples
 
-[`examples/tour.heme`](examples/tour.heme) is the language on one page. The others are programs with scripts:
+[`examples/tour.goblish`](examples/tour.goblish) is the language on one page. The others are programs with scripts:
 
 | | What scripts do there | Run it |
 |---|---|---|
@@ -237,7 +239,7 @@ latter. Files that others import, and those that are modules of the host, don't 
 | [`config`](examples/config) | Settings with conditions and lists, checked before the program starts | `./blood run config.main` |
 | [`rules`](examples/rules) | Rules from people who don't know each other. One never ends and one wants all the memory, and the others don't notice | `./blood run rules.main` |
 | [`game`](examples/game) | Decide for creatures at every step, and remember things from one to the next | `./blood run game.main` |
-| [`filter`](examples/filter) | Turn one table into another, also a large one | `./blood run filter.main -- examples/filter/slow.heme < examples/filter/log.csv` |
+| [`filter`](examples/filter) | Turn one table into another, also a large one | `./blood run filter.main -- examples/filter/slow.goblish < examples/filter/log.csv` |
 | [`web`](examples/web) | Answer the requests to a web server | `cd examples/web && ./blood run web.main` |
 | [`server`](examples/server) | Answer requests by loading other pages, waiting, and with a cache: a small OpenResty | `cd examples/server && ./blood run server.main` |
 | [`panel`](examples/panel) | Panels in the terminal with state of their own, such as a test runner. They have programs run, and you're asked first | [Build it first](examples/panel/README.md), as it's for the folder you're in |
@@ -252,26 +254,26 @@ latter. Files that others import, and those that are modules of the host, don't 
 
 ## Several files
 
-A file is a module for the others: after `import UserPages`, what `user_pages.heme` defines is `UserPages.x`. `heme run` and
-`heme check` look for these files next to the script.
+A file is a module for the others: after `import UserPages`, what `user_pages.goblish` defines is `UserPages.x`. `goblish run` and
+`goblish check` look for these files next to the script.
 
 ```fsharp
-// shapes.heme
+// shapes.goblish
 type Shape = | Dot | Circle of Float
 let area s = match s with Dot -> 0.0 | Circle r -> r * r * Float.pi
 
-// main.heme
+// main.goblish
 import Shapes
 
 let main args = Float.format 2 (Shapes.area (Circle 2.0))
 ```
 
 Types, cases and fields can also be used without the `Shapes.`. A file only sees those it imports itself, so it always means the
-same, whatever else there is. Files can't import each other in a circle. What Heme and the host have, such as `List`, is always there
+same, whatever else there is. Files can't import each other in a circle. What Goblish and the host have, such as `List`, is always there
 and isn't imported. An import is a name and not a path, so where files are is up to the host, and not up to a script.
 
 A program gives them to `host.compile_all([("Shapes", shapes)], main)`, and only those that are imported are compiled. It can find
-out with `heme.imports(src)` which modules a script imports, and with `heme.file_of(module)` what their files are called. A `Problem` says
+out with `goblish.imports(src)` which modules a script imports, and with `goblish.file_of(module)` what their files are called. A `Problem` says
 in which file it is, and so does `RunError.file`. `RunError.callers` has the last calls that led to a failure, each with its file.
 
 ## Handles
@@ -311,7 +313,7 @@ stops at a depth of 200. A number that's too large for a `Float` is an error.
 
 ## Finding mistakes
 
-`Debug.log "total" x` gives `x`, and the line `total: ...` to whoever runs the script: `heme run` writes it to stderr, and a
+`Debug.log "total" x` gives `x`, and the line `total: ...` to whoever runs the script: `goblish run` writes it to stderr, and a
 program finds it in `Answer.logs`, or in `RunError.logs` if the call fails. It works with values of any type:
 
 ```fsharp

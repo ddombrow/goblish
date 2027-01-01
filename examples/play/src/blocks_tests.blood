@@ -1,4 +1,4 @@
-/// The rules of `blocks.heme`. Its state can't be seen from outside, so what's added to the script here looks at it.
+/// The rules of `blocks.goblish`. Its state can't be seen from outside, so what's added to the script here looks at it.
 namespace play
 
 priv const LOOK: str = """
@@ -28,13 +28,13 @@ let from (rows: List<Str>) (kind: Int) (x: Int) (events: List<Str>) =
 @derive(Eq, Show)
 priv struct Told { board: Vec<i64>, piece: Vec<(i64, i64)>, kind: i64, bag: Vec<i64>, rows: i64, points: i64, mode: str }
 
-priv fn ints(v: heme.Value) -> Vec<i64> {
+priv fn ints(v: goblish.Value) -> Vec<i64> {
     let out: Vec<i64> = []
     if v is .List(all) { for x in all { out.push(x.int() ?? -99) } }
     out
 }
 
-priv fn told(v: heme.Value) -> Told {
+priv fn told(v: goblish.Value) -> Told {
     let t = Told { board: [], piece: [], kind: 0, bag: [], rows: 0, points: 0, mode: "" }
     let .Tuple(p) = v else { return t }
     if p[1] is .List(cells) { for c in cells { if c is .Tuple(at) { t.piece.push((at[0].int() ?? -99, at[1].int() ?? -99)) } } }
@@ -49,30 +49,30 @@ priv fn told(v: heme.Value) -> Told {
 
 priv struct Wrong { why: str }
 
-priv fn rules() -> heme.Program needs { std.sys.Fs } fails { Wrong, std.sys.IoError, std.Malformed } {
-    let host = heme.Host.new()
-    for d in host.module("Play", std.sys.Fs.read_text("play.heme")?) { fail Wrong { why: d.message.clone() } }
-    let src = "${std.sys.Fs.read_text("blocks.heme")?}$LOOK"
+priv fn rules() -> goblish.Program needs { std.sys.Fs } fails { Wrong, std.sys.IoError, std.Malformed } {
+    let host = goblish.Host.new()
+    for d in host.module("Play", std.sys.Fs.read_text("play.goblish")?) { fail Wrong { why: d.message.clone() } }
+    let src = "${std.sys.Fs.read_text("blocks.goblish")?}$LOOK"
     match host.compile(src) { .Ok(p) => p.clone(), .Err(problems) => {
-        fail Wrong { why: problems[0].render("blocks.heme", src) }
+        fail Wrong { why: problems[0].render("blocks.goblish", src) }
     } }
 }
 
-priv const PLENTY: heme.Limits = heme.Limits { max_steps: 2000000000, max_bytes: 1000000000 }
+priv const PLENTY: goblish.Limits = goblish.Limits { max_steps: 2000000000, max_bytes: 1000000000 }
 
-priv fn texts(all: [str]) -> heme.Value {
-    let out: Vec<heme.Value> = []
+priv fn texts(all: [str]) -> goblish.Value {
+    let out: Vec<goblish.Value> = []
     for x in all { out.push(.Str(x.clone())) }
     .List(move out)
 }
 
-priv fn run(p: heme.Program, seed: i64, events: [str]) -> Vec<Told> needs { heme.Natives } fails { heme.RunError } {
+priv fn run(p: goblish.Program, seed: i64, events: [str]) -> Vec<Told> needs { goblish.Natives } fails { goblish.RunError } {
     let out: Vec<Told> = []
     if p.call("run", [.Int(seed), texts(events)], PLENTY)? is .List(all) { for x in all { out.push(told(x)) } }
     out
 }
 
-priv fn from(p: heme.Program, rows: [str], kind: i64, x: i64, events: [str]) -> Told needs { heme.Natives } fails { heme.RunError } {
+priv fn from(p: goblish.Program, rows: [str], kind: i64, x: i64, events: [str]) -> Told needs { goblish.Natives } fails { goblish.RunError } {
     told(p.call("from", [texts(rows), .Int(kind), .Int(x), texts(events)], PLENTY)?)
 }
 
@@ -83,7 +83,7 @@ priv fn filled(board: [i64]) -> i64 {
 }
 
 /// Checks random games, and gives how many ended, how many rows were full and how many pieces landed.
-priv fn play(start: u64, games: u64) -> (u64, i64, u64) needs { std.sys.Fs, heme.Natives } fails { Wrong, heme.RunError, std.sys.IoError, std.Malformed } {
+priv fn play(start: u64, games: u64) -> (u64, i64, u64) needs { std.sys.Fs, goblish.Natives } fails { Wrong, goblish.RunError, std.sys.IoError, std.Malformed } {
     let p = rules()?
     let keys: Vec<str> = ["left", "left", "right", "right", "up", "z", "down", "down", "space", "+left", "+right", "+down", "+space", "+up", "p", "x", "t16", "t100", "t100", "t100"]
     let seed = start
@@ -121,19 +121,19 @@ priv fn play(start: u64, games: u64) -> (u64, i64, u64) needs { std.sys.Fs, heme
 }
 
 /// Enough has to happen, or this checks nothing.
-priv fn random_games(start: u64) needs { std.sys.Fs, heme.Natives } fails { Wrong, heme.RunError, std.sys.IoError, std.Malformed } {
+priv fn random_games(start: u64) needs { std.sys.Fs, goblish.Natives } fails { Wrong, goblish.RunError, std.sys.IoError, std.Malformed } {
     let (over, rows, landings) = play(start, 100)?
     assert over > 3
     assert rows > 30
     assert landings > 800
 }
 
-test "random games, first part" { provide { std.sys.SystemFs, heme.Natives.None } { random_games(1)? } }
-test "random games, second part" { provide { std.sys.SystemFs, heme.Natives.None } { random_games(20261231)? } }
-test "random games, third part" { provide { std.sys.SystemFs, heme.Natives.None } { random_games(777)? } }
+test "random games, first part" { provide { std.sys.SystemFs, goblish.Natives.None } { random_games(1)? } }
+test "random games, second part" { provide { std.sys.SystemFs, goblish.Natives.None } { random_games(20261231)? } }
+test "random games, third part" { provide { std.sys.SystemFs, goblish.Natives.None } { random_games(777)? } }
 
 test "every seven pieces are all of the kinds" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let p = rules()?
         for seed in [0i64, 1, -1, -2147483646, 77, std.i64.MAX, std.i64.MIN] {
             let kinds: Vec<i64> = []
@@ -162,7 +162,7 @@ test "every seven pieces are all of the kinds" {
 }
 
 test "rows, walls and the end" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let p = rules()?
         // A standing bar in the gap at the right takes four rows, and gives 2 points for each row that it falls.
         let four: Vec<str> = ["#########.", "#########.", "#########.", "#########."]
@@ -213,7 +213,7 @@ test "rows, walls and the end" {
 }
 
 test "time" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let p = rules()?
         let events: Vec<str> = []
         for _i in 0..80u64 { events.push("t100") }

@@ -1,9 +1,9 @@
 /// Keeps many calls going that wait for something, all on one thread. It does nothing itself but keep them apart and count the
 /// time for `Task.sleep`: what else they ask for is up to a program with a loop of its own, such as one around `std.sys.Poll`.
 ///
-///     let calls = heme_loop.Calls.new(heme_loop.Room {})
+///     let calls = goblish_loop.Calls.new(goblish_loop.Room {})
 ///     let page = calls.add(program)
-///     let id = calls.start(tag, page, "handle", [request], heme.Limits {}, now)
+///     let id = calls.start(tag, page, "handle", [request], goblish.Limits {}, now)
 ///     while true {
 ///         for e in calls.turn(now) {
 ///             match e {
@@ -16,7 +16,7 @@
 ///     }
 ///
 /// A call runs until it waits, and holds up all the others for that long. So `max_steps` should be small.
-namespace heme_loop
+namespace goblish_loop
 
 /// How many calls there can be, and how much memory they can have together while they wait. The one that runs can take as much
 /// as its own limits say on top of that.
@@ -26,21 +26,21 @@ pub struct Room { pub calls: u64 = 10000, pub bytes: u64 = 1073741824 }
 /// What `turn` says. For each `Ask` there's either a `finish` or a `Gone`, and one `Done` for each call that isn't cancelled.
 pub enum Event {
     /// A script needs something. `call` and `id` are for `Calls.finish`.
-    Ask { call: u64, id: u64, name: str, args: Vec<heme.Value> }
+    Ask { call: u64, id: u64, name: str, args: Vec<goblish.Value> }
     /// What was asked for isn't needed any more. If it's finished after all, that does nothing.
     Gone { call: u64, id: u64 }
     /// A call is over. `tag` is what it was started with.
-    Done { call: u64, tag: u64, answer: Result<heme.Answer, heme.RunError> }
+    Done { call: u64, tag: u64, answer: Result<goblish.Answer, goblish.RunError> }
 }
 
 /// Something a call waits for. `sleep` is its place in `Calls.sleeps`, or `NONE` if it's for the program.
 @derive(Copy)
 priv struct Wait { id: u64, sleep: u32 }
 
-priv struct Call { one: Option<heme.Run> = .None, program: u32 = 0, tag: u64 = 0, gen: u32 = 0, bytes: u64 = 0, waits: Vec<Wait> = [] }
+priv struct Call { one: Option<goblish.Run> = .None, program: u32 = 0, tag: u64 = 0, gen: u32 = 0, bytes: u64 = 0, waits: Vec<Wait> = [] }
 
 /// A program, how many calls it has now, and whether there can be new ones.
-priv struct Shelf { program: Option<heme.Program>, calls: u64 = 0, is_wanted: bool = true }
+priv struct Shelf { program: Option<goblish.Program>, calls: u64 = 0, is_wanted: bool = true }
 
 @derive(Copy)
 priv struct Sleep { call: u64, id: u64 }
@@ -70,7 +70,7 @@ pub fn Calls.len(all: Calls) -> u64 { all.calls.len() - all.free.len() }
 pub fn Calls.bytes(all: Calls) -> u64 { all.bytes }
 
 /// Adds a program for `start`. All its calls share it.
-pub fn Calls.add(mut all: Calls, program: heme.Program) -> u32 {
+pub fn Calls.add(mut all: Calls, program: goblish.Program) -> u32 {
     let shelf = Shelf { program: .Some(program.clone()) }
     let at = all.free_shelves.pop() ?? {
         all.shelves.push(move shelf)
@@ -95,8 +95,8 @@ priv fn Calls.clear_shelf(mut all: Calls, at: u32) {
 
 /// Starts a call of a program that was added, and runs it until it waits. `now` is in nanoseconds, from any clock that never goes back. `None` if there's no
 /// room, or no such program: then nothing has happened, and it can be tried later.
-pub fn Calls.start(mut all: Calls, tag: u64, program: u32, name: str, args: [heme.Value], limits: heme.Limits, now: u64) -> Option<u64>
-    needs { heme.Natives } {
+pub fn Calls.start(mut all: Calls, tag: u64, program: u32, name: str, args: [goblish.Value], limits: goblish.Limits, now: u64) -> Option<u64>
+    needs { goblish.Natives } {
     if all.len() >= all.room.calls || all.bytes >= all.room.bytes { return .None }
     if program.to_u64() >= all.shelves.len() || !all.shelves[program].is_wanted { return .None }
     let at = all.free.pop() ?? {
@@ -112,7 +112,7 @@ pub fn Calls.start(mut all: Calls, tag: u64, program: u32, name: str, args: [hem
         all.over(call, .Err(e.clone()))
         return .Some(call)
     } }
-    let step: Result<heme.Step, heme.RunError> = try { .Ok(one.begin(p, name, args)?) } catch { e => .Err(e.clone()) }
+    let step: Result<goblish.Step, goblish.RunError> = try { .Ok(one.begin(p, name, args)?) } catch { e => .Err(e.clone()) }
     all.calls[at].one = .Some(move one)
     all.went(call, move step, now)
     .Some(call)
@@ -120,7 +120,7 @@ pub fn Calls.start(mut all: Calls, tag: u64, program: u32, name: str, args: [hem
 
 /// Goes on with a call that has asked for `id`. An `.Err` is for when it can't be done at all, and ends the call. False if
 /// nobody waits for it any more.
-pub fn Calls.finish(mut all: Calls, call: u64, id: u64, given: Result<heme.Value, str>, now: u64) -> bool needs { heme.Natives } {
+pub fn Calls.finish(mut all: Calls, call: u64, id: u64, given: Result<goblish.Value, str>, now: u64) -> bool needs { goblish.Natives } {
     let at = all.place(call) ?? return false
     let found = NONE
     for i in 0..all.calls[at].waits.len().to_u32() { if all.calls[at].waits[i].id == id { found = i } }
@@ -143,7 +143,7 @@ pub fn Calls.cancel(mut all: Calls, call: u64) {
 }
 
 /// Goes on with those whose time has come, and says all that has happened since the last time.
-pub fn Calls.turn(mut all: Calls, now: u64) -> Vec<Event> needs { heme.Natives } {
+pub fn Calls.turn(mut all: Calls, now: u64) -> Vec<Event> needs { goblish.Natives } {
     // Only those that are due by now. One that sleeps again, even for no time at all, is next after everything else has had its
     // turn.
     // Their places are only free once nobody waits for them, as going on with one can end others.
@@ -177,17 +177,17 @@ priv fn Calls.place(all: Calls, call: u64) -> Option<u32> {
     if at.to_u64() < all.calls.len() && all.calls[at].gen.to_u64() == call >> 32 && all.calls[at].one is .Some(_) { .Some(at) } else { .None }
 }
 
-priv fn Calls.go_on(mut all: Calls, call: u64, id: u64, given: Result<heme.Value, str>, now: u64) needs { heme.Natives } {
+priv fn Calls.go_on(mut all: Calls, call: u64, id: u64, given: Result<goblish.Value, str>, now: u64) needs { goblish.Natives } {
     let at = all.place(call) ?? return
-    let one = std.mem.replace<Option<heme.Run>>(mut all.calls[at].one, .None) ?? return
+    let one = std.mem.replace<Option<goblish.Run>>(mut all.calls[at].one, .None) ?? return
     let .Some(p) = all.shelves[all.calls[at].program].program else { return }
-    let step: Result<heme.Step, heme.RunError> = try { .Ok(one.resume(p, id, given)?) } catch { e => .Err(e.clone()) }
+    let step: Result<goblish.Step, goblish.RunError> = try { .Ok(one.resume(p, id, given)?) } catch { e => .Err(e.clone()) }
     all.calls[at].one = .Some(move one)
     all.went(call, move step, now)
 }
 
 /// What comes after a call has run.
-priv fn Calls.went(mut all: Calls, call: u64, move step: Result<heme.Step, heme.RunError>, now: u64) {
+priv fn Calls.went(mut all: Calls, call: u64, move step: Result<goblish.Step, goblish.RunError>, now: u64) {
     let at = all.place(call) ?? return
     match step {
         .Err(e) => all.over(call, .Err(e.clone()))
@@ -212,7 +212,7 @@ priv fn Calls.went(mut all: Calls, call: u64, move step: Result<heme.Step, heme.
     }
 }
 
-priv fn Calls.sleep(mut all: Calls, call: u64, ask: heme.Ask, now: u64) -> u32 {
+priv fn Calls.sleep(mut all: Calls, call: u64, ask: goblish.Ask, now: u64) -> u32 {
     let ms = std.num.max(if ask.args[0] is .Int(n) { n } else { 0 }, 0).to_u64()
     let slot = all.free_sleeps.pop() ?? {
         all.sleeps.push(Sleep { call, id: 0 })
@@ -238,7 +238,7 @@ priv fn Calls.let_go(mut all: Calls, call: u64) {
     for w in std.mem.replace<Vec<Wait>>(mut all.calls[at].waits, []) { all.drop_wait(call, w) }
 }
 
-priv fn Calls.over(mut all: Calls, call: u64, move answer: Result<heme.Answer, heme.RunError>) {
+priv fn Calls.over(mut all: Calls, call: u64, move answer: Result<goblish.Answer, goblish.RunError>) {
     let at = (call & 4294967295).to_u32()
     all.let_go(call)
     all.events.push(.Done { call, tag: all.calls[at].tag, answer: move answer })

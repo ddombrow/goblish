@@ -5,7 +5,7 @@ namespace migrate
 @derive(Copy)
 pub struct Bounds { pub steps: u64 = 5000000000, pub bytes: u64 = 1073741824 }
 
-/// One that has been run on a database, as its table `heme_migrations` says.
+/// One that has been run on a database, as its table `goblish_migrations` says.
 pub struct Ran { pub number: i64, pub name: str, pub hash: str, pub at: str }
 
 /// Gets a connection ready for `run`.
@@ -19,8 +19,8 @@ pub fn prepare(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Random } fa
 /// What has been run, in order.
 pub fn history(mut db: bsqlite.Database) -> Vec<Ran> needs { std.sys.Fs } fails { bsqlite.Error } {
     let out: Vec<Ran> = []
-    if db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'heme_migrations'")?.is_empty() { return out }
-    for row in db.query("SELECT number, name, hash, at FROM heme_migrations ORDER BY number")?.rows {
+    if db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'goblish_migrations'")?.is_empty() { return out }
+    for row in db.query("SELECT number, name, hash, at FROM goblish_migrations ORDER BY number")?.rows {
         out.push(Ran { number: if row.vals[0] is .Int(n) { n } else { 0 }, name: text_of(row.vals[1]), hash: text_of(row.vals[2]), at: text_of(row.vals[3]) })
     }
     out
@@ -42,7 +42,7 @@ pub fn count_run(all: [Migration], ran: [Ran]) -> Result<u64, str> {
 
 /// Runs those that haven't been run, and says how many that were. If one fails, nothing of it stays, and those before it do.
 /// A trial does the same in one transaction, and takes that back at the end.
-pub fn run(mut db: bsqlite.Database, all: [Migration], bounds: Bounds, is_trial: bool) -> Result<u64, str> needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+pub fn run(mut db: bsqlite.Database, all: [Migration], bounds: Bounds, is_trial: bool) -> Result<u64, str> needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     // Also when `COMMIT` has failed.
     defer { if db.is_in_transaction() { let _was_ended = (try db.exec("ROLLBACK")) is .Ok(_) } }
     try {
@@ -65,7 +65,7 @@ pub fn run(mut db: bsqlite.Database, all: [Migration], bounds: Bounds, is_trial:
 }
 
 /// Runs one in the transaction there is, and notes that. If something is wrong, that's returned and the transaction is of no use.
-priv fn run_one(mut db: bsqlite.Database, m: Migration, bounds: Bounds) -> Option<str> needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+priv fn run_one(mut db: bsqlite.Database, m: Migration, bounds: Bounds) -> Option<str> needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
     let start = std.sys.Clock.wall().ns
     db.set_clock_wall_ns(start)
     let before = db.total_changes()
@@ -73,14 +73,14 @@ priv fn run_one(mut db: bsqlite.Database, m: Migration, bounds: Bounds) -> Optio
     let logs: Vec<str> = []
     let why = ""
     try {
-        let one = m.program.start(heme.Limits { max_steps: bounds.steps, max_bytes: bounds.bytes })?
+        let one = m.program.start(goblish.Limits { max_steps: bounds.steps, max_bytes: bounds.bytes })?
         let step = one.begin("up", [.Unit])?
         while step is .Asks { new, .. } { step = one.resume(new[0].id, answer(mut db, new[0]))? }
         if step is .Done(a) { logs = a.logs.clone() }
     } catch {
-        heme.RunError { fault, span, logs: lines, .. } => {
+        goblish.RunError { fault, span, logs: lines, .. } => {
             logs = lines.clone()
-            why = "${m.name}.heme${if span is .Some(s) { ":${s.line}" } else { "" }}: ${fault.message}"
+            why = "${m.name}.goblish${if span is .Some(s) { ":${s.line}" } else { "" }}: ${fault.message}"
         }
     }
     for line in logs { std.sys.Stdio.eprintln("${m.name}: $line") }
@@ -91,10 +91,10 @@ priv fn run_one(mut db: bsqlite.Database, m: Migration, bounds: Bounds) -> Optio
     if now.len() > broken {
         let row = now.rows[now.len() - 1]
         let which = if row.vals[1] is .Int(n) { "row $n of `${text_of(row.vals[0])}`" } else { "a row of `${text_of(row.vals[0])}`" }
-        return .Some("${m.name}.heme: $which refers to a row of `${text_of(row.vals[2])}` that isn't there${if now.len() - broken > 1 { ", and so do ${now.len() - broken - 1} others" } else { "" }}")
+        return .Some("${m.name}.goblish: $which refers to a row of `${text_of(row.vals[2])}` that isn't there${if now.len() - broken > 1 { ", and so do ${now.len() - broken - 1} others" } else { "" }}")
     }
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS heme_migrations (number INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, at TEXT NOT NULL)")?
-    let _ = db.exec_params("INSERT INTO heme_migrations VALUES (?, ?, ?, datetime('now'))", [.Int(m.number), .text(m.name), .text(m.hash)])?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS goblish_migrations (number INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, at TEXT NOT NULL)")?
+    let _ = db.exec_params("INSERT INTO goblish_migrations VALUES (?, ?, ?, datetime('now'))", [.Int(m.number), .text(m.name), .text(m.hash)])?
     std.sys.Stdio.eprintln("${m.name}: $changed rows changed, ${(std.sys.Clock.wall().ns - start) / 1000000} ms")
     .None
 }
@@ -104,7 +104,7 @@ priv const READS: [str; 7] = ["SELECT", "VALUES", "WITH", "INSERT", "REPLACE", "
 priv const PRAGMAS: [str; 7] = ["TABLE_INFO", "TABLE_XINFO", "INDEX_LIST", "INDEX_INFO", "FOREIGN_KEY_LIST", "FOREIGN_KEY_CHECK", "INTEGRITY_CHECK"]
 
 /// Does what a migration asks for. An `.Err` ends it.
-priv fn answer(mut db: bsqlite.Database, ask: heme.Ask) -> Result<heme.Value, str> needs { std.sys.Fs } {
+priv fn answer(mut db: bsqlite.Database, ask: goblish.Ask) -> Result<goblish.Value, str> needs { std.sys.Fs } {
     if ask.name == "Db.changed" { return .Ok(.Int(db.changes())) }
     if ask.name == "Db.last_id" { return .Ok(.Int(db.last_insert_rowid())) }
     let sql = if ask.args[0] is .Str(s) { s.clone() } else { "" }
@@ -117,9 +117,9 @@ priv fn answer(mut db: bsqlite.Database, ask: heme.Ask) -> Result<heme.Value, st
         return .Ok(.Unit)
     }
     let found = db.returning_params(sql, given) catch { e => return .Err(problem(db, sql, e)) }
-    let rows: Vec<heme.Value> = Vec.with_capacity(found.len())
+    let rows: Vec<goblish.Value> = Vec.with_capacity(found.len())
     for row in found.rows {
-        let cells: Vec<heme.Value> = Vec.with_capacity(row.vals.len())
+        let cells: Vec<goblish.Value> = Vec.with_capacity(row.vals.len())
         for i in 0..row.vals.len() {
             cells.push(match row.vals[i] {
                 .Null => .Case { name: "Null", held: [] }
@@ -137,7 +137,7 @@ priv fn answer(mut db: bsqlite.Database, ask: heme.Ask) -> Result<heme.Value, st
     .Ok(.List(move rows))
 }
 
-priv fn to_sql(v: heme.Value) -> bsqlite.OwnedVal {
+priv fn to_sql(v: goblish.Value) -> bsqlite.OwnedVal {
     if v is .Case { held, .. } && held.len() == 1 {
         return match held[0] { .Int(n) => .Int(n), .Float(x) => .Real(x), .Str(s) => .text(s), _ => .Null }
     }

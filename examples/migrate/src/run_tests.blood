@@ -2,7 +2,7 @@ namespace migrate
 
 /// Runs these on a database and gives what was wrong, or how many were run.
 priv fn try_run(mut db: bsqlite.Database, files: [(str, str)], bounds: Bounds, is_trial: bool) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         match compile_all(files) {
             .Err(why) => why.clone()
             .Ok(all) => match run(mut db, all, bounds, is_trial) { .Ok(n) => "$n", .Err(why) => why.clone() }
@@ -12,7 +12,7 @@ priv fn try_run(mut db: bsqlite.Database, files: [(str, str)], bounds: Bounds, i
 
 /// One more migration after `BASE`.
 priv fn after_base(mut db: bsqlite.Database, body: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
-    try_run(mut db, [("1_base.heme", BASE), ("2_next.heme", "let up () =\n    $body\n")], Bounds {}, false)
+    try_run(mut db, [("1_base.goblish", BASE), ("2_next.goblish", "let up () =\n    $body\n")], Bounds {}, false)
 }
 
 priv const OK: str = "let up () = ()"
@@ -42,21 +42,21 @@ priv fn opened() -> bsqlite.Database needs { std.sys.Fs, std.sys.Random } fails 
 }
 
 test "names, order and mistakes, without a database" {
-    let all = match compile_all([("010_c.heme", "let up () = ()"), ("2_b.heme", "let up () = ()\r\n"), ("001_a.heme", "let up () = ()\n")]) { .Ok(all) => move all, .Err(_) => fail std.NotFound {} }
+    let all = match compile_all([("010_c.goblish", "let up () = ()"), ("2_b.goblish", "let up () = ()\r\n"), ("001_a.goblish", "let up () = ()\n")]) { .Ok(all) => move all, .Err(_) => fail std.NotFound {} }
     assert all.len() == 3
     assert all[0].name == "001_a" && all[1].name == "2_b" && all[2].name == "010_c"
     // The ends of lines don't matter, but everything else does.
     assert all[0].hash == all[1].hash && all[0].hash != all[2].hash
     let cases: Vec<(Vec<(str, str)>, str)> = [
-        ([("a.heme", "")], "a.heme: the name has to start with a number")
-        ([("_a.heme", "")], "a.heme: the name has to start with a number")
-        ([("1x_a.heme", "")], "1x_a.heme: the name has to start with a number")
-        ([("1234567890123456789_a.heme", "")], "the name has to start with a number")
-        ([("1_a.heme", "let up () = ()"), ("001_b.heme", "let up () = ()")], "there's another one with the number 1")
-        ([("1_a.heme", "let up () = Db.exec 1 []")], "1_a.heme:1:21")
-        ([("1_a.heme", "let up () = Db.query \"SELECT 1\" []")], "1_a.heme:1")
-        ([("1_a.heme", "let x = 1")], "up")
-        ([("1_a.heme", "let up () = x"), ("2_b.heme", "let up () = y")], "2_b.heme:1:13")
+        ([("a.goblish", "")], "a.goblish: the name has to start with a number")
+        ([("_a.goblish", "")], "a.goblish: the name has to start with a number")
+        ([("1x_a.goblish", "")], "1x_a.goblish: the name has to start with a number")
+        ([("1234567890123456789_a.goblish", "")], "the name has to start with a number")
+        ([("1_a.goblish", "let up () = ()"), ("001_b.goblish", "let up () = ()")], "there's another one with the number 1")
+        ([("1_a.goblish", "let up () = Db.exec 1 []")], "1_a.goblish:1:21")
+        ([("1_a.goblish", "let up () = Db.query \"SELECT 1\" []")], "1_a.goblish:1")
+        ([("1_a.goblish", "let x = 1")], "up")
+        ([("1_a.goblish", "let up () = x"), ("2_b.goblish", "let up () = y")], "2_b.goblish:1:13")
     ]
     for (files, want) in cases {
         let why = match compile_all(files) { .Ok(_) => "", .Err(why) => why.clone() }
@@ -65,7 +65,7 @@ test "names, order and mistakes, without a database" {
 }
 
 test "the migrations of this folder" {
-    provide { std.sys.SystemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+    provide { std.sys.SystemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio, goblish.Natives.None } {
         let all = match read("migrations") { .Ok(all) => move all, .Err(why) => { std.sys.Stdio.eprintln(why); fail std.NotFound {} } }
         let db = opened()?
         defer bsqlite.Database.close(move db)
@@ -87,32 +87,32 @@ test "the migrations of this folder" {
 test "nothing stays of one that fails" {
     provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio } {
         for (body, want) in [
-            ("failwith \"not like this\"", "2_next.heme:3: not like this")
-            ("Db.exec \"INSERT INTO p VALUES (3, 'a')\" []", "2_next.heme:3: a value is there already that has to be unique")
+            ("failwith \"not like this\"", "2_next.goblish:3: not like this")
+            ("Db.exec \"INSERT INTO p VALUES (3, 'a')\" []", "2_next.goblish:3: a value is there already that has to be unique")
             ("Db.exec \"INSERT INTO p VALUES (3, NULL)\" []", "a value is missing")
             // This ends the transaction by itself.
-            ("Db.exec \"INSERT OR ROLLBACK INTO p VALUES (3, 'a')\" []", "2_next.heme:3")
+            ("Db.exec \"INSERT OR ROLLBACK INTO p VALUES (3, 'a')\" []", "2_next.goblish:3")
             ("Db.exec \"INSERT INTO nothing VALUES (1)\" []", "there's no such table")
             ("Db.exec \"DELETE FROM p WHERE\" []", "isn't right in SQL")
             ("Db.exec \"DELETE FROM p WHERE id = ?\" []", "as many values")
             ("Db.exec \"DELETE FROM p; DELETE FROM c\" []", "one statement")
             ("Db.exec \"DELETE FROM p WHERE id = 2\" []", "row 2 of `c` refers to a row of `p`")
             ("Db.exec \"DELETE FROM p\" []", "and so do 1 others")
-            ("while true do ()", "2_next.heme:3")
-            ("let mut x = \"x\"\n    while true do x <- x + x", "2_next.heme:4")
+            ("while true do ()", "2_next.goblish:3")
+            ("let mut x = \"x\"\n    while true do x <- x + x", "2_next.goblish:4")
         ] {
             let db = opened()?
             defer bsqlite.Database.close(move db)
             let src = "let up () =\n    Db.exec \"CREATE TABLE new (x)\" []\n    $body\n"
-            let files = [("1_base.heme", BASE), ("2_next.heme", src), ("3_last.heme", "let up () = Db.exec \"CREATE TABLE last (x)\" []")]
+            let files = [("1_base.goblish", BASE), ("2_next.goblish", src), ("3_last.goblish", "let up () = Db.exec \"CREATE TABLE last (x)\" []")]
             let small = Bounds { steps: 1000000, bytes: 16777216 }
             for is_trial in [true, false] {
                 let why = try_run(mut db, files, small, is_trial)
                 if !why.contains(want) { std.sys.Stdio.eprintln("$body: $why") }
-                assert why.contains(want) && why.starts_with("2_next.heme")
+                assert why.contains(want) && why.starts_with("2_next.goblish")
                 assert !db.is_in_transaction()
                 // The first one stays, unless this was a trial, and the last one isn't begun.
-                assert shown(mut db, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")? == (if is_trial { "" } else { "c,;heme_migrations,;p,;" })
+                assert shown(mut db, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")? == (if is_trial { "" } else { "c,;goblish_migrations,;p,;" })
             }
             assert shown(mut db, "SELECT * FROM p")? == "1,a,;2,b,;"
             assert shown(mut db, "SELECT * FROM c")? == "1,1,;2,2,;"
@@ -126,7 +126,7 @@ test "references that were broken before" {
     provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio } {
         let db = opened()?
         defer bsqlite.Database.close(move db)
-        assert try_run(mut db, [("1_base.heme", BASE)], Bounds {}, false) == "1"
+        assert try_run(mut db, [("1_base.goblish", BASE)], Bounds {}, false) == "1"
         let _ = db.exec("INSERT INTO c VALUES (3, 99)")?
         assert after_base(mut db, "Db.exec \"INSERT INTO c VALUES (4, 98)\" []").contains("refers to a row of `p`")
         assert after_base(mut db, "Db.exec \"INSERT INTO c VALUES (4, 2)\" []") == "1"
@@ -177,11 +177,11 @@ let up () =
     if Db.changed () <> 4 then failwith "changed"
     if Db.query "DELETE FROM t WHERE a = ? RETURNING b" [Real 1.5] <> [[Int 1]] then failwith "returning"
 """
-        assert try_run(mut db, [("1_values.heme", src.clone())], Bounds {}, false) == "1"
+        assert try_run(mut db, [("1_values.goblish", src.clone())], Bounds {}, false) == "1"
         let _ = db.exec("CREATE TABLE p (x)")?
         for (sql, want) in [("SELECT 1, x'00ff'", "column 2 is a BLOB"), ("SELECT CAST(x'ff' AS TEXT)", "column 1 has text that isn't UTF-8")] {
             let next = "let up () = match Db.query \"$sql\" [] with _ -> ()"
-            assert try_run(mut db, [("1_values.heme", src.clone()), ("2_read.heme", next)], Bounds {}, false).contains(want)
+            assert try_run(mut db, [("1_values.goblish", src.clone()), ("2_read.goblish", next)], Bounds {}, false).contains(want)
         }
     }
 }
@@ -190,44 +190,44 @@ test "files that don't belong to the database" {
     provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio } {
         let db = opened()?
         defer bsqlite.Database.close(move db)
-        assert try_run(mut db, [("1_a.heme", OK), ("3_c.heme", OK)], Bounds {}, false) == "2"
+        assert try_run(mut db, [("1_a.goblish", OK), ("3_c.goblish", OK)], Bounds {}, false) == "2"
         let cases: Vec<(Vec<(str, str)>, str)> = [
-            ([("1_a.heme", OK), ("3_c.heme", "let up () = ( )")], "3_c has changed since it was run on 20")
-            ([("1_a.heme", OK)], "3_c was run on 20")
-            ([("1_a.heme", OK), ("4_d.heme", OK)], "3_c was run on 20")
-            ([("1_a.heme", OK), ("2_b.heme", OK), ("3_c.heme", OK)], "2_b is new, but comes before 3_c")
+            ([("1_a.goblish", OK), ("3_c.goblish", "let up () = ( )")], "3_c has changed since it was run on 20")
+            ([("1_a.goblish", OK)], "3_c was run on 20")
+            ([("1_a.goblish", OK), ("4_d.goblish", OK)], "3_c was run on 20")
+            ([("1_a.goblish", OK), ("2_b.goblish", OK), ("3_c.goblish", OK)], "2_b is new, but comes before 3_c")
         ]
         for (files, want) in cases {
             assert try_run(mut db, files, Bounds {}, false).contains(want)
         }
         // Another name is fine, as the number says which it is.
-        assert try_run(mut db, [("001_first.heme", OK), ("3_c.heme", OK), ("4_d.heme", OK)], Bounds {}, false) == "1"
+        assert try_run(mut db, [("001_first.goblish", OK), ("3_c.goblish", OK), ("4_d.goblish", OK)], Bounds {}, false) == "1"
         assert history(mut db)?.len() == 3
     }
 }
 
 test "from the command line" {
-    provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio, heme.Natives.None } {
+    provide { std.sys.MemFs(), std.sys.Random.Live, std.sys.Clock.Live, std.sys.SystemStdio, goblish.Natives.None } {
         std.sys.Fs.make_dir_all("m")?
         assert work(["up", "a.db", "m"]).contains("there are no migrations here")
-        std.sys.Fs.write("m/1_a.heme", b"let up () = Db.exec \"CREATE TABLE t (x)\" []")?
+        std.sys.Fs.write("m/1_a.goblish", b"let up () = Db.exec \"CREATE TABLE t (x)\" []")?
         std.sys.Fs.write("m/README.md", b"not one")?
         assert work([]) == USAGE && work(["check", "m", "x"]) == USAGE && work(["up"]) == USAGE
         assert work(["check", "m"]) == "" && work(["status", "a.db", "m"]) == "" && work(["try", "a.db", "m"]) == ""
         assert !std.sys.Fs.exists("a.db")?
         assert work(["up", "a.db", "m"]) == "" && work(["up", "a.db", "m"]) == "" && work(["status", "a.db", "m"]) == ""
         // With a mistake in a new one, the database isn't even opened.
-        std.sys.Fs.write("m/2_b.heme", b"let up () = 1")?
+        std.sys.Fs.write("m/2_b.goblish", b"let up () = 1")?
         let before = std.sys.Fs.read("a.db")?
-        assert work(["up", "a.db", "m"]).contains("2_b.heme:1")
+        assert work(["up", "a.db", "m"]).contains("2_b.goblish:1")
         assert std.sys.Fs.read("a.db")? == before
         assert work(["check", "nowhere"]) != ""
     }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
         let .Ok(host) = new_host() else { assert false; return }
-        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+        assert std.sys.Fs.read_text("goblish.api")? == host.outline()
     }
 }

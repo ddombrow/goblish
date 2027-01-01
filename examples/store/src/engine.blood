@@ -16,11 +16,11 @@ priv const KEYS: str = "k"
 priv const SCRIPTS: str = "s"
 
 /// `one` keeps what's at the top of the script, so that isn't worked out for each call.
-priv struct Script { name: str, one: heme.Instance }
+priv struct Script { name: str, one: goblish.Instance }
 
 pub struct Engine {
     pub store: Store
-    priv host: heme.Host
+    priv host: goblish.Host
     priv scripts: Vec<Script> = []
     priv ids: Map<str, u64>
     priv bounds: Bounds
@@ -29,10 +29,10 @@ pub struct Engine {
     priv next_cursor: u64 = 1
 }
 
-/// `reply` is what `reply.heme` has.
-pub fn new_host(reply: str) -> Result<heme.Host, str> {
-    let host = heme.Host.new()
-    for d in host.module("Reply", reply) { return .Err(d.render("reply.heme", reply)) }
+/// `reply` is what `reply.goblish` has.
+pub fn new_host(reply: str) -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
+    for d in host.module("Reply", reply) { return .Err(d.render("reply.goblish", reply)) }
     for (name, signature) in [
         ("Store.get", "Str => Option<Str>")
         ("Store.set", "Str -> Str => Unit")
@@ -44,9 +44,9 @@ pub fn new_host(reply: str) -> Result<heme.Host, str> {
     .Ok(move host)
 }
 
-/// Compiles the scripts that are in the store. One that can't be compiled any more, as with another version of Heme, is said and
+/// Compiles the scripts that are in the store. One that can't be compiled any more, as with another version of Goblish, is said and
 /// left where it is.
-pub fn Engine.new(move store: Store, move host: heme.Host, bounds: Bounds) -> Engine needs { std.sys.Fs, std.sys.Stdio } {
+pub fn Engine.new(move store: Store, move host: goblish.Host, bounds: Bounds) -> Engine needs { std.sys.Fs, std.sys.Stdio } {
     let e = Engine { store: move store, host: move host, ids: Map.new(), bounds, cursors: std.BTreeMap.new() }
     let after: Vec<u8> = []
     while true {
@@ -75,10 +75,10 @@ priv fn Engine.use_script(mut e: Engine, name: str, src: str) -> Option<str> {
         .Ok(p) => p.clone()
         .Err(problems) => {
             let d = problems[0]
-            return .Some("$name.heme:${d.span.line}:${d.span.col}: ${d.message}${if d.hint == "" { "" } else { " (${d.hint})" }}")
+            return .Some("$name.goblish:${d.span.line}:${d.span.col}: ${d.message}${if d.hint == "" { "" } else { " (${d.hint})" }}")
         }
     }
-    let one = program.start(heme.Limits { max_steps: e.bounds.steps, max_bytes: e.bounds.bytes }) catch { heme.RunError { fault, .. } => return .Some("$name.heme: ${fault.message}") }
+    let one = program.start(goblish.Limits { max_steps: e.bounds.steps, max_bytes: e.bounds.bytes }) catch { goblish.RunError { fault, .. } => return .Some("$name.goblish: ${fault.message}") }
     let script = Script { name: name.clone(), one: move one }
     if (try e.ids.get(name)) is .Ok(id) { e.scripts[id] = move script }
     else {
@@ -90,7 +90,7 @@ priv fn Engine.use_script(mut e: Engine, name: str, src: str) -> Option<str> {
 
 /// Does a command and writes its answer. What it has changed isn't on the disk before `store.sync()`, so the answer has to wait for
 /// that. It fails only if the store does, and then nothing more can be done.
-pub fn Engine.run(mut e: Engine, args: [Vec<u8>], mut out: Vec<u8>) needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+pub fn Engine.run(mut e: Engine, args: [Vec<u8>], mut out: Vec<u8>) needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
     if args.len() == 0 { return }
     let name = args[0]
     let given = args.len() - 1
@@ -224,12 +224,12 @@ priv fn Engine.load(mut e: Engine, name: [u8], src: [u8], mut out: Vec<u8>) {
 }
 
 /// Runs a script. All that it has changed is there after it, or nothing.
-priv fn Engine.call(mut e: Engine, name: [u8], args: [Vec<u8>], mut out: Vec<u8>) needs { heme.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
+priv fn Engine.call(mut e: Engine, name: [u8], args: [Vec<u8>], mut out: Vec<u8>) needs { goblish.Natives, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { kv.Error } {
     let id = e.ids.get(std.text.from_utf8_lossy(name)) ?? {
         put_error(mut out, "ERR there's no script '${shown(name)}'")
         return
     }
-    let given: Vec<heme.Value> = []
+    let given: Vec<goblish.Value> = []
     for arg in args {
         given.push(.Str(std.bytes.to_str(arg) catch { std.Malformed { .. } => {
             put_error(mut out, "ERR arguments for a script have to be text in UTF-8")
@@ -256,9 +256,9 @@ priv fn Engine.call(mut e: Engine, name: [u8], args: [Vec<u8>], mut out: Vec<u8>
             if failure(a.value) is .Some(text) { why = text.clone() } else { put_value(mut out, a.value) }
         }
     } catch {
-        heme.RunError { fault, span, logs, .. } => {
+        goblish.RunError { fault, span, logs, .. } => {
             for line in logs { std.sys.Stdio.eprintln("$title: $line") }
-            why = "$title.heme${if span is .Some(s) { ":${s.line}" } else { "" }}: ${fault.message}"
+            why = "$title.goblish${if span is .Some(s) { ":${s.line}" } else { "" }}: ${fault.message}"
         }
     }
     if broken is .Some(fault) {
@@ -286,7 +286,7 @@ priv fn Work.take(mut w: Work, bytes: u64) -> bool {
 }
 
 /// Does what a script asks for. An `.Err` ends the script.
-priv fn Store.answer(mut s: Store, ask: heme.Ask, mut work: Work) -> Result<heme.Value, str> needs { std.sys.Fs } fails { kv.Error } {
+priv fn Store.answer(mut s: Store, ask: goblish.Ask, mut work: Work) -> Result<goblish.Value, str> needs { std.sys.Fs } fails { kv.Error } {
     let too_much = "this reads or writes too much for one script"
     if !work.take(0) { return .Err(too_much) }
     if ask.name == "Store.now" { return .Ok(.Int(work.now)) }
@@ -294,7 +294,7 @@ priv fn Store.answer(mut s: Store, ask: heme.Ask, mut work: Work) -> Result<heme
     if ask.name == "Store.scan" {
         let most = if ask.args[2] is .Int(n) { std.num.max(n, 0).to_u64() } else { 0 }
         let after = text_of(ask.args, 1)
-        let list: Vec<heme.Value> = []
+        let list: Vec<goblish.Value> = []
         let from: Vec<u8> = if after == "" { [] } else { stored(std.bytes.of_str(after)) }
         for (key, value) in s.scan(stored(std.bytes.of_str(first)), from, most)? {
             if !work.take(key.len() + value.len()) { return .Err(too_much) }
@@ -320,10 +320,10 @@ priv fn Store.answer(mut s: Store, ask: heme.Ask, mut work: Work) -> Result<heme
     .Ok(.Unit)
 }
 
-priv fn text_of(args: [heme.Value], i: u64) -> str { if i < args.len() && args[i] is .Str(s) { s.clone() } else { "" } }
+priv fn text_of(args: [goblish.Value], i: u64) -> str { if i < args.len() && args[i] is .Str(s) { s.clone() } else { "" } }
 
 /// What a `Fail` says, wherever it is in the answer.
-priv fn failure(v: heme.Value) -> Option<str> {
+priv fn failure(v: goblish.Value) -> Option<str> {
     if v is .Case { name, held } && held.len() == 1 {
         if name == "Fail" { return .Some(if text_of(held, 0) == "" { "the script has failed" } else { text_of(held, 0) }) }
         if held[0] is .List(all) { for one in all { if failure(one) is .Some(why) { return .Some(why.clone()) } } }
@@ -331,7 +331,7 @@ priv fn failure(v: heme.Value) -> Option<str> {
     .None
 }
 
-priv fn put_value(mut out: Vec<u8>, v: heme.Value) {
+priv fn put_value(mut out: Vec<u8>, v: goblish.Value) {
     if v is .Case { held, .. } && held.len() == 1 {
         match held[0] {
             .Int(n) => put_int(mut out, n)

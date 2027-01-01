@@ -4,20 +4,20 @@ namespace server
 /// Something a route can load pages from. Only the server's settings say what there is.
 pub struct Upstream { pub name: str, pub url: str }
 
-/// A route: `users.heme` answers `/users` and what's below that, and `index.heme` only `/`.
-pub struct Route { name: str, src: str, program: heme.Program }
+/// A route: `users.goblish` answers `/users` and what's below that, and `index.goblish` only `/`.
+pub struct Route { name: str, src: str, program: goblish.Program }
 
-pub struct Routes { priv host: heme.Host, list: Vec<Route> = [], version: u64 = 1, priv bad: Map<str, str>, priv is_there: bool = true }
+pub struct Routes { priv host: goblish.Host, list: Vec<Route> = [], version: u64 = 1, priv bad: Map<str, str>, priv is_there: bool = true }
 
-/// A host for routes. `web` is what `web.heme` has, and `upstreams` are their names. Each is a field with a handle, so a script
+/// A host for routes. `web` is what `web.goblish` has, and `upstreams` are their names. Each is a field with a handle, so a script
 /// can't be compiled with one that isn't there.
-pub fn new_host(web: str, upstreams: Vec<str>) -> Result<heme.Host, str> {
-    let host = heme.Host.new()
+pub fn new_host(web: str, upstreams: Vec<str>) -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
     host.handle("Upstream") catch { d => return .Err(d.message.clone()) }
     let fields: Vec<str> = []
     for name in upstreams { fields.push("$name: Upstream") }
     for d in host.module("Server", "type Upstreams = { ${std.text.join(fields, ", ")} }") { return .Err("these can't be the names of upstreams: ${std.text.join(upstreams, ", ")} (${d.message})") }
-    for d in host.module("Web", web) { return .Err(d.render("web.heme", web)) }
+    for d in host.module("Web", web) { return .Err(d.render("web.goblish", web)) }
     host.tasks()
     for (name, signature) in [
         ("Http.get", "Upstream -> Str => Result<Response, Str>")
@@ -47,7 +47,7 @@ pub fn Routes.look(mut r: Routes, dir: str) -> Vec<str> needs { std.sys.Fs } {
     r.is_there = true
     let names: Vec<str> = []
     for e in entries {
-        let name = std.text.strip_suffix(e.name, ".heme") ?? continue
+        let name = std.text.strip_suffix(e.name, ".goblish") ?? continue
         if name == "" || e.hidden { continue }
         // It can be gone again, or half written: then it's looked at the next time.
         let src = std.sys.Fs.read_text("$dir/${e.name}") catch { std.sys.IoError { .. } | std.Malformed { .. } => { names.push(name.clone()); continue } }
@@ -77,7 +77,7 @@ pub fn Routes.set(mut r: Routes, name: str, src: str) -> Option<str> {
     match r.host.compile(src) {
         .Err(problems) => {
             let _ = r.bad.put(name.clone(), src.clone())
-            .Some(problems[0].render("$name.heme", src))
+            .Some(problems[0].render("$name.goblish", src))
         }
         .Ok(p) => {
             let _ = r.bad.remove(name)

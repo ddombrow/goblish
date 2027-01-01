@@ -1,7 +1,7 @@
-/// `heme`: runs and checks scripts, to try the language or to use it for small tools of its own.
+/// `goblish`: runs and checks scripts, to try the language or to use it for small tools of its own.
 Package {
-    name: "heme_cli"
+    name: "goblish_cli"
     src: "src"
-    deps: [Dep { name: "heme", source: .Path { path: "../heme" } }]
-    entry: "heme_cli.main"
+    deps: [Dep { name: "goblish", source: .Path { path: "../lang" } }]
+    entry: "goblish_cli.main"
 }

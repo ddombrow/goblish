@@ -1,8 +1,8 @@
 /// Many calls that wait, on one thread, for programs with an event loop of their own: see `src/calls.blood`.
 Package {
-    name: "heme_loop"
+    name: "goblish_loop"
     version: "0.4.1"
     src: "src"
     caps: []
-    deps: [Dep { name: "heme" }]
+    deps: [Dep { name: "goblish" }]
 }

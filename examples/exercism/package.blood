@@ -1,7 +1,7 @@
-/// Exercises from Exercism's F# track, solved in Heme. The tests are theirs: see `LICENSE`.
+/// Exercises from Exercism's F# track, solved in Goblish. The tests are theirs: see `LICENSE`.
 Package {
     name: "exercism"
     src: "src"
-    deps: [Dep { name: "heme", source: .Path { path: "../../heme" } }]
+    deps: [Dep { name: "goblish", source: .Path { path: "../../lang" } }]
     test_caps: [.Fs]
 }

@@ -1,8 +1,8 @@
-namespace heme_loop
+namespace goblish_loop
 
 /// `Net.wait ms n` gives `n` after so many milliseconds.
-priv fn program(src: str) -> heme.Program fails { heme.syntax.Diagnostic } {
-    let host = heme.Host.new()
+priv fn program(src: str) -> goblish.Program fails { goblish.syntax.Diagnostic } {
+    let host = goblish.Host.new()
     host.effect("Net.wait", "Int -> Int => Int")?
     host.tasks()
     match host.compile(src) { .Ok(p) => p.clone(), .Err(list) => fail list[0].clone() }
@@ -115,7 +115,7 @@ priv struct Told { tag: u64, at: u64, said: str }
 /// A program around `Calls` whose time is made up.
 priv struct World { calls: Calls, now: u64 = 0, jobs: Vec<Job> = [], done: Vec<Told> = [], asked: u64 = 0, gone: u64 = 0, finished: u64 = 0 }
 
-priv fn World.hear(mut w: World) needs { heme.Natives } {
+priv fn World.hear(mut w: World) needs { goblish.Natives } {
     for e in w.calls.turn(w.now) {
         match e {
             .Ask { call, id, args, .. } => {
@@ -140,7 +140,7 @@ priv fn World.hear(mut w: World) needs { heme.Natives } {
 }
 
 /// Goes to the next thing that happens, but not further than `end`. False if there's nothing before that.
-priv fn World.next(mut w: World, end: u64) -> bool needs { heme.Natives } {
+priv fn World.next(mut w: World, end: u64) -> bool needs { goblish.Natives } {
     w.hear()
     let first = end
     let at: Option<u64> = .None
@@ -167,7 +167,7 @@ priv fn World.next(mut w: World, end: u64) -> bool needs { heme.Natives } {
 priv const FAR: u64 = 9223372036854775807
 
 test "calls end when they should, with what they should" (seed: u64) {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let d = Dice { x: seed * 7919 + 1 }
         let w = World { calls: Calls.new(Room {}) }
         let want: Vec<(u64, str)> = []
@@ -179,7 +179,7 @@ test "calls end when they should, with what they should" (seed: u64) {
             while w.next(begin) {}
             let plan = d.plan(d.pick(4))
             let p = program("let mix a b = (a * 3 + b) % 1000\nlet slept () = 5\nlet x () = ${plan.script()}")?
-            numbers.push(w.calls.start(tag, w.calls.add(p), "x", [.Unit], heme.Limits {}, w.now) ?? { assert false; return })
+            numbers.push(w.calls.start(tag, w.calls.add(p), "x", [.Unit], goblish.Limits {}, w.now) ?? { assert false; return })
             let (end, n) = plan.ends((w.now / 1000000).to_i64())
             want.push((end.to_u64() * 1000000, "$n"))
             is_cancelled.push(false)
@@ -212,11 +212,11 @@ test "calls end when they should, with what they should" (seed: u64) {
 }
 
 test "one that's wrong is no trouble for the others" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let w = World { calls: Calls.new(Room {}) }
         let p = program("let ok n = Net.wait 5 n\nlet rec go n = go (n + 1)\nlet endless n = go (Net.wait 1 n)\nlet rec more (s: Str) = Str.len s + more (s + s)\nlet big n = more $\"{Net.wait 2 n}\"\nlet zero n = 1 / (Net.wait 3 n - n)\nlet both n = Task.map 9 (fun ms -> 1 / (Net.wait ms n - n)) [4, 50, 60] |> List.sum")?
         let p = w.calls.add(p)
-        let limits = heme.Limits { max_steps: 100000, max_bytes: 1000000 }
+        let limits = goblish.Limits { max_steps: 100000, max_bytes: 1000000 }
         for (i, name) in [(0u64, "ok"), (1, "endless"), (2, "big"), (3, "zero"), (4, "both"), (5, "nothing"), (6, "ok")] { let _ = w.calls.start(i, p, name, [.Int(i.to_i64())], limits, 0) }
         while w.next(FAR) {}
         let said: Vec<str> = []
@@ -227,18 +227,18 @@ test "one that's wrong is no trouble for the others" {
 }
 
 test "what comes too late gets to nobody" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let calls = Calls.new(Room { calls: 1 })
         let p = program("let x n = Net.wait 5 n\nlet y n =\n    Task.sleep n\n    n")?
         let p = calls.add(p)
-        let first = calls.start(1, p, "x", [.Int(1)], heme.Limits {}, 0) ?? { assert false; return }
+        let first = calls.start(1, p, "x", [.Int(1)], goblish.Limits {}, 0) ?? { assert false; return }
         // There's room for one.
-        assert calls.start(2, p, "x", [.Int(2)], heme.Limits {}, 0) is .None
+        assert calls.start(2, p, "x", [.Int(2)], goblish.Limits {}, 0) is .None
         let events = calls.turn(0)
         let .Ask { call, id, .. } = events[0] else { assert false; return }
         assert call == first && events.len() == 1
         calls.cancel(first)
-        let second = calls.start(3, p, "x", [.Int(3)], heme.Limits {}, 0) ?? { assert false; return }
+        let second = calls.start(3, p, "x", [.Int(3)], goblish.Limits {}, 0) ?? { assert false; return }
         assert second != first
         // The new one is in the same place, and its question can have the same number.
         assert !calls.finish(first, id, .Ok(.Int(9)), 0)
@@ -246,12 +246,12 @@ test "what comes too late gets to nobody" {
         assert !calls.finish(second, id, .Ok(.Int(5)), 0) && !calls.finish(12345, id, .Ok(.Unit), 0)
         assert calls.turn(0).len() == 3 && calls.len() == 0
         // Nobody but the time ends a sleep.
-        let third = calls.start(4, p, "y", [.Int(10)], heme.Limits {}, 7) ?? { assert false; return }
+        let third = calls.start(4, p, "y", [.Int(10)], goblish.Limits {}, 7) ?? { assert false; return }
         for id in 0..5u64 { assert !calls.finish(third, id, .Ok(.Unit), 7) }
         assert calls.next_deadline() is .Some(10000007) && calls.turn(10000006).len() == 0
         assert calls.turn(10000007).len() == 1 && calls.next_deadline() is .None
         // What it can't do at all ends the call.
-        let fourth = calls.start(5, p, "x", [.Int(1)], heme.Limits {}, 0) ?? { assert false; return }
+        let fourth = calls.start(5, p, "x", [.Int(1)], goblish.Limits {}, 0) ?? { assert false; return }
         let _ = calls.turn(0)
         assert calls.finish(fourth, id, .Err("no net"), 0)
         let over = calls.turn(0)
@@ -261,36 +261,36 @@ test "what comes too late gets to nobody" {
 }
 
 test "one that never sleeps for long lets others have their turn" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let calls = Calls.new(Room {})
         let p = program("let rec busy n =\n    Task.sleep 0\n    busy (n + 1)\nlet x n =\n    Task.sleep n\n    n")?
         let p = calls.add(p)
-        let _ = calls.start(1, p, "busy", [.Int(0)], heme.Limits {}, 0)
-        let _ = calls.start(2, p, "x", [.Int(0)], heme.Limits {}, 0)
+        let _ = calls.start(1, p, "busy", [.Int(0)], goblish.Limits {}, 0)
+        let _ = calls.start(2, p, "x", [.Int(0)], goblish.Limits {}, 0)
         assert calls.turn(0).len() == 1 && calls.next_deadline() is .Some(0)
         assert calls.turn(0).len() == 0 && calls.len() == 1
     }
 }
 
 test "how much memory they have is counted" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let calls = Calls.new(Room { bytes: 1000000 })
         let p = program("let x n =\n    let big = Str.repeat n \"a\"\n    Task.sleep 5\n    Str.len big")?
         let p = calls.add(p)
         let started: u64 = 0
-        while calls.start(started, p, "x", [.Int(100000)], heme.Limits {}, 0) is .Some(_) { started += 1 }
+        while calls.start(started, p, "x", [.Int(100000)], goblish.Limits {}, 0) is .Some(_) { started += 1 }
         assert started > 4 && started <= 10 && calls.bytes() >= 1000000
         assert calls.turn(5000000).len() == started && calls.bytes() == 0
-        assert calls.start(9, p, "x", [.Int(1)], heme.Limits {}, 0) is .Some(_)
+        assert calls.start(9, p, "x", [.Int(1)], goblish.Limits {}, 0) is .Some(_)
     }
 }
 
 test "two that are due at once, and only one is needed" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let calls = Calls.new(Room {})
         let p = program("let x n =\n    let a = Task.race [fun () -> n + List.len [Task.sleep 5], fun () -> List.len [Task.sleep 6]]\n    a + Net.wait 1 10")?
         let p = calls.add(p)
-        let call = calls.start(1, p, "x", [.Int(100)], heme.Limits {}, 0) ?? { assert false; return }
+        let call = calls.start(1, p, "x", [.Int(100)], goblish.Limits {}, 0) ?? { assert false; return }
         // Both are long over by now.
         let events = calls.turn(9000000)
         let .Ask { id, .. } = events[0] else { assert false; return }
@@ -302,7 +302,7 @@ test "two that are due at once, and only one is needed" {
 }
 
 test "those that are due at once don't get in each other's way" (seed: u64) {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let calls = Calls.new(Room {})
         // Of the two in a race only one is needed, and then it sleeps again.
         let p = calls.add(program("""
@@ -315,7 +315,7 @@ let rec go n a b =
 """)?)
         let d = Dice { x: seed + 1 }
         let left: u64 = 60
-        for i in 0..left { let _ = calls.start(i, p, "go", [.Int(6), .Int(d.pick(4).to_i64()), .Int(d.pick(4).to_i64())], heme.Limits {}, 0) ?? { assert false; return } }
+        for i in 0..left { let _ = calls.start(i, p, "go", [.Int(6), .Int(d.pick(4).to_i64()), .Int(d.pick(4).to_i64())], goblish.Limits {}, 0) ?? { assert false; return } }
         for ms in 0..100u64 {
             for e in calls.turn(ms * 1000000) {
                 assert e is .Done { answer: .Ok(_), .. }

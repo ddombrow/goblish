@@ -1,4 +1,4 @@
-/// The least it takes to run Heme in a Blood program: a host, a script, and a call.
+/// The least it takes to run Goblish in a Blood program: a host, a script, and a call.
 ///
 ///     ./blood run hello.main
 namespace hello
@@ -10,21 +10,21 @@ let greet_all names = names |> List.map greeting |> Str.join "\n"
 "#
 
 /// What the script makes of `names`, or why it can't.
-pub fn greet(script: str, names: [str]) -> Result<str, str> needs { heme.Natives } {
+pub fn greet(script: str, names: [str]) -> Result<str, str> needs { goblish.Natives } {
     // Knows what scripts can use. It's for keeping: one host can compile any number of scripts.
-    let host = heme.Host.new()
+    let host = goblish.Host.new()
     let program = match host.compile(script) {
         .Ok(p) => p.clone()
-        .Err(problems) => return .Err(problems[0].render("greet.heme", script))
+        .Err(problems) => return .Err(problems[0].render("greet.goblish", script))
     }
-    let list: Vec<heme.Value> = []
+    let list: Vec<goblish.Value> = []
     for n in names { list.push(.Str(n.clone())) }
     // `Limits` has defaults for how long this can take and how much memory it can use.
-    let answer = program.call("greet_all", [.List(move list)], heme.Limits {}) catch { e => return .Err(e.fault.message.clone()) }
+    let answer = program.call("greet_all", [.List(move list)], goblish.Limits {}) catch { e => return .Err(e.fault.message.clone()) }
     .Ok(answer.text() ?? "")
 }
 
-pub fn main() -> u8 needs { heme.Natives, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { goblish.Natives, std.sys.Stdio } fails { std.sys.IoError } {
     match greet(SCRIPT, ["Ada", "Grace"]) {
         .Ok(text) => std.sys.Stdio.write_out("$text\n")?
         .Err(why) => {
@@ -35,12 +35,12 @@ pub fn main() -> u8 needs { heme.Natives, std.sys.Stdio } fails { std.sys.IoErro
     0
 }
 
-test "it greets" { provide { heme.Natives.None } { assert greet(SCRIPT, ["Ada", "Grace"]) == .Ok("Hello, Ada!\nHello, Grace!") } }
+test "it greets" { provide { goblish.Natives.None } { assert greet(SCRIPT, ["Ada", "Grace"]) == .Ok("Hello, Ada!\nHello, Grace!") } }
 
 test "it says what's wrong with a script" {
-    provide { heme.Natives.None } {
+    provide { goblish.Natives.None } {
         let .Err(why) = greet("let greet_all names = Str.join 1 names", []) else { assert false; return }
-        assert why.starts_with("greet.heme:1:")
+        assert why.starts_with("greet.goblish:1:")
         assert greet("let greet_all (names: List<Str>) = Str.repeat (1 / 0) \"\"", []) == .Err("this divides by zero")
     }
 }

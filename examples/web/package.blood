@@ -3,7 +3,7 @@ Package {
     name: "web"
     src: "src"
     deps: [
-        Dep { name: "heme", source: .Path { path: "heme" } }
+        Dep { name: "goblish", source: .Path { path: "goblish" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     entry: "web.main"

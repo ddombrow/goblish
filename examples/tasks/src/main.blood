@@ -2,7 +2,7 @@
 ///
 ///     ./blood run tasks.main
 ///
-/// The script never sees a task or a thread: it says what it wants at the same time, and `heme_tasks` sees to that.
+/// The script never sees a task or a thread: it says what it wants at the same time, and `goblish_tasks` sees to that.
 namespace tasks
 
 /// A page, and after how many milliseconds it's there.
@@ -14,8 +14,8 @@ priv const PAGES: [(str, i64, str); 4] = [
 ]
 
 /// What `Http.get` does. It's called for many at once, and one that nobody waits for any more is stopped while it sleeps.
-pub layer Server: heme_tasks.Effects needs { std.tasks.Tasks } {
-    fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+pub layer Server: goblish_tasks.Effects needs { std.tasks.Tasks } {
+    fn perform(name: str, args: [goblish.Value]) -> Result<goblish.Value, str> {
         if name != "Http.get" { return .Err("there's no `$name`") }
         let url = args[0].text() ?? ""
         for (path, ms, text) in PAGES {
@@ -27,28 +27,28 @@ pub layer Server: heme_tasks.Effects needs { std.tasks.Tasks } {
     }
 }
 
-pub fn new_host() -> Result<heme.Host, str> {
-    let host = heme.Host.new()
+pub fn new_host() -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
     host.effect("Http.get", "Str => Result<Str, Str>") catch { d => return .Err(d.message.clone()) }
     host.tasks()
     .Ok(move host)
 }
 
 /// The script, ready to run, or what's wrong with it.
-pub fn started(src: str) -> Result<heme.Instance, str> {
+pub fn started(src: str) -> Result<goblish.Instance, str> {
     let host = match new_host() { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     match host.compile(src) {
-        .Ok(p) => .Ok(p.start(heme.Limits {}) catch { e => return .Err(e.fault.message.clone()) })
-        .Err(problems) => .Err(problems[0].render("pages.heme", src))
+        .Ok(p) => .Ok(p.start(goblish.Limits {}) catch { e => return .Err(e.fault.message.clone()) })
+        .Err(problems) => .Err(problems[0].render("pages.goblish", src))
     }
 }
 
 /// What the function `name` of the script says about these pages.
-pub fn titles(mut one: heme.Instance, name: str, urls: [str]) -> Vec<str> needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.tasks.Tasks } {
-    let list: Vec<heme.Value> = []
+pub fn titles(mut one: goblish.Instance, name: str, urls: [str]) -> Vec<str> needs { goblish.Natives, goblish_tasks.Effects, std.sys.Clock, std.tasks.Tasks } {
+    let list: Vec<goblish.Value> = []
     for url in urls { list.push(.Str(url.clone())) }
-    let answer = heme_tasks.run(mut one, name, [.List(move list)], 16) catch {
-        heme.RunError { fault, .. } => return [fault.message.clone()]
+    let answer = goblish_tasks.run(mut one, name, [.List(move list)], 16) catch {
+        goblish.RunError { fault, .. } => return [fault.message.clone()]
         std.tasks.Cancelled {} => return ["cancelled"]
     }
     let out: Vec<str> = []
@@ -56,7 +56,7 @@ pub fn titles(mut one: heme.Instance, name: str, urls: [str]) -> Vec<str> needs 
     out
 }
 
-pub fn show(src: str) needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+pub fn show(src: str) needs { goblish.Natives, goblish_tasks.Effects, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let one = match started(src) {
         .Ok(one) => one.clone()
         .Err(why) => {
@@ -73,5 +73,5 @@ pub fn show(src: str) needs { heme.Natives, heme_tasks.Effects, std.sys.Clock, s
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed } {
-    provide { heme.Natives.None, std.sys.Host, std.tasks.PoolTasks, Server } { show(std.sys.Fs.read_text("examples/tasks/pages.heme")?)? }
+    provide { goblish.Natives.None, std.sys.Host, std.tasks.PoolTasks, Server } { show(std.sys.Fs.read_text("examples/tasks/pages.goblish")?)? }
 }

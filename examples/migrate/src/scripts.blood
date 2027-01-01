@@ -1,7 +1,7 @@
 /// The migrations of a folder, compiled. Nothing here needs a database.
 namespace migrate
 
-/// What a migration can use besides Heme itself.
+/// What a migration can use besides Goblish itself.
 pub const SQL: str = """
 type Value = Null | Int of Int | Real of Float | Text of Str
 """
@@ -14,17 +14,17 @@ priv const EFFECTS: [(str, str); 4] = [
 ]
 
 /// `name` is that of the file, without its ending, and `hash` is of what's in it.
-pub struct Migration { pub number: i64, pub name: str, pub hash: str, priv program: heme.Program }
+pub struct Migration { pub number: i64, pub name: str, pub hash: str, priv program: goblish.Program }
 
-/// Compiles all of them and puts them in order, or gives everything that's wrong. `files` has names like `001_people.heme`.
+/// Compiles all of them and puts them in order, or gives everything that's wrong. `files` has names like `001_people.goblish`.
 pub fn compile_all(files: [(str, str)]) -> Result<Vec<Migration>, str> {
     let host = match new_host() { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     let found: std.BTreeMap<i64, Migration> = std.BTreeMap.new()
     let wrong = ""
     for (file, src) in files {
-        let name = file.strip_suffix(".heme") ?? file
+        let name = file.strip_suffix(".goblish") ?? file
         let number = number_of(name) ?? {
-            wrong = "$wrong$file: the name has to start with a number and `_`, such as `012_split_names.heme`\n"
+            wrong = "$wrong$file: the name has to start with a number and `_`, such as `012_split_names.goblish`\n"
             continue
         }
         if found.contains(number) {
@@ -42,8 +42,8 @@ pub fn compile_all(files: [(str, str)]) -> Result<Vec<Migration>, str> {
     .Ok(move out)
 }
 
-pub fn new_host() -> Result<heme.Host, str> {
-    let host = heme.Host.new()
+pub fn new_host() -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
     for d in host.module("Sql", SQL) { return .Err(d.render("Sql", SQL)) }
     for (name, signature) in EFFECTS { host.effect(name, signature) catch { d => return .Err("$name: ${d.message}") } }
     host.expect("up", "Unit => Unit") catch { d => return .Err(d.message.clone()) }

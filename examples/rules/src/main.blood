@@ -3,19 +3,19 @@
 ///
 ///     ./blood run rules.main
 ///
-/// `shop.heme` has what rules can use, along with one function that's written in Blood.
+/// `shop.goblish` has what rules can use, along with one function that's written in Blood.
 namespace rules
 
 /// Little enough for a rule to be asked while somebody waits.
-priv const LIMITS: heme.Limits = heme.Limits { max_steps: 200000, max_bytes: 1048576 }
+priv const LIMITS: goblish.Limits = goblish.Limits { max_steps: 200000, max_bytes: 1048576 }
 
 pub struct Item { code: str, price: i64, count: i64 }
 
-pub struct Rule { name: str, program: heme.Program }
+pub struct Rule { name: str, program: goblish.Program }
 
 /// What rules can call that's written in Blood. It gets what the type says, and can't do more than give an answer.
-pub layer Shop: heme.Natives {
-    fn call(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+pub layer Shop: goblish.Natives {
+    fn call(name: str, args: [goblish.Value]) -> Result<goblish.Value, str> {
         match name {
             "Shop.matches" => .Ok(.Bool(matches(args[0].text() ?? "", args[1].text() ?? "")))
             _ => .Err("there's no `$name`")
@@ -29,9 +29,9 @@ priv fn matches(pattern: str, code: str) -> bool {
 }
 
 /// What all rules share. It's made once.
-pub fn shop(src: str) -> Result<heme.Host, str> {
-    let host = heme.Host.new()
-    for d in host.module("Shop", src) { return .Err(d.render("shop.heme", src)) }
+pub fn shop(src: str) -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
+    for d in host.module("Shop", src) { return .Err(d.render("shop.goblish", src)) }
     try {
         host.native("Shop.matches", "Str -> Str -> Bool")?
         host.expect("discount", "Order -> Int")?
@@ -40,7 +40,7 @@ pub fn shop(src: str) -> Result<heme.Host, str> {
 }
 
 /// A rule that's ready, or what's wrong with it. That's known when it's handed in, not when somebody orders something.
-pub fn compiled(host: heme.Host, name: str, src: str) -> Result<Rule, str> {
+pub fn compiled(host: goblish.Host, name: str, src: str) -> Result<Rule, str> {
     match host.compile(src) {
         .Ok(p) => .Ok(Rule { name: name.clone(), program: p.clone() })
         .Err(problems) => .Err(problems[0].render(name, src))
@@ -54,10 +54,10 @@ pub fn total(items: [Item]) -> i64 {
 }
 
 /// What a rule takes off, or why it takes off nothing.
-pub fn discount(rule: Rule, customer: str, items: [Item]) -> Result<i64, str> needs { heme.Natives } {
-    let list: Vec<heme.Value> = []
+pub fn discount(rule: Rule, customer: str, items: [Item]) -> Result<i64, str> needs { goblish.Natives } {
+    let list: Vec<goblish.Value> = []
     for i in items { list.push(.Record([("code", .Str(i.code.clone())), ("price", .Int(i.price)), ("count", .Int(i.count))])) }
-    let order: heme.Value = .Record([("customer", .Str(customer.clone())), ("items", .List(move list))])
+    let order: goblish.Value = .Record([("customer", .Str(customer.clone())), ("items", .List(move list))])
     let answer = rule.program.call("discount", [move order], LIMITS) catch { e => return .Err(e.fault.message.clone()) }
     let off = answer.int() ?? 0
     // The type says it's a number. What makes sense is for the program to say.
@@ -68,15 +68,15 @@ pub fn discount(rule: Rule, customer: str, items: [Item]) -> Result<i64, str> ne
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } { provide { Shop } { show()? } }
 
 /// Asks every rule about one order.
-priv fn show() -> u8 needs { heme.Natives, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
-    let host = match shop(std.sys.Fs.read_text("examples/rules/shop.heme")?) {
+priv fn show() -> u8 needs { goblish.Natives, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let host = match shop(std.sys.Fs.read_text("examples/rules/shop.goblish")?) {
         .Ok(h) => h.clone()
         .Err(why) => { std.sys.Stdio.eprintln(why); return 1 }
     }
     let items = [Item { code: "shoe-red", price: 8900, count: 2 }, Item { code: "shoe-kids", price: 3900, count: 1 }, Item { code: "hat", price: 1500, count: 1 }]
     std.sys.Stdio.write_out("an order of ${total(items)}\n")?
     for name in ["volume", "shoes", "endless", "greedy", "generous", "broken"] {
-        let said = match compiled(host, name, std.sys.Fs.read_text("examples/rules/$name.heme")?) {
+        let said = match compiled(host, name, std.sys.Fs.read_text("examples/rules/$name.goblish")?) {
             .Ok(rule) => match discount(rule, "Ada", items) { .Ok(off) => "$off off", .Err(why) => "nothing off: $why" }
             .Err(why) => "refused\n$why"
         }

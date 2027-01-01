@@ -1,6 +1,6 @@
 /// The `workspace.blood` that the script `blood` makes for this example.
 Workspace {
-    members: [".", "heme", "loop"]
+    members: [".", "goblish", "loop"]
     toolchain: "0.0.28"
     // What `http` needs for its own dependencies.
     grants: [

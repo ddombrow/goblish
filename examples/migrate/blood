@@ -1,16 +1,16 @@
 #!/bin/sh
 # Runs the project's Blood compiler for this example: `./blood test`, `./blood build`, and so on.
 #
-# The example needs Blood's `bsqlite` package, which is downloaded the first time, so it isn't part of Heme's own workspace.
-# This makes one in `.blood/stage`, as a project of its own would be: the example, with a copy of Heme in `heme`.
+# The example needs Blood's `bsqlite` package, which is downloaded the first time, so it isn't part of Goblish's own workspace.
+# This makes one in `.blood/stage`, as a project of its own would be: the example, with a copy of Goblish in `goblish`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 stage="$here/.blood/stage"
-rm -rf "${stage:?}/src" "${stage:?}/heme" "${stage:?}/migrations"
-mkdir -p "$stage/heme"
-cp -R "$root/heme/src" "$root/heme/package.blood" "$stage/heme/"
-cp -R "$here/src" "$here/package.blood" "$here/heme.api" "$here/migrations" "$stage/"
+rm -rf "${stage:?}/src" "${stage:?}/goblish" "${stage:?}/migrations"
+mkdir -p "$stage/goblish"
+cp -R "$root/lang/src" "$root/lang/package.blood" "$stage/goblish/"
+cp -R "$here/src" "$here/package.blood" "$here/goblish.api" "$here/migrations" "$stage/"
 cp "$here/stage.blood" "$stage/workspace.blood"
 cd "$stage"
 if [ -e "$here/package.lock" ]; then

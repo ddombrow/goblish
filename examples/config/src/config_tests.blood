@@ -1,12 +1,12 @@
 namespace config
 
-priv fn loaded(src: str, machine: str) -> Result<Config, str> needs { heme.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    load(std.sys.Fs.read_text("examples/config/settings.heme")?, File { path: "app.heme", text: src.clone() }, machine, 16)
+priv fn loaded(src: str, machine: str) -> Result<Config, str> needs { goblish.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    load(std.sys.Fs.read_text("examples/config/settings.goblish")?, File { path: "app.goblish", text: src.clone() }, machine, 16)
 }
 
 test "settings depend on where they are" {
-    provide { std.sys.Host, heme.Natives.None } {
-        let src = std.sys.Fs.read_text("examples/config/app.heme")?
+    provide { std.sys.Host, goblish.Natives.None } {
+        let src = std.sys.Fs.read_text("examples/config/app.goblish")?
         let .Ok(live) = loaded(src, "live-3")? else { assert false; return }
         assert (live.port, live.workers, live.level.clone(), live.routes.len()) == (8080, 32, "warning", 4)
         assert live.routes[0] == Route { path: "/reports", target: "http://reports.internal", seconds: 300 }
@@ -17,14 +17,14 @@ test "settings depend on where they are" {
 }
 
 test "mistakes in settings are found, with where they are" {
-    provide { std.sys.Host, heme.Natives.None } {
+    provide { std.sys.Host, goblish.Natives.None } {
         for (src, why) in [
-            ("let config _ = { Settings.default with port = \"80\" }", "app.heme:1:47: "),
-            ("let config _ = { Settings.default with prot = 80 }", "app.heme:1:"),
-            ("let port = 80", "app.heme:1:1: this has to define `config`, a `Machine -> Config`"),
-            ("let config _ = { Settings.default with port = 0, workers = 0 }", "app.heme: 0 isn't a port\nthere has to be a worker"),
-            ("let config m = { Settings.default with port = 80 / (m.cores - 16) }", "app.heme: this divides by zero"),
-            ("let rec f x = f x\nlet config m = f m", "app.heme: this took too long")
+            ("let config _ = { Settings.default with port = \"80\" }", "app.goblish:1:47: "),
+            ("let config _ = { Settings.default with prot = 80 }", "app.goblish:1:"),
+            ("let port = 80", "app.goblish:1:1: this has to define `config`, a `Machine -> Config`"),
+            ("let config _ = { Settings.default with port = 0, workers = 0 }", "app.goblish: 0 isn't a port\nthere has to be a worker"),
+            ("let config m = { Settings.default with port = 80 / (m.cores - 16) }", "app.goblish: this divides by zero"),
+            ("let rec f x = f x\nlet config m = f m", "app.goblish: this took too long")
         ] {
             let .Err(said) = loaded(src, "laptop")? else { assert src == ""; return }
             assert said.starts_with(why) || said == why
@@ -32,9 +32,9 @@ test "mistakes in settings are found, with where they are" {
     }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
-        let .Ok(host) = new_host(std.sys.Fs.read_text("examples/config/settings.heme")?) else { assert false; return }
-        assert std.sys.Fs.read_text("examples/config/heme.api")? == host.outline()
+        let .Ok(host) = new_host(std.sys.Fs.read_text("examples/config/settings.goblish")?) else { assert false; return }
+        assert std.sys.Fs.read_text("examples/config/goblish.api")? == host.outline()
     }
 }

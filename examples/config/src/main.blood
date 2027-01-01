@@ -1,10 +1,10 @@
-/// Settings of a program, written in Heme: with names, conditions and lists instead of the same thing five times, and
+/// Settings of a program, written in Goblish: with names, conditions and lists instead of the same thing five times, and
 /// checked before the program starts. A file with a mistake gets an error with a line and a column.
 ///
 ///     ./blood run config.main                             for this computer, called `laptop`
 ///     ./blood run config.main -- FILE live-3 16           for another one with 16 cores
 ///
-/// `settings.heme` has the types. What a file has to define is said with `Host.expect`.
+/// `settings.goblish` has the types. What a file has to define is said with `Host.expect`.
 namespace config
 
 /// The settings as the program uses them.
@@ -16,10 +16,10 @@ pub struct Route { path: str, target: str, seconds: i64 }
 
 pub struct File { path: str, text: str }
 
-/// A host for configurations. `settings` is what `settings.heme` has.
-pub fn new_host(settings: str) -> Result<heme.Host, str> {
-    let host = heme.Host.new()
-    for d in host.module("Settings", settings) { return .Err(d.render("settings.heme", settings)) }
+/// A host for configurations. `settings` is what `settings.goblish` has.
+pub fn new_host(settings: str) -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
+    for d in host.module("Settings", settings) { return .Err(d.render("settings.goblish", settings)) }
     host.expect("config", "Machine -> Config") catch { d => return .Err(d.message.clone()) }
     // This is what's called: the script's function, and then what the types don't check.
     let driver = "let load machine =\n    let config = Script.config machine\n    match Settings.problems config with\n    | [] -> Ok config\n    | wrong -> Error (Str.join \"\\n\" wrong)"
@@ -28,8 +28,8 @@ pub fn new_host(settings: str) -> Result<heme.Host, str> {
     .Ok(move host)
 }
 
-/// The settings in `file` for a machine, or everything that's wrong with them. `settings` is what `settings.heme` has.
-pub fn load(settings: str, file: File, machine: str, cores: i64) -> Result<Config, str> needs { heme.Natives } {
+/// The settings in `file` for a machine, or everything that's wrong with them. `settings` is what `settings.goblish` has.
+pub fn load(settings: str, file: File, machine: str, cores: i64) -> Result<Config, str> needs { goblish.Natives } {
     let host = match new_host(settings) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     let program = match host.compile(file.text) {
         .Ok(p) => p.clone()
@@ -39,8 +39,8 @@ pub fn load(settings: str, file: File, machine: str, cores: i64) -> Result<Confi
             return .Err(move all)
         }
     }
-    let given: heme.Value = .Record([("name", .Str(machine.clone())), ("cores", .Int(cores))])
-    let answer = program.call("load", [move given], heme.Limits {}) catch { e => return .Err("${file.path}: ${e.fault.message}") }
+    let given: goblish.Value = .Record([("name", .Str(machine.clone())), ("cores", .Int(cores))])
+    let answer = program.call("load", [move given], goblish.Limits {}) catch { e => return .Err("${file.path}: ${e.fault.message}") }
     let .Case { name, held } = answer else { return .Err("this isn't a result") }
     if name == "Error" { return .Err("${file.path}: ${held[0].text() ?? ""}") }
     .Ok(config_of(held[0]))
@@ -48,10 +48,10 @@ pub fn load(settings: str, file: File, machine: str, cores: i64) -> Result<Confi
 
 // The types were checked, so what's read here is there. Something else instead would be a mistake in this file.
 
-priv fn number(v: heme.Value, name: str) -> i64 { if v.field(name) is .Some(f) { f.int() ?? 0 } else { 0 } }
-priv fn text(v: heme.Value, name: str) -> str { if v.field(name) is .Some(f) { f.text() ?? "" } else { "" } }
+priv fn number(v: goblish.Value, name: str) -> i64 { if v.field(name) is .Some(f) { f.int() ?? 0 } else { 0 } }
+priv fn text(v: goblish.Value, name: str) -> str { if v.field(name) is .Some(f) { f.text() ?? "" } else { "" } }
 
-priv fn config_of(v: heme.Value) -> Config {
+priv fn config_of(v: goblish.Value) -> Config {
     let routes: Vec<Route> = []
     if v.field("routes") is .Some(.List(list)) {
         for r in list { routes.push(Route { path: text(r, "path"), target: text(r, "target"), seconds: number(r, "seconds") }) }
@@ -60,12 +60,12 @@ priv fn config_of(v: heme.Value) -> Config {
     Config { port: number(v, "port"), workers: number(v, "workers"), level: move level, routes: move routes }
 }
 
-pub fn main() -> u8 needs { heme.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+pub fn main() -> u8 needs { goblish.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
-    let path = if args.len() > 0 { args[0].clone() } else { "examples/config/app.heme" }
+    let path = if args.len() > 0 { args[0].clone() } else { "examples/config/app.goblish" }
     let machine = if args.len() > 1 { args[1].clone() } else { "laptop" }
     let cores = if args.len() > 2 { std.num.parse_i64(args[2]) ?? 4 } else { 4 }
-    match load(std.sys.Fs.read_text("examples/config/settings.heme")?, File { path: path.clone(), text: std.sys.Fs.read_text(path)? }, machine, cores) {
+    match load(std.sys.Fs.read_text("examples/config/settings.goblish")?, File { path: path.clone(), text: std.sys.Fs.read_text(path)? }, machine, cores) {
         .Ok(c) => {
             std.sys.Stdio.write_out("port ${c.port}, ${c.workers} workers, level ${c.level}\n")?
             for r in c.routes { std.sys.Stdio.write_out("${r.path} -> ${r.target}, at most ${r.seconds} s\n")? }

@@ -5,9 +5,9 @@ priv fn file(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std
 priv struct Wrong { why: str }
 
 /// A panel of the script `src`.
-priv fn made(src: str, args: [str]) -> Panel needs { std.sys.Fs, heme.Natives } fails { Wrong, std.sys.IoError, std.Malformed } {
-    let host = match new_host(file("ui.heme")?) { .Ok(h) => h.clone(), .Err(why) => fail Wrong { why: why.clone() } }
-    match Panel.open(host, "a.heme", src, args) { .Ok(p) => move p, .Err(why) => fail Wrong { why: why.clone() } }
+priv fn made(src: str, args: [str]) -> Panel needs { std.sys.Fs, goblish.Natives } fails { Wrong, std.sys.IoError, std.Malformed } {
+    let host = match new_host(file("ui.goblish")?) { .Ok(h) => h.clone(), .Err(why) => fail Wrong { why: why.clone() } }
+    match Panel.open(host, "a.goblish", src, args) { .Ok(p) => move p, .Err(why) => fail Wrong { why: why.clone() } }
 }
 
 /// What's on the screen, without the blanks at the ends of rows and the cursor.
@@ -48,8 +48,8 @@ priv const RESULT: str = """
 """
 
 test "the test runner, from its start to its end" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
-        let p = made(file("tests.heme")?, [])?
+    provide { std.sys.SystemFs, goblish.Natives.None } {
+        let p = made(file("tests.goblish")?, [])?
         assert p.title == "Tests" && p.take_asks() == [Ask { id: 0, program: "blood", args: ["test", "--json"] }]
         assert seen(p, 40, 6) == "running...\n\n\n\nj k move   r run again   q quit\n Tests"
         // Keys work while it runs, and it isn't started twice.
@@ -71,7 +71,7 @@ test "the test runner, from its start to its end" {
         p.key("q")
         assert !p.is_open && p.take_asks().len() == 0
         for (out, want) in [("", "couldn't be run"), ("{}", "there are no tests"), ("{\"choices\": []}", "all 0 passed"), ("[1, {\"choices\": 1}]", "there are no tests")] {
-            let q = made(file("tests.heme")?, ["./run", "all"])?
+            let q = made(file("tests.goblish")?, ["./run", "all"])?
             assert q.take_asks() == [Ask { id: 0, program: "./run", args: ["all"] }]
             q.finish(0, .Ok(Output { code: 0, out: out.clone(), err: "" }))
             assert q.trouble == "" && seen(q, 80, 8).contains(want)
@@ -80,8 +80,8 @@ test "the test runner, from its start to its end" {
 }
 
 test "the history of files, as you type" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
-        let p = made(file("history.heme")?, [])?
+    provide { std.sys.SystemFs, goblish.Natives.None } {
+        let p = made(file("history.goblish")?, [])?
         assert p.take_asks()[0].args == ["ls-files"]
         p.finish(0, .Ok(Output { code: 0, out: "README.md\nsrc/été.blood\nsrc/main.blood\n", err: "" }))
         assert p.take_asks()[0].args.contains("README.md")
@@ -120,7 +120,7 @@ let plugin (args: List<Str>) = Ui.panel { title = "Counter", start = (0, []), vi
 """
 
 test "a script that fails loses only that event" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let p = made(COUNTER, [])?
         p.key("a")
         for (key, want) in [("x", "no x"), ("l", "too long"), ("m", "memory")] {
@@ -146,7 +146,7 @@ test "a script that fails loses only that event" {
         assert q.trouble == "" && q.view == .Text(plain(["6"]))
         q.key("c")
         assert !q.is_open
-        for (src, want) in [("let plugin = 1", "plugin"), ("let x = 1", "plugin"), ("let plugin (args: List<Str>) : Panel = failwith \"not today\"", "not today"), ("let let", "a.heme")] {
+        for (src, want) in [("let plugin = 1", "plugin"), ("let x = 1", "plugin"), ("let plugin (args: List<Str>) : Panel = failwith \"not today\"", "not today"), ("let let", "a.goblish")] {
             let why = try { made(src, [])?; "" } catch { Wrong { why } => why, std.sys.IoError { path, .. } => path, std.Malformed { .. } => "not text" }
             assert why.contains(want)
         }
@@ -175,9 +175,9 @@ test "drawing" {
     } }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
-        let .Ok(host) = new_host(std.sys.Fs.read_text("ui.heme")?) else { assert false; return }
-        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+        let .Ok(host) = new_host(std.sys.Fs.read_text("ui.goblish")?) else { assert false; return }
+        assert std.sys.Fs.read_text("goblish.api")? == host.outline()
     }
 }

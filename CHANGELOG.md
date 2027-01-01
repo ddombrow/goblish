@@ -5,10 +5,19 @@ under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
 ## Unreleased
 
+Heme is now called Goblish, as there's another language called Heme, with the same file ending and command. Scripts mean the same as
+before. What's below about 0.4.1 and earlier has the old name.
+
+To change:
+- In `package.blood`, the packages are `goblish`, `goblish_tasks` and `goblish_loop`, from `https://github.com/ddombrow/goblish.git`, and the
+  path of the first is `lang`.
+- In programs, `heme.` is `goblish.`, `heme_tasks.` is `goblish_tasks.`, and `heme_loop.` is `goblish_loop.`.
+- Scripts end in `.goblish`, and the command is `goblish`.
+
 Added:
-- `heme check` works for scripts that use what a program gives them, if there's a `heme.api` next to them or in a folder above.
+- `goblish check` works for scripts that use what a program gives them, if there's a `goblish.api` next to them or in a folder above.
   A program writes that file with `Host.outline`, and `Host.from_outline` reads one.
-- `heme.Folder` answers what editors ask about scripts, also unfinished ones: what a name is, where it's defined and used, what can
+- `goblish.Folder` answers what editors ask about scripts, also unfinished ones: what a name is, where it's defined and used, what can
   come next, what a function takes, and what has to change for a new name.
 
 ## 0.4.1

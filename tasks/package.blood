@@ -1,9 +1,9 @@
-/// Runs what waits in Heme with Blood's tasks.
+/// Runs what waits in Goblish with Blood's tasks.
 Package {
-    name: "heme_tasks"
+    name: "goblish_tasks"
     version: "0.4.1"
     src: "src"
     caps: [.Clock, .Scheduler]
-    deps: [Dep { name: "heme" }]
+    deps: [Dep { name: "goblish" }]
     test_caps: [.Scheduler, .Stdio, .Clock]
 }

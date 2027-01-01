@@ -22,15 +22,15 @@ let game seed = Play.game { title = "Small", size = (30, 0), start = (seed, 0), 
 
 struct Bad { why: str }
 
-fn small(src: str) -> Game needs { std.sys.Fs, heme.Natives } fails { Bad, std.sys.IoError, std.Malformed } {
-    let host = match new_host(std.sys.Fs.read_text("play.heme")?) { .Ok(h) => h.clone(), .Err(why) => fail Bad { why: why.clone() } }
-    match Game.open(host, "small.heme", src, 100) { .Ok(g) => move g, .Err(why) => fail Bad { why: why.clone() } }
+fn small(src: str) -> Game needs { std.sys.Fs, goblish.Natives } fails { Bad, std.sys.IoError, std.Malformed } {
+    let host = match new_host(std.sys.Fs.read_text("play.goblish")?) { .Ok(h) => h.clone(), .Err(why) => fail Bad { why: why.clone() } }
+    match Game.open(host, "small.goblish", src, 100) { .Ok(g) => move g, .Err(why) => fail Bad { why: why.clone() } }
 }
 
 priv fn at(x: f64) -> Vec<Shape> { [.Rect { x, y: 0.0, w: 5.0, h: 6.0, color: Color { r: 255, g: 0, b: 7 } }] }
 
 test "time and keys" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let g = small(SMALL)?
         assert g.title == "Small" && g.w == 30.0 && g.h == 1.0 && g.shapes == at(100.0)
         g.update(16)
@@ -47,7 +47,7 @@ test "time and keys" {
 }
 
 test "a script that fails loses only that event" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
+    provide { std.sys.SystemFs, goblish.Natives.None } {
         let g = small(SMALL)?
         for (key, want) in [("f", "no f"), ("l", "too long"), ("m", "memory")] {
             g.key(key, false)
@@ -76,23 +76,23 @@ test "a script that fails loses only that event" {
 }
 
 test "a script that can't be started" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
-        let host = match new_host(std.sys.Fs.read_text("play.heme")?) { .Ok(h) => h.clone(), .Err(why) => fail Bad { why: why.clone() } }
+    provide { std.sys.SystemFs, goblish.Natives.None } {
+        let host = match new_host(std.sys.Fs.read_text("play.goblish")?) { .Ok(h) => h.clone(), .Err(why) => fail Bad { why: why.clone() } }
         for (src, want) in [
             ("let x = 1", "game")
             ("let game seed = seed + 1", "Game")
             ("let game (seed: Int) = (failwith \"not now\" : Play.Game)", "not now")
             ("let rec f n = f (n + 1)\nlet game (seed: Int) = (f 0 : Play.Game)", "too long")
         ] {
-            let why = match Game.open(host, "a.heme", src, 1) { .Ok(_) => "started", .Err(why) => why.clone() }
-            if !why.contains(want) || !why.starts_with("a.heme") { assert why == want }
+            let why = match Game.open(host, "a.goblish", src, 1) { .Ok(_) => "started", .Err(why) => why.clone() }
+            if !why.contains(want) || !why.starts_with("a.goblish") { assert why == want }
         }
     }
 }
 
 test "blocks, from the first picture to the end" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
-        let g = small(std.sys.Fs.read_text("blocks.heme")?)?
+    provide { std.sys.SystemFs, goblish.Natives.None } {
+        let g = small(std.sys.Fs.read_text("blocks.goblish")?)?
         assert g.title == "Blocks" && g.w == 400.0 && g.h == 520.0
         let first = g.shapes.len()
         for i in 0..40u64 {
@@ -109,8 +109,8 @@ test "blocks, from the first picture to the end" {
 }
 
 test "many squares stay in the picture" {
-    provide { std.sys.SystemFs, heme.Natives.None } {
-        let g = small(std.sys.Fs.read_text("many.heme")?)?
+    provide { std.sys.SystemFs, goblish.Natives.None } {
+        let g = small(std.sys.Fs.read_text("many.goblish")?)?
         for (key, want, moves) in [("up", 252u64, true), ("up", 502, true), ("down", 252, true), ("space", 252, false), ("space", 252, true)] {
             g.key(key, false)
             for _i in 0..50u64 { g.update(100) }
@@ -122,9 +122,9 @@ test "many squares stay in the picture" {
     }
 }
 
-test "heme.api says what scripts can use here" {
+test "goblish.api says what scripts can use here" {
     provide { std.sys.Host } {
-        let .Ok(host) = new_host(std.sys.Fs.read_text("play.heme")?) else { assert false; return }
-        assert std.sys.Fs.read_text("heme.api")? == host.outline()
+        let .Ok(host) = new_host(std.sys.Fs.read_text("play.goblish")?) else { assert false; return }
+        assert std.sys.Fs.read_text("goblish.api")? == host.outline()
     }
 }

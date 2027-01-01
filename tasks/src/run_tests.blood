@@ -1,4 +1,4 @@
-namespace heme_tasks
+namespace goblish_tasks
 
 /// How many are going on, the most there have been, and how many were done and stopped.
 @derive(Copy, Eq, Show)
@@ -6,7 +6,7 @@ priv struct Counts { now: u64 = 0, most: u64 = 0, done: u64 = 0, stopped: u64 = 
 
 /// `Net.wait n` takes `n` milliseconds and gives `n`. It can't be done for less than none.
 priv layer Slow(counts: std.sync.Shared<std.sync.Mutex<Counts>>): Effects needs { std.tasks.Tasks } {
-    fn perform(name: str, args: [heme.Value]) -> Result<heme.Value, str> {
+    fn perform(name: str, args: [goblish.Value]) -> Result<goblish.Value, str> {
         let ms = if args[0] is .Int(n) { n } else { return .Err("`$name` needs a number") }
         if ms < 0 { return .Err("no net") }
         std.sync.Shared.with_mutex(counts, { mut c =>
@@ -22,24 +22,24 @@ priv layer Slow(counts: std.sync.Shared<std.sync.Mutex<Counts>>): Effects needs 
     }
 }
 
-priv fn started(src: str) -> heme.Instance fails { heme.syntax.Diagnostic, heme.RunError } {
-    let host = heme.Host.new()
+priv fn started(src: str) -> goblish.Instance fails { goblish.syntax.Diagnostic, goblish.RunError } {
+    let host = goblish.Host.new()
     host.effect("Net.wait", "Int => Int")?
     host.tasks()
     let p = match host.compile(src) { .Ok(p) => p.clone(), .Err(list) => fail list[0].clone() }
-    p.start(heme.Limits {})?
+    p.start(goblish.Limits {})?
 }
 
 /// What `x ()` gives, how long that took, and what `counts` has after it.
-priv fn timed(counts: std.sync.Shared<std.sync.Mutex<Counts>>, src: str, max_at_once: u64) -> (str, u64, Counts) needs { Effects, heme.Natives, std.sys.Clock, std.tasks.Tasks } {
+priv fn timed(counts: std.sync.Shared<std.sync.Mutex<Counts>>, src: str, max_at_once: u64) -> (str, u64, Counts) needs { Effects, goblish.Natives, std.sys.Clock, std.tasks.Tasks } {
     std.sync.Shared.with_mutex(counts, { mut c => c = Counts {} })
-    let one = started(src) catch { heme.syntax.Diagnostic { message, .. } => return (message.clone(), 0, Counts {}), heme.RunError { fault, .. } => return (fault.message.clone(), 0, Counts {}) }
+    let one = started(src) catch { goblish.syntax.Diagnostic { message, .. } => return (message.clone(), 0, Counts {}), goblish.RunError { fault, .. } => return (fault.message.clone(), 0, Counts {}) }
     let from = std.sys.Clock.now()
     let said = try {
         let v = run(mut one, "x", [.Unit], max_at_once)?.value
         if v is .Int(n) { "$n" } else if v is .Str(s) { s.clone() } else { "?" }
     } catch {
-        heme.RunError { fault, .. } => "! ${fault.message}"
+        goblish.RunError { fault, .. } => "! ${fault.message}"
         std.tasks.Cancelled {} => "cancelled"
     }
     let ms = (std.sys.Clock.now() - from) / 1000000
@@ -52,7 +52,7 @@ priv fn is_about(ms: u64, want: u64) -> bool { ms >= want && ms < want + 2000 }
 
 @timeout(ms: 6000)
 test "what waits together takes as long as the longest" {
-    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { goblish.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         provide { Slow(counts) } {
             let (sum, ms, c) = timed(counts, "let x () = List.sum (Task.map 8 Net.wait (List.repeat 8 100))", 8)
@@ -72,7 +72,7 @@ test "what waits together takes as long as the longest" {
 
 @timeout(ms: 6000)
 test "what nobody waits for is stopped" {
-    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { goblish.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         provide { Slow(counts) } {
             let (said, ms, c) = timed(counts, "let x () = Task.race [fun () -> Net.wait 9000, fun () -> Net.wait 50, fun () -> Net.wait 8000]", 8)
@@ -98,16 +98,16 @@ test "what nobody waits for is stopped" {
 }
 
 /// Runs something that takes long, in a scope that somebody else ends.
-priv fn long(mut one: heme.Instance) -> str needs { Effects, heme.Natives, std.sys.Clock, std.tasks.Tasks } {
+priv fn long(mut one: goblish.Instance) -> str needs { Effects, goblish.Natives, std.sys.Clock, std.tasks.Tasks } {
     try { run_keep(mut one, "s", "x", [.Unit], 4)?; "done" } catch {
-        heme.RunError { fault, .. } => fault.message.clone()
+        goblish.RunError { fault, .. } => fault.message.clone()
         std.tasks.Cancelled {} => "cancelled"
     }
 }
 
 /// The same with an instance of its own, and what's in it afterwards.
-priv fn long_one() -> str needs { Effects, heme.Natives, std.sys.Clock, std.tasks.Tasks } {
-    let one = started("let x () = Task.all [fun () -> Net.wait 9000, fun () -> Net.wait 9001]\nlet y () = [1]") catch { heme.syntax.Diagnostic { message, .. } => return message.clone(), heme.RunError { fault, .. } => return fault.message.clone() }
+priv fn long_one() -> str needs { Effects, goblish.Natives, std.sys.Clock, std.tasks.Tasks } {
+    let one = started("let x () = Task.all [fun () -> Net.wait 9000, fun () -> Net.wait 9001]\nlet y () = [1]") catch { goblish.syntax.Diagnostic { message, .. } => return message.clone(), goblish.RunError { fault, .. } => return fault.message.clone() }
     one.keep("s", "y", [.Unit]) catch { e => return e.fault.message.clone() }
     let said = long(mut one)
     "$said ${one.is_waiting()} ${one.has("s")}"
@@ -119,7 +119,7 @@ priv fn soon() -> str needs { std.tasks.Tasks } {
 
 @timeout(ms: 6000)
 test "a call ends with the scope it's in" {
-    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { goblish.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         let heard = std.sync.Channel.unbounded<str>()
         let from = std.sys.Clock.now()
@@ -146,7 +146,7 @@ test "a call ends with the scope it's in" {
 
 @timeout(ms: 6000)
 test "every answer gets where it belongs" (seed: u64) {
-    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { goblish.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         provide { Slow(counts) } {
             // Short waits that end in any order, with some given up, over and over. Which is first is up to the computer.
@@ -160,7 +160,7 @@ test "every answer gets where it belongs" (seed: u64) {
 
 @timeout(ms: 6000)
 test "what was stopped gives its place to the next" {
-    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { goblish.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         provide { Slow(counts) } {
             let (said, ms, c) = timed(counts, "let x () = (Task.timeout 50 (fun () -> Net.wait 9000) |> Option.default 7) + Net.wait 5", 1)
@@ -176,14 +176,14 @@ test "what was stopped gives its place to the next" {
 }
 
 /// A call that only sleeps, which nothing else could wake.
-priv fn sleeper() -> str needs { Effects, heme.Natives, std.sys.Clock, std.tasks.Tasks } {
-    let one = started("let x () = Task.sleep 5000") catch { heme.syntax.Diagnostic { message, .. } => return message.clone(), heme.RunError { fault, .. } => return fault.message.clone() }
+priv fn sleeper() -> str needs { Effects, goblish.Natives, std.sys.Clock, std.tasks.Tasks } {
+    let one = started("let x () = Task.sleep 5000") catch { goblish.syntax.Diagnostic { message, .. } => return message.clone(), goblish.RunError { fault, .. } => return fault.message.clone() }
     long(mut one)
 }
 
 @timeout(ms: 9000)
 test "a call that sleeps ends with the scope it's in" {
-    provide { heme.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { goblish.Natives.None, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         let from = std.sys.Clock.now()
         let first = provide { Slow(counts) } {
@@ -201,7 +201,7 @@ test "a call that sleeps ends with the scope it's in" {
 // Only Blood's VM can simulate time, and `--release` doesn't use it.
 @tag("vm")
 test "simulated time takes no time" {
-    provide { heme.Natives.None, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+    provide { goblish.Natives.None, std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
         let counts = std.sync.Shared.new_mutex<Counts>(Counts {})
         provide { Slow(counts) } {
             let (said, ms, c) = timed(counts, "let x () =\n    let _ = Task.sleep 60000\n    Task.timeout 5000 (fun () -> Net.wait 90000) |> Option.default 7", 4)

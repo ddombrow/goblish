@@ -5,11 +5,11 @@
 ///     ./blood run game.main -- 100     as many as it says
 ///
 /// What a script wants to remember, it gives back, and gets again the next time. In between that stays inside of the script's
-/// `heme.Instance`, so it costs nothing to have much of it.
+/// `goblish.Instance`, so it costs nothing to have much of it.
 namespace game
 
 /// The steps are for one creature in one step, and the memory for all that it remembers and needs.
-priv const LIMITS: heme.Limits = heme.Limits { max_steps: 50000, max_bytes: 1048576 }
+priv const LIMITS: goblish.Limits = goblish.Limits { max_steps: 50000, max_bytes: 1048576 }
 
 /// What's called, in terms that are easy to work with here.
 priv const DRIVER: str = """
@@ -34,7 +34,7 @@ pub struct Point { x: i64, y: i64 }
 pub struct Creature {
     name: str
     /// Its script, which keeps its `memory`. Only the script knows what's in that.
-    mind: heme.Instance
+    mind: goblish.Instance
     at: Point
     energy: i64 = 20
     /// Why its last turn was lost, or nothing.
@@ -43,9 +43,9 @@ pub struct Creature {
 
 pub struct Game { size: Point, creatures: Vec<Creature>, food: Vec<Point>, seed: u64 = 7 }
 
-pub fn new_host(world: str) -> Result<heme.Host, str> {
-    let host = heme.Host.new()
-    for d in host.module("World", world) { return .Err(d.render("world.heme", world)) }
+pub fn new_host(world: str) -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
+    for d in host.module("World", world) { return .Err(d.render("world.goblish", world)) }
     try {
         host.expect("start", "Map<Str, Int>")?
         host.expect("tick", "Sees -> Turn")?
@@ -55,7 +55,7 @@ pub fn new_host(world: str) -> Result<heme.Host, str> {
 }
 
 /// Adds a creature that `script` decides for, or says what's wrong with that.
-pub fn Game.add(mut g: Game, host: heme.Host, name: str, script: str, at: Point) -> Result<(), str> needs { heme.Natives } {
+pub fn Game.add(mut g: Game, host: goblish.Host, name: str, script: str, at: Point) -> Result<(), str> needs { goblish.Natives } {
     let program = match host.compile(script) {
         .Ok(p) => p.clone()
         .Err(problems) => return .Err(problems[0].render(name, script))
@@ -68,23 +68,23 @@ pub fn Game.add(mut g: Game, host: heme.Host, name: str, script: str, at: Point)
     .Ok(())
 }
 
-priv fn value_of(p: Point) -> heme.Value { .Record([("x", .Int(p.x)), ("y", .Int(p.y))]) }
+priv fn value_of(p: Point) -> goblish.Value { .Record([("x", .Int(p.x)), ("y", .Int(p.y))]) }
 
 /// Asks a script what to do, and gives which way it goes. If it fails, it remembers what it did before.
-priv fn heme.Instance.turn(mut mind: heme.Instance, sees: heme.Value) -> heme.Value needs { heme.Natives } fails { heme.RunError } {
+priv fn goblish.Instance.turn(mut mind: goblish.Instance, sees: goblish.Value) -> goblish.Value needs { goblish.Natives } fails { goblish.RunError } {
     mind.keep("turn", "tick", [sees.clone()])?
     mind.keep("memory", "memory", [.Kept("turn")])?
     mind.call("way", [.Kept("turn")])?
 }
 
 /// One step for everything.
-pub fn Game.step(mut g: Game) needs { heme.Natives } {
+pub fn Game.step(mut g: Game) needs { goblish.Natives } {
     for i in 0..g.creatures.len() {
         if g.creatures[i].energy <= 0 { continue }
-        let food: Vec<heme.Value> = []
+        let food: Vec<goblish.Value> = []
         food.reserve(g.food.len())
         for f in g.food { food.push(value_of(f)) }
-        let sees: heme.Value = .Record([
+        let sees: goblish.Value = .Record([
             ("size", value_of(g.size)), ("at", value_of(g.creatures[i].at)), ("energy", .Int(g.creatures[i].energy)),
             ("food", .List(move food)), ("memory", .Kept("memory"))
         ])
@@ -137,17 +137,17 @@ pub fn Game.draw(g: Game) -> str {
 }
 
 /// The game with the scripts of this example.
-pub fn new_game() -> Result<Game, str> needs { heme.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let host = match new_host(std.sys.Fs.read_text("examples/game/world.heme")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
+pub fn new_game() -> Result<Game, str> needs { goblish.Natives, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let host = match new_host(std.sys.Fs.read_text("examples/game/world.goblish")?) { .Ok(h) => h.clone(), .Err(why) => return .Err(why.clone()) }
     let g = Game { size: Point { x: 24, y: 8 }, creatures: [], food: [] }
     g.grow(6)
     for (name, x, y) in [("hungry", 2i64, 2i64), ("guard", 5, 4), ("thinker", 12, 6)] {
-        if g.add(host, name, std.sys.Fs.read_text("examples/game/$name.heme")?, Point { x, y }) is .Err(why) { return .Err(why.clone()) }
+        if g.add(host, name, std.sys.Fs.read_text("examples/game/$name.goblish")?, Point { x, y }) is .Err(why) { return .Err(why.clone()) }
     }
     .Ok(move g)
 }
 
-pub fn main() -> u8 needs { heme.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+pub fn main() -> u8 needs { goblish.Natives, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     let steps = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 20 } else { 20 }
     let g = match new_game()? { .Ok(g) => g.clone(), .Err(why) => { std.sys.Stdio.eprintln(why); return 1 } }

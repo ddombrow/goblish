@@ -3,9 +3,9 @@
 namespace panel
 
 /// The steps are for one event, and the memory for all that a panel has and needs.
-priv const LIMITS: heme.Limits = heme.Limits { max_steps: 50000000, max_bytes: 134217728 }
+priv const LIMITS: goblish.Limits = goblish.Limits { max_steps: 50000000, max_bytes: 134217728 }
 
-/// What's called. A script's `Panel` has functions in it, so only Heme can use one.
+/// What's called. A script's `Panel` has functions in it, so only Goblish can use one.
 priv const DRIVER: str = """
 let start args = Script.plugin args
 
@@ -23,7 +23,7 @@ pub enum Tone { Plain, Good, Bad, Dim, Strong }
 @derive(Eq, Show)
 pub struct Line { text: str, tone: Tone }
 
-/// The same as in `ui.heme`.
+/// The same as in `ui.goblish`.
 @derive(Eq, Show)
 pub enum View { Text(Vec<Line>), Pick(Vec<Line>, u64), Input(str, str), Row(Vec<View>), Column(Vec<View>) }
 
@@ -36,7 +36,7 @@ pub struct Output { code: i64, out: str, err: str }
 
 pub struct Panel {
     /// The script, which keeps its panel as `panel`. Only the script knows what's in that.
-    one: heme.Instance
+    one: goblish.Instance
     title: str = ""
     is_open: bool = true
     view: View = .Column([])
@@ -46,38 +46,38 @@ pub struct Panel {
     trouble: str = ""
 }
 
-pub fn new_host(ui: str) -> Result<heme.Host, str> {
-    let host = heme.Host.new()
-    for d in host.module("Ui", ui) { return .Err(d.render("ui.heme", ui)) }
+pub fn new_host(ui: str) -> Result<goblish.Host, str> {
+    let host = goblish.Host.new()
+    for d in host.module("Ui", ui) { return .Err(d.render("ui.goblish", ui)) }
     host.expect("plugin", "List<Str> -> Panel") catch { d => return .Err(d.message.clone()) }
     for d in host.driver(DRIVER) { return .Err(d.render("driver", DRIVER)) }
     .Ok(move host)
 }
 
 /// Starts the script `src`, or says what's wrong with it.
-pub fn Panel.open(host: heme.Host, name: str, src: str, args: [str]) -> Result<Panel, str> needs { heme.Natives } {
+pub fn Panel.open(host: goblish.Host, name: str, src: str, args: [str]) -> Result<Panel, str> needs { goblish.Natives } {
     let program = match host.compile(src) {
         .Ok(p) => p.clone()
         .Err(problems) => return .Err(problems[0].render(name, src))
     }
-    let given: Vec<heme.Value> = []
+    let given: Vec<goblish.Value> = []
     for a in args { given.push(.Str(a.clone())) }
     try {
         let p = Panel { one: program.start(LIMITS)? }
         p.step("start", [.List(move given)])
         if p.trouble != "" { return .Err("$name: ${p.trouble}") }
         .Ok(move p)
-    } catch { heme.RunError { fault, .. } => .Err("$name: ${fault.message}") }
+    } catch { goblish.RunError { fault, .. } => .Err("$name: ${fault.message}") }
 }
 
 /// If what happens makes the script fail, it's as if it hadn't happened.
-pub fn Panel.key(mut p: Panel, name: str) needs { heme.Natives } { p.step("key", [.Kept("panel"), .Str(name.clone())]) }
+pub fn Panel.key(mut p: Panel, name: str) needs { goblish.Natives } { p.step("key", [.Kept("panel"), .Str(name.clone())]) }
 
-pub fn Panel.paste(mut p: Panel, text: str) needs { heme.Natives } { p.step("paste", [.Kept("panel"), .Str(text.clone())]) }
+pub fn Panel.paste(mut p: Panel, text: str) needs { goblish.Natives } { p.step("paste", [.Kept("panel"), .Str(text.clone())]) }
 
 /// Tells it what the program `id` gave, or why it wasn't run.
-pub fn Panel.finish(mut p: Panel, id: i64, given: Result<Output, str>) needs { heme.Natives } {
-    let output: heme.Value = match given {
+pub fn Panel.finish(mut p: Panel, id: i64, given: Result<Output, str>) needs { goblish.Natives } {
+    let output: goblish.Value = match given {
         .Ok(o) => .Case { name: "Ok", held: [.Record([("code", .Int(o.code)), ("out", .Str(o.out.clone())), ("err", .Str(o.err.clone()))])] }
         .Err(why) => .Case { name: "Error", held: [.Str(why.clone())] }
     }
@@ -87,7 +87,7 @@ pub fn Panel.finish(mut p: Panel, id: i64, given: Result<Output, str>) needs { h
 /// Takes what it wants run.
 pub fn Panel.take_asks(mut p: Panel) -> Vec<Ask> { std.mem.replace(mut p.asks, []) }
 
-priv fn Panel.step(mut p: Panel, name: str, args: [heme.Value]) needs { heme.Natives } {
+priv fn Panel.step(mut p: Panel, name: str, args: [goblish.Value]) needs { goblish.Natives } {
     p.trouble = ""
     try {
         p.one.keep("panel", name, args)?
@@ -98,7 +98,7 @@ priv fn Panel.step(mut p: Panel, name: str, args: [heme.Value]) needs { heme.Nat
             for a in items(about[2]) { p.asks.push(ask_of(a)) }
         }
         p.view = view_of(p.one.call("view", [.Kept("panel")])?, 0)
-    } catch { heme.RunError { fault, span, .. } => {
+    } catch { goblish.RunError { fault, span, .. } => {
         p.trouble = if span is .Some(s) { "line ${s.line}: ${fault.message}" } else { fault.message.clone() }
     } }
 }
@@ -106,7 +106,7 @@ priv fn Panel.step(mut p: Panel, name: str, args: [heme.Value]) needs { heme.Nat
 /// More of them inside of each other than anyone could see.
 priv const DEEPEST: u64 = 32
 
-priv fn view_of(v: heme.Value, depth: u64) -> View {
+priv fn view_of(v: goblish.Value, depth: u64) -> View {
     let .Case { name, held } = v else { return .Column([]) }
     if held.len() != 1 || depth > DEEPEST { return .Column([]) }
     match name {
@@ -121,7 +121,7 @@ priv fn view_of(v: heme.Value, depth: u64) -> View {
     }
 }
 
-priv fn lines_of(v: heme.Value) -> Vec<Line> {
+priv fn lines_of(v: goblish.Value) -> Vec<Line> {
     let out: Vec<Line> = []
     for x in items(v) {
         let tone: Tone = if field(x, "tone") is .Case { name, .. } { match name { "Good" => .Good, "Bad" => .Bad, "Dim" => .Dim, "Strong" => .Strong, _ => .Plain } } else { .Plain }
@@ -130,15 +130,15 @@ priv fn lines_of(v: heme.Value) -> Vec<Line> {
     out
 }
 
-priv fn ask_of(v: heme.Value) -> Ask {
+priv fn ask_of(v: goblish.Value) -> Ask {
     let args: Vec<str> = []
     for a in items(field(v, "args")) { args.push(a.text() ?? "") }
     Ask { id: field(v, "id").int() ?? -1, program: field(v, "program").text() ?? "", args }
 }
 
-priv fn items(v: heme.Value) -> Vec<heme.Value> { if v is .List(all) { all.clone() } else { [] } }
+priv fn items(v: goblish.Value) -> Vec<goblish.Value> { if v is .List(all) { all.clone() } else { [] } }
 
-priv fn field(v: heme.Value, name: str) -> heme.Value {
+priv fn field(v: goblish.Value, name: str) -> goblish.Value {
     if v is .Record(fields) { for (known, x) in fields { if known == name { return x.clone() } } }
     .Unit
 }

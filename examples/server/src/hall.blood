@@ -13,7 +13,7 @@ pub struct Settings {
     /// How many pages can be loaded at once. Each needs a connection. More wait for their turn.
     pub loads: u64 = 4096
     /// For one request. A script holds up others on its thread, so this is some milliseconds.
-    pub limits: heme.Limits = heme.Limits { max_steps: 500000, max_bytes: 8388608 }
+    pub limits: goblish.Limits = goblish.Limits { max_steps: 500000, max_bytes: 8388608 }
     /// For all that wait together, and for the cache.
     pub bytes: u64 = 1073741824
     pub cache_bytes: u64 = 67108864

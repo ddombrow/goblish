@@ -5,10 +5,10 @@ namespace server
 pub struct Fetch { call: u64, id: u64, method: http.Method, url: str, addrs: Vec<str>, body: str, tries: u64 = 0 }
 
 /// A page that's being loaded. `body` is there once its head is.
-priv struct Load { gen: u32, fetch: Fetch, status: u16 = 0, headers: Vec<(str, heme.Value)> = [], body: Option<http.BodyHandle> = .None }
+priv struct Load { gen: u32, fetch: Fetch, status: u16 = 0, headers: Vec<(str, goblish.Value)> = [], body: Option<http.BodyHandle> = .None }
 
 /// What came of one, for `Calls.finish`.
-pub struct Page { pub call: u64, pub id: u64, pub value: heme.Value }
+pub struct Page { pub call: u64, pub id: u64, pub value: goblish.Value }
 
 pub struct Loads {
     core: http.ClientReactorCore
@@ -139,7 +139,7 @@ priv fn Loads.take(mut l: Loads, slot: u32) -> Option<Load> {
     load
 }
 
-priv fn Loads.end(mut l: Loads, f: Fetch, move value: heme.Value) { l.done.push(Page { call: f.call, id: f.id, value: move value }) }
+priv fn Loads.end(mut l: Loads, f: Fetch, move value: goblish.Value) { l.done.push(Page { call: f.call, id: f.id, value: move value }) }
 
 /// Is this still the one that `slot` was given for?
 priv fn Loads.is_there(l: Loads, slot: u32, gen: u32) -> bool {
@@ -153,7 +153,7 @@ priv fn Loads.close(mut l: Loads, move body: http.BodyHandle, mode: http.ClientR
 }
 
 /// Ends the one at `slot` with this.
-priv fn Loads.settle(mut l: Loads, slot: u32, mode: http.ClientReactorCore.CloseMode, move value: heme.Value) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+priv fn Loads.settle(mut l: Loads, slot: u32, mode: http.ClientReactorCore.CloseMode, move value: goblish.Value) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let load = l.take(slot) ?? return
     let Load { gen: _, fetch, status: _, headers: _, body } = move load
     if move body is .Some(b) { l.close(move b, mode) }
@@ -174,7 +174,7 @@ priv fn Loads.hear(mut l: Loads, move e: http.ReactorEvent) needs { std.sys.Net,
                 l.close(move body, .Abort)
                 return
             }
-            let list: Vec<(str, heme.Value)> = []
+            let list: Vec<(str, goblish.Value)> = []
             for h in headers.entries() { list.push((std.text.ascii_lower_str(h.name), .Str(headers.get(h.name) ?? ""))) }
             let old = l.take(slot) ?? {
                 l.close(move body, .Abort)
@@ -204,9 +204,9 @@ priv fn Loads.hear(mut l: Loads, move e: http.ReactorEvent) needs { std.sys.Net,
     }
 }
 
-priv fn failed(why: str) -> heme.Value { .Case { name: "Error", held: [.Str(why.clone())] } }
+priv fn failed(why: str) -> goblish.Value { .Case { name: "Error", held: [.Str(why.clone())] } }
 
-priv fn page_value(l: Load, bytes: Vec<u8>) -> heme.Value {
+priv fn page_value(l: Load, bytes: Vec<u8>) -> goblish.Value {
     let body = std.bytes.to_str(bytes.view_of()) catch { std.Malformed { .. } => return failed("the page isn't text") }
     .Case { name: "Ok", held: [.Record([("status", .Int(l.status.to_i64())), ("headers", .Map(l.headers.clone())), ("body", .Str(body.clone()))])] }
 }

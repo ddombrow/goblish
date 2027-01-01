@@ -2,7 +2,7 @@ namespace store
 
 /// Runs a server on a folder of its own, and what's to be done with it. Gives what's wrong.
 priv fn with_server(run: |mut Vec<str>, u16| -> ()) -> Vec<str>
-    needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError }
+    needs { goblish.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError }
 {
     let bad: Vec<str> = []
     let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
@@ -18,7 +18,7 @@ priv fn with_server(run: |mut Vec<str>, u16| -> ()) -> Vec<str>
     bad
 }
 
-priv fn serve_one(listener: std.os.Fd, is_over: std.sync.Atomic<bool>) -> str needs { heme.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+priv fn serve_one(listener: std.os.Fd, is_over: std.sync.Atomic<bool>) -> str needs { goblish.Natives, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     provide { std.sys.MemFs() } {
         let e = open(Bounds { steps: 1000000 }) catch { why => return "$why" }
         defer e.close()
@@ -84,14 +84,14 @@ priv fn talk(mut bad: Vec<str>, port: u16) needs { std.sys.Net, std.sys.Dns, std
 }
 
 test "Blood's redis client" {
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None, tls.Disabled } {
+    provide { std.sys.Host, std.tasks.PoolTasks, goblish.Natives.None, tls.Disabled } {
         let bad = with_server { mut bad, port => talk(mut bad, port) }?
         assert std.text.join(bad, "\n") == ""
     }
 }
 
 test "many commands at once, many clients at once, and what isn't Redis" {
-    provide { std.sys.Host, std.tasks.PoolTasks, heme.Natives.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks, goblish.Natives.None } {
         let bad = with_server { mut bad, port =>
             is(mut bad, raw(port, b"PING\r\nSET a 1\r\n\r\nINCR a\r\nQUIT\r\nINCR a\r\n"), "+PONG\r\n+OK\r\n:2\r\n+OK\r\n")
             is(mut bad, raw(port, b"GET a\r\n*1\r\n+x\r\nINCR a\r\n"), "$$1\r\n2\r\n-ERR Protocol error: expected '$$'\r\n")

@@ -1,0 +1,107 @@
+type Rational = { top: Int, bottom: Int }
+
+let rec gcd a b = if b = 0 then abs a else gcd b (a % b)
+
+let create top bottom =
+    let by = if bottom < 0 then -(gcd top bottom) else gcd top bottom
+    { top = top / by, bottom = bottom / by }
+
+let reduce r = create r.top r.bottom
+let add a b = create (a.top * b.bottom + b.top * a.bottom) (a.bottom * b.bottom)
+let sub a b = create (a.top * b.bottom - b.top * a.bottom) (a.bottom * b.bottom)
+let mul a b = create (a.top * b.top) (a.bottom * b.bottom)
+let div a b = create (a.top * b.bottom) (a.bottom * b.top)
+
+// `abs` is Goblish's own from here on.
+let rec power n exponent = if exponent = 0 then 1 else n * power n (exponent - 1)
+
+let exprational n r =
+    if n >= 0 then create (power r.top n) (power r.bottom n) else create (power r.bottom -n) (power r.top -n)
+
+let abs r = { r with top = max r.top -r.top }
+
+// Tests -----------------------------------------------------------------------------------------------------------------
+
+let test_1 () = add (create 1 2) (create 2 3) = (create 7 6)
+let test_2 () = add (create 1 2) (create -2 3) = (create -1 6)
+let test_3 () = add (create -1 2) (create -2 3) = (create -7 6)
+let test_4 () = add (create 1 2) (create -1 2) = (create 0 1)
+let test_5 () = sub (create 1 2) (create 2 3) = (create -1 6)
+let test_6 () = sub (create 1 2) (create -2 3) = (create 7 6)
+let test_7 () = sub (create -1 2) (create -2 3) = (create 1 6)
+let test_8 () = sub (create 1 2) (create 1 2) = (create 0 1)
+let test_9 () = mul (create 1 2) (create 2 3) = (create 1 3)
+let test_10 () = mul (create -1 2) (create 2 3) = (create -1 3)
+let test_11 () = mul (create -1 2) (create -2 3) = (create 1 3)
+let test_12 () = mul (create 1 2) (create 2 1) = (create 1 1)
+let test_13 () = mul (create 1 2) (create 1 1) = (create 1 2)
+let test_14 () = mul (create 1 2) (create 0 1) = (create 0 1)
+let test_15 () = div (create 1 2) (create 2 3) = (create 3 4)
+let test_16 () = div (create 1 2) (create -2 3) = (create -3 4)
+let test_17 () = div (create -1 2) (create -2 3) = (create 3 4)
+let test_18 () = div (create 1 2) (create 1 1) = (create 1 2)
+let test_19 () = abs (create 1 2) = (create 1 2)
+let test_20 () = abs (create -1 -2) = (create 1 2)
+let test_21 () = abs (create -1 2) = (create 1 2)
+let test_22 () = abs (create 1 -2) = (create 1 2)
+let test_23 () = abs (create 0 1) = (create 0 1)
+let test_24 () = abs (create 2 4) = (create 1 2)
+let test_25 () = exprational 3 (create 1 2) = (create 1 8)
+let test_26 () = exprational 3 (create -1 2) = (create -1 8)
+let test_27 () = exprational -2 (create 3 5) = (create 25 9)
+let test_28 () = exprational -2 (create -3 5) = (create 25 9)
+let test_29 () = exprational -3 (create -3 5) = (create -125 27)
+let test_30 () = exprational 5 (create 0 1) = (create 0 1)
+let test_31 () = exprational 4 (create 1 1) = (create 1 1)
+let test_32 () = exprational 0 (create 1 2) = (create 1 1)
+let test_33 () = exprational 0 (create -1 2) = (create 1 1)
+let test_34 () = reduce (create 2 4) = (create 1 2)
+let test_35 () = reduce (create 3 -4) = (create -3 4)
+let test_36 () = reduce (create -4 6) = (create -2 3)
+let test_37 () = reduce (create 3 -9) = (create -1 3)
+let test_38 () = reduce (create 0 6) = (create 0 1)
+let test_39 () = reduce (create -14 7) = (create -2 1)
+let test_40 () = reduce (create 13 13) = (create 1 1)
+
+let tests = [
+    ("Add two positive rational numbers", test_1),
+    ("Add a positive rational number and a negative rational number", test_2),
+    ("Add two negative rational numbers", test_3),
+    ("Add a rational number to its additive inverse", test_4),
+    ("Subtract two positive rational numbers", test_5),
+    ("Subtract a positive rational number and a negative rational number", test_6),
+    ("Subtract two negative rational numbers", test_7),
+    ("Subtract a rational number from itself", test_8),
+    ("Multiply two positive rational numbers", test_9),
+    ("Multiply a negative rational number by a positive rational number", test_10),
+    ("Multiply two negative rational numbers", test_11),
+    ("Multiply a rational number by its reciprocal", test_12),
+    ("Multiply a rational number by 1", test_13),
+    ("Multiply a rational number by 0", test_14),
+    ("Divide two positive rational numbers", test_15),
+    ("Divide a positive rational number by a negative rational number", test_16),
+    ("Divide two negative rational numbers", test_17),
+    ("Divide a rational number by 1", test_18),
+    ("Absolute value of a positive rational number", test_19),
+    ("Absolute value of a positive rational number with negative numerator and denominator", test_20),
+    ("Absolute value of a negative rational number", test_21),
+    ("Absolute value of a negative rational number with negative denominator", test_22),
+    ("Absolute value of zero", test_23),
+    ("Absolute value of a rational number is reduced to lowest terms", test_24),
+    ("Raise a positive rational number to a positive integer power", test_25),
+    ("Raise a negative rational number to a positive integer power", test_26),
+    ("Raise a positive rational number to a negative integer power", test_27),
+    ("Raise a negative rational number to an even negative integer power", test_28),
+    ("Raise a negative rational number to an odd negative integer power", test_29),
+    ("Raise zero to an integer power", test_30),
+    ("Raise one to an integer power", test_31),
+    ("Raise a positive rational number to the power of zero", test_32),
+    ("Raise a negative rational number to the power of zero", test_33),
+    ("Reduce a positive rational number to lowest terms", test_34),
+    ("Reduce places the minus sign on the numerator", test_35),
+    ("Reduce a negative rational number to lowest terms", test_36),
+    ("Reduce a rational number with a negative denominator to lowest terms", test_37),
+    ("Reduce zero to lowest terms", test_38),
+    ("Reduce an integer to lowest terms", test_39),
+    ("Reduce one to lowest terms", test_40)
+]

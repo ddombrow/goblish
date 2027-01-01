@@ -7,7 +7,7 @@ namespace server
 
 /// Serves on `listener` until `is_over`, looking at the routes in `dir` once in a while.
 pub fn serve(hall: Hall, listener: std.os.Fd, dir: str, is_over: std.sync.Atomic<bool>)
-    needs { heme.Natives, http.HostLookup, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError, http.RouteConflict } {
+    needs { goblish.Natives, http.HostLookup, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError, http.RouteConflict } {
     // Each loop says that it's ready, or why it can't be.
     let ready = std.sync.Channel.new<Option<std.sys.IoError>>(0)
     defer std.sync.Channel.release(move ready)
@@ -71,7 +71,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict }
         }
         port = std.num.min(port, 65535)
         settings.upstreams.push(Upstream { name: "self", url: "http://127.0.0.1:$port" })
-        let routes = match Routes.new(std.sys.Fs.read_text("web.heme")?, settings.upstream_names()) {
+        let routes = match Routes.new(std.sys.Fs.read_text("web.goblish")?, settings.upstream_names()) {
             .Ok(r) => r.clone()
             .Err(why) => { std.sys.Stdio.eprintln(why); return 1 }
         }
@@ -82,7 +82,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, http.RouteConflict }
         defer std.sys.Net.close_quiet(move listener)
         std.sys.Stdio.eprintln("http://localhost:$port/hello")
         let is_over = std.sync.Atomic.new(false)
-        provide { heme.Natives.None, http.DnsLookup, tls.Disabled } {
+        provide { goblish.Natives.None, http.DnsLookup, tls.Disabled } {
             serve(hall, listener, "routes", is_over)?
         }
     }

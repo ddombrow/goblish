@@ -1,10 +1,10 @@
-/// Games in a window that are scripts. The program knows none of them, and `play.heme` is what they're made of.
+/// Games in a window that are scripts. The program knows none of them, and `play.goblish` is what they're made of.
 ///
-///     ./blood build --release play.main -o ~/.local/bin/heme-play
-///     heme-play blocks.heme                              F11 fills the screen, and C-q closes the window
-///     heme-play blocks.heme --picture out.png left up    a picture of what it's like after these keys, without a window
+///     ./blood build --release play.main -o ~/.local/bin/goblish-play
+///     goblish-play blocks.goblish                              F11 fills the screen, and C-q closes the window
+///     goblish-play blocks.goblish --picture out.png left up    a picture of what it's like after these keys, without a window
 ///
-///     heme-play blocks.heme --time left up               how long a picture takes after these keys, without a window
+///     goblish-play blocks.goblish --time left up               how long a picture takes after these keys, without a window
 ///
 /// A game starts anew when its file changes, unless there's something wrong with that.
 namespace play
@@ -15,15 +15,15 @@ priv const EACH_NS: u64 = 16000000
 priv const LOOK_NS: u64 = 1000000000
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Clock.Live, ui.WindowHost, heme.Natives.None } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Clock.Live, ui.WindowHost, goblish.Natives.None } {
         let args = std.os.args()
-        let why = if args.len() == 0 { "which game? such as `heme-play blocks.heme`" }
+        let why = if args.len() == 0 { "which game? such as `goblish-play blocks.goblish`" }
             else if args.len() >= 3 && args[1] == "--picture" { picture(args[0], args[2], args.view_of()[3..args.len()]) }
             else if args.len() >= 2 && args[1] == "--time" { measure(args[0], args.view_of()[2..args.len()]) }
             else if args.len() == 1 { show(args[0]) }
-            else { "that's `heme-play FILE` or `heme-play FILE --picture FILE KEYS...` or `heme-play FILE --time KEYS...`" }
+            else { "that's `goblish-play FILE` or `goblish-play FILE --picture FILE KEYS...` or `goblish-play FILE --time KEYS...`" }
         if why == "" { return 0 }
-        std.sys.Stdio.eprintln("heme-play: $why")
+        std.sys.Stdio.eprintln("goblish-play: $why")
         1
     }
 }
@@ -36,12 +36,12 @@ priv fn read(path: str) -> Result<str, str> needs { std.sys.Fs } {
 }
 
 /// What games are made of is beside the script.
-priv fn host_for(path: str) -> Result<heme.Host, str> needs { std.sys.Fs } {
+priv fn host_for(path: str) -> Result<goblish.Host, str> needs { std.sys.Fs } {
     let folder = path[0..(try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 })]
-    match read("${folder}play.heme") { .Ok(src) => new_host(src), .Err(why) => .Err(why.clone()) }
+    match read("${folder}play.goblish") { .Ok(src) => new_host(src), .Err(why) => .Err(why.clone()) }
 }
 
-priv fn load(host: heme.Host, path: str, seed: i64) -> Result<Game, str> needs { std.sys.Fs, heme.Natives } {
+priv fn load(host: goblish.Host, path: str, seed: i64) -> Result<Game, str> needs { std.sys.Fs, goblish.Natives } {
     match read(path) { .Ok(src) => Game.open(host, path, src, seed), .Err(why) => .Err(why.clone()) }
 }
 
@@ -52,7 +52,7 @@ priv fn seed_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 10
 priv const NO_WINDOW: str = "the window can't be opened. On Linux this needs wgpu-native and some packages: see the README"
 
 /// Shows a game until its window is closed, and gives what's wrong if it can't be.
-priv fn show(path: str) -> str needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, heme.Natives } {
+priv fn show(path: str) -> str needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, goblish.Natives } {
     let host = match host_for(path) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
     let seen = changed_at(path)
     let g = match load(host, path, seed_now()) { .Ok(g) => move g, .Err(why) => return why.clone() }
@@ -110,7 +110,7 @@ priv fn on(mut g: Game, move msg: Never, move cmds: ui.Cmds<Never>) -> ui.Cmds<N
 }
 
 /// Writes what a game looks like after some keys. It's always the same game.
-priv fn picture(path: str, out: str, keys: [str]) -> str needs { std.sys.Fs, ui.WindowHost, heme.Natives } {
+priv fn picture(path: str, out: str, keys: [str]) -> str needs { std.sys.Fs, ui.WindowHost, goblish.Natives } {
     let host = match host_for(path) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
     let g = match load(host, path, 1) { .Ok(g) => move g, .Err(why) => return why.clone() }
     for k in keys { g.key(k, false) }
@@ -130,7 +130,7 @@ priv const TIMED: u64 = 210
 priv const FIRST: u64 = 10
 
 /// Says how long each part of a picture takes after some keys: the one in the middle, and one that's slower than 19 of 20.
-priv fn measure(path: str, keys: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, heme.Natives } {
+priv fn measure(path: str, keys: [str]) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, goblish.Natives } {
     let host = match host_for(path) { .Ok(h) => h.clone(), .Err(why) => return why.clone() }
     let g = match load(host, path, 1) { .Ok(g) => move g, .Err(why) => return why.clone() }
     for k in keys { g.key(k, false) }

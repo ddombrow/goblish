@@ -1,0 +1,312 @@
+namespace goblish
+
+/// The value of `x` in a script as Goblish would write it, or what's wrong with it.
+priv fn run(src: str) -> str needs { goblish.Natives } { run_in(Host.new(), src, Limits {}) }
+
+priv fn run_in(host: Host, src: str, limits: Limits) -> str needs { goblish.Natives } {
+    match host.compile(src) {
+        .Err(problems) => "refused: ${problems[0].message}"
+        .Ok(p) => run_program(p, limits)
+    }
+}
+
+priv fn run_program(p: Program, limits: Limits) -> str needs { goblish.Natives } {
+    let .Some(e) = p.entries.get_view("x") else { return "no x" }
+    try {
+        let vm = Vm.new(p.code, limits)?
+        let v = vm.run(p.code, e.home, [], false)? ?? .Unit
+        if e.types.len() > 1 { return if v is .Fun { .. } | .Native(_) | .Partial { .. } | .Maker(_) { "a function" } else { "NOT A FUNCTION" } }
+        show(vm.heap, p.code.layouts, v, e.types[0])
+    } catch {
+        Fault { message, .. } => message.clone()
+        RunError { fault, span } => {
+            if span is .Some(s) { "${s.line}:${s.col} ${fault.message}" } else { fault.message.clone() }
+        }
+    }
+}
+
+priv fn one(e: str) -> str needs { goblish.Natives } { run("let x = $e") }
+
+/// Also makes sure that the value is what its type says.
+priv fn show(h: Heap, all: Vec<Layout>, v: Val, id: u32) -> str {
+    match (all[id], v) {
+        (.Unit, .Unit) => "()"
+        (.Int, .Int(n)) => "$n"
+        (.Float, .Float(x)) => "$x"
+        (.Bool, .Bool(b)) => "$b"
+        (.Str, .Str { at, len }) => "\"${std.text.from_utf8_slice(h.view(at, len)) ?? "NOT TEXT"}\""
+        (.Bytes, .Bytes { len, .. }) => "<$len bytes>"
+        (.Map(_), .Map { count, .. }) => "<map of $count>"
+        (.Fun, .Fun { .. } | .Native(_) | .Partial { .. } | .Maker(_)) => "a function"
+        (.List(item), .List { from, len, .. }) => {
+            let out: Vec<str> = []
+            for i in 0..len { out.push(show(h, all, h.vals[from + i], item)) }
+            "[${std.text.join(out, ", ")}]"
+        }
+        (.Tuple(parts), .Data { .. }) => {
+            let out: Vec<str> = []
+            for i in 0..parts.len() { out.push(show(h, all, h.part(v, i), parts[i])) }
+            "(${std.text.join(out, ", ")})"
+        }
+        (.Record { fields, .. }, .Data { .. }) => {
+            let out: Vec<str> = []
+            for i in 0..fields.len() { out.push("${fields[i].0} = ${show(h, all, h.part(v, i), fields[i].1)}") }
+            "{ ${std.text.join(out, ", ")} }"
+        }
+        (.Union { cases, .. }, .Data { case, count, .. }) => {
+            let (name, part) = cases[case]
+            if count == 0 { name.clone() } else { "$name(${show(h, all, h.part(v, 0), part)})" }
+        }
+        _ => "NOT RIGHT"
+    }
+}
+
+test "every function of the library is somewhere" {
+    provide { goblish.Natives.None } {
+        let h = Host.new()
+        assert h.homes.len() == h.env.values.len()
+        let missing: Vec<str> = []
+        for i in 0..h.homes.len() { if h.homes[i] == .None { missing.push(h.env.values[i].name.clone()) } }
+        assert std.text.join(missing, " ") == ""
+        assert run("let x = Core.byte 1 (Str.bytes \"a\")").starts_with("refused")
+    }
+}
+
+test "the prelude is well typed, and as general as the library says" {
+    let h = Host.new()
+    // What only the prelude can use.
+    h.env.add_native("Core.byte", "Int -> Bytes -> Int") ?? 0
+    h.env.add_native("Core.sort_keys", "List<'ord> -> List<'a> -> List<'a>") ?? 0
+    h.env.add_native("Core.groups", "List<'eq> -> List<Int> * List<Int * Int>") ?? 0
+    for (name, src) in PRELUDE {
+        let k = goblish.check.check_library(h.env, name, src)
+        for d in k.problems { assert d.render(name, src) == "" }
+        for b in k.binders {
+            if !b.is_global { continue }
+            let full = "$name.${k.script.names[b.name]}"
+            let id = h.env.value_ids.get(full) ?? continue
+            // This one has another for floats: see `Compiler.outer`.
+            if full == "List.sum_by" { continue }
+            let mine: Vec<u32> = []
+            let theirs: Vec<u32> = []
+            assert "$full : ${k.env.show(b.ty, mut mine)}" == "$full : ${h.env.show(h.env.values[id].ty, mut theirs)}"
+        }
+    }
+}
+
+test "numbers and text" {
+    provide { goblish.Natives.None } {
+        assert one("1 + 2 * 3 - 4") == "3"
+        assert one("(7 / 2, -7 / 2, 7 % 3, -7 % 3)") == "(3, -3, 1, -1)"
+        assert one("(1.5 + 2.0, 1.0 / 4.0, 3.0 - 0.5, 2.0 * 2.0)") == "(3.5, 0.25, 2.5, 4.0)"
+        assert one("\"a\" + \"b\" + \"\"") == "\"ab\""
+        assert one("$$\"{1 + 1}{\" \"}{1.5}{true}é\"") == "\"2 1.5trueé\""
+        assert one("$$\"\"") == "\"\""
+        assert one("9223372036854775807") == "9223372036854775807"
+        assert one("(-(3), -(1.5), - (abs -4))") == "(-3, -1.5, -4)"
+        assert one("4294967296 + 40000") == "4295007296"
+        assert run("let f a = a + 100000\nlet g a = a - 5\nlet x = (f 1, g 1)") == "(100001, -4)"
+        // What's already there stays as it is when something is added to it.
+        assert run("let a = $$\"{1}a\"\nlet b = a + \"b\"\nlet c = a + \"c\"\nlet x = (a, b, c)") == "(\"1a\", \"1ab\", \"1ac\")"
+    }
+}
+
+test "conditions" {
+    provide { goblish.Natives.None } {
+        assert one("(1 < 2, 2 < 1, 1 <= 1, 2 > 1, 1 >= 2, 1 = 1, 1 <> 1)") == "(true, false, true, true, false, true, false)"
+        assert one("(\"a\" < \"b\", \"b\" <= \"a\", \"a\" > \"\", 1.5 >= 1.5, \"é\" = \"é\")") == "(true, false, true, true, true)"
+        assert run("let nan = 0.0 / 0.0\nlet x = (nan = nan, nan < 1.0, nan >= 1.0, nan <> nan, not (nan < 1.0))") == "(false, false, false, true, true)"
+        for a in ["true", "false"] { for b in ["true", "false"] { for c in ["true", "false"] {
+            let p = a == "true"
+            let q = b == "true"
+            let r = c == "true"
+            let all = "let f a b c = (a && b || c, a && (b || c), not (a || b) && c, not (a && b) || not c, if not a && b || c then 1 else 2)\nlet x = f $a $b $c"
+            assert run(all) == "(${(p && q) || r}, ${p && (q || r)}, ${!(p || q) && r}, ${!(p && q) || !r}, ${if (!p && q) || r { "1" } else { "2" }})"
+        } } }
+        // The other side isn't worked out if it doesn't matter.
+        assert one("(false && 1 / 0 = 1, true || 1 / 0 = 1)") == "(false, true)"
+    }
+}
+
+test "equality goes all the way" {
+    provide { goblish.Natives.None } {
+        let types = "type R = { a: Int, b: List<Str> }\ntype T = L | N of T * Int * T\n"
+        assert run("${types}let x = { a = 1, b = [\"p\", \"q\"] } = { b = [\"p\"] |> List.push \"q\", a = 1 }") == "true"
+        assert run("${types}let x = { a = 1, b = [\"p\"] } = { a = 1, b = [\"q\"] }") == "false"
+        assert run("${types}let x = (N (L, 1, N (L, 2, L)) = N (L, 1, N (L, 2, L)), N (L, 1, L) = N (L, 2, L), L <> N (L, 1, L))") == "(true, false, true)"
+        assert one("([1, 2] = [1, 2, 3], [] = [1], [[1], [2]] = [[1], [2]], (1, \"a\") = (1, \"b\"))") == "(false, false, true, false)"
+        assert run("let a = Map.of_list [(\"a\", 1), (\"b\", 2), (\"c\", 3)]\nlet b = Map.of_list [(\"c\", 3), (\"b\", 2), (\"a\", 1)]\nlet x = (a = b, a = Map.set \"a\" 2 b, a = Map.remove \"a\" b)") == "(true, false, false)"
+        assert one("Str.bytes \"ab\" = Bytes.of_list [97, 98]") == "true"
+    }
+}
+
+test "functions" {
+    provide { goblish.Natives.None } {
+        assert run("let add a b = a + b\nlet inc = add 1\nlet x = (inc 2, add 1 2, 3 |> add 4, List.map (add 10) [1, 2])") == "(3, 3, 7, [11, 12])"
+        assert run("let twice f a = f (f a)\nlet x = (twice twice (fun n -> n * 2) 1, twice (fun s -> s + \"!\") \"a\")") == "(16, \"a!!\")"
+        // Given more than it takes itself, and less in steps.
+        assert run("let pick b = if b then fun a c -> a - c else fun a c -> c - a\nlet x = (pick true 5 3, pick false 5 3, pick true 1 |> (fun f -> f 9))") == "(2, -2, -8)"
+        assert run("let f a b c d = $$\"{a}{b}{c}{d}\"\nlet g = f 1\nlet h = g 2 3\nlet x = (h 4, g 5 6 7, h 8)") == "(\"1234\", \"1567\", \"1238\")"
+        assert run("let compose f g a = g (f a)\nlet x = [1, 2] |> List.map (compose (fun n -> n + 1) Int.to_str)") == "[\"2\", \"3\"]"
+        assert run("let id a = a\nlet x = id id id (id 3)") == "3"
+        // Cases as functions.
+        assert one("List.map Some [1, 2]") == "[Some(1), Some(2)]"
+        assert one("3 |> Some |> Option.map (fun n -> n + 1)") == "Some(4)"
+        // Library functions as values, all or part of their arguments.
+        assert one("[\"a b\", \"c\"] |> List.map (Str.split \" \") |> List.map List.len") == "[2, 1]"
+        assert one("List.fold max 0 [3, 9, 4]") == "9"
+        assert one("(if true then min else max) 1 2") == "1"
+        assert one("(fun () -> 5) ()") == "5"
+        assert run("let f (a, b) { p = q } = a + b + q\ntype P = { p: Int }\nlet x = f (1, 2) { p = 3 }") == "6"
+    }
+}
+
+test "closures" {
+    provide { goblish.Natives.None } {
+        assert run("let f a =\n    let g b = a + b\n    let h c = g c * a\n    h 2\nlet x = f 3") == "15"
+        assert run("let f a = fun b -> fun c -> fun d -> a * 1000 + b * 100 + c * 10 + d\nlet x = f 1 2 3 4") == "1234"
+        // Each has what was there when it was made.
+        assert run("let x =\n    let mut fs = []\n    for i in [1, 2, 3] do fs <- List.push (fun n -> n * i) fs\n    List.map (fun f -> f 10) fs") == "[10, 20, 30]"
+        assert run("let f n =\n    let rec go i acc = if i > n then acc else go (i + 1) (acc + i)\n    go 1 0\nlet x = f 100") == "5050"
+        assert run("let f n =\n    let rec even i = i = 0 || odd (i - 1)\n    and odd i = i <> 0 && even (i - 1)\n    (even n, odd n)\nlet x = f 7") == "(false, true)"
+        assert run("let f n =\n    let rec even i = if i = 0 then n else odd (i - 1)\n    and odd i = if i = 0 then -n else even (i - 1)\n    List.map even [1, 2, 3]\nlet x = f 7") == "[-7, 7, -7]"
+        // A function that gives itself to another one, and uses something from around it.
+        assert run("type T = T of List<T>\nlet f k =\n    let rec size t = match t with T l -> k + List.sum (List.map size l)\n    size (T [T [], T [T []]])\nlet x = f 10") == "40"
+        // One inside another that calls the outer one.
+        assert run("let f k =\n    let rec go n =\n        let next () = go (n - 1)\n        if n = 0 then k else next () + 1\n    go 5\nlet x = f 100") == "105"
+    }
+}
+
+test "recursion" {
+    provide { goblish.Natives.None } {
+        assert run("let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\nlet x = fib 20") == "6765"
+        assert run("let rec even n = n = 0 || odd (n - 1)\nand odd n = n <> 0 && even (n - 1)\nlet x = (even 100001, odd 100001)") == "(false, true)"
+        // The last thing a function does takes no room, whatever it calls and through whatever.
+        let small = Limits { max_bytes: 20000 }
+        let host = Host.new()
+        assert run_in(host, "let rec f n = if n = 0 then \"done\" else f (n - 1)\nlet x = f 500000", small) == "\"done\""
+        assert run_in(host, "let rec f n = match n with 0 -> \"done\" | _ ->\n    let m = n - 1\n    m |> g\nand g n = if n = 0 then \"none\" else f n\nlet x = f 100001", small) == "\"none\""
+        assert run_in(host, "let apply f a = f a\nlet rec f n = if n = 0 then \"done\" else apply f (n - 1)\nlet x = f 100000", small) == "\"done\""
+        assert run_in(host, "let f k =\n    let rec go n = if n = 0 then k else go (n - 1)\n    go 100000\nlet x = f \"done\"", small) == "\"done\""
+    }
+}
+
+test "matching" {
+    provide { goblish.Natives.None } {
+        let types = "type N = { name: Str, size: Int }\ntype S = Dot | Line of Int | Box of Int * Int | Named of N\nlet f s = match s with Line 0 -> \"flat\" | Line n when n < 0 -> \"back\" | Line n -> $$\"{n}\" | Box (a, b) when a = b -> \"square\" | Box (1, n) | Box (n, 1) -> $$\"thin {n}\" | Box _ -> \"box\" | Named { size = 1, name = n } -> n | Named { name = \"x\" } -> \"it's x\" | Named n -> n.name + \"!\" | Dot -> \".\"\n"
+        assert run("${types}let x = List.map f [Dot, Line 0, Line -1, Line 5, Box (2, 2), Box (1, 7), Box (8, 1), Box (2, 3)]") == "[\".\", \"flat\", \"back\", \"5\", \"square\", \"thin 7\", \"thin 8\", \"box\"]"
+        assert run("${types}let x = List.map f [Named { name = \"a\", size = 1 }, Named { name = \"x\", size = 2 }, Named { name = \"b\", size = 2 }]") == "[\"a\", \"it's x\", \"b!\"]"
+        let list = "let f l = match l with [] -> 0 | [a] -> a | [1, b] -> b * 10 | [a, b] -> a + b | a :: _ :: [c] -> a * c | a :: rest -> a + List.len rest\n"
+        assert run("${list}let x = List.map f [[], [4], [1, 2], [2, 2], [3, 0, 5], [1, 1, 1, 1]]") == "[0, 4, 20, 4, 15, 4]"
+        assert one("match (\"b\", true) with (\"a\", _) -> 1 | (\"b\", false) -> 2 | (_, true) -> 3 | _ -> 4") == "3"
+        assert one("match (1, 2) with (a, b) as_one when false -> 0 | _ -> 1").starts_with("refused")
+        assert one("match (1, 2) with p when fst p = 2 -> (0, 0) | p -> p") == "(1, 2)"
+        assert one("match Some (Ok 3) with Some (Ok n) | Some (Error n) -> n | None -> 0") == "3"
+        assert one("match 9223372036854775807 with 1 -> 1 | 9223372036854775807 -> 2 | _ -> 3") == "2"
+        assert run("let f b = match b with true -> 1 | false -> 2\nlet x = (f true, f false)") == "(1, 2)"
+        // One of two, inside another two, each with names.
+        assert run("let f p = match p with (((1, a) | (a, 1)), ((2, b) | (b, 2))) -> a * 10 + b | _ -> 0\nlet x = [f ((1, 5), (2, 6)), f ((5, 1), (6, 2)), f ((3, 1), (2, 7)), f ((3, 3), (2, 2))]") == "[56, 56, 37, 0]"
+        // A `when` that fails goes on with the next one, also after one of two has matched.
+        assert run("let f p = match p with (a, _) | (_, a) when a > 5 -> a | (_, b) -> -b\nlet x = [f (6, 1), f (1, 6)]") == "[6, -6]"
+    }
+}
+
+test "records" {
+    provide { goblish.Natives.None } {
+        let r = "type R = { a: Int, b: Str, c: List<Int> }\nlet r = { c = [1], a = 1, b = \"b\" }\n"
+        assert run("${r}let x = r") == "{ a = 1, b = \"b\", c = [1] }"
+        assert run("${r}let x = ({ r with b = $$\"{r.a}{r.b}\", a = r.a + 1 }, r)") == "({ a = 2, b = \"1b\", c = [1] }, { a = 1, b = \"b\", c = [1] })"
+        assert run("${r}let f { a = a, b = t } = $$\"{a}{t}\"\nlet x = f r") == "\"1b\""
+        assert run("type P<'a> = { v: 'a }\nlet get p = p.v\nlet x = (get { v = 1 }, get { v = \"a\" })") == "(1, \"a\")"
+    }
+}
+
+test "names that change" {
+    provide { goblish.Natives.None } {
+        assert run("let f n =\n    let mut a = 0\n    let mut b = 1\n    let mut i = 0\n    while i < n do\n        let next = a + b\n        a <- b\n        b <- next\n        i <- i + 1\n    a\nlet x = f 50") == "12586269025"
+        // The value from before is the one that counts, wherever it's changed after that.
+        assert run("let x =\n    let mut a = 1\n    let b = a\n    a <- 2\n    (a, b)") == "(2, 1)"
+        assert run("let x =\n    let mut a = 1\n    let b = a + (match () with _ ->\n        a <- 5\n        a)\n    (a, b)") == "(5, 6)"
+        assert run("let x =\n    let mut a = [1]\n    a <- [List.len a, List.len a + 1]\n    a <- (match a with h :: t -> List.append t (h :: a) | [] -> a)\n    a") == "[2, 1, 1, 2]"
+        assert run("let x =\n    let mut a = 3\n    let r = match a with n when (match () with _ ->\n        a <- 9\n        false) -> 0 | n -> n\n    (r, a)") == "(3, 9)"
+        assert run("let x =\n    let mut t = (1, 2)\n    t <- (snd t, fst t)\n    t") == "(2, 1)"
+        assert run("let x =\n    let mut a = 2\n    a <- if a > 1 then a * a else a\n    a <- - a\n    a") == "-4"
+        // A loop goes over what the list was when it began.
+        assert run("let x =\n    let mut l = [1, 2, 3]\n    for i in l do l <- List.push (i * 10) l\n    l") == "[1, 2, 3, 10, 20, 30]"
+        assert run("let x =\n    let mut n = 0\n    for (a, b) in [(1, 2), (3, 4)] do\n        for c in [a, b] do n <- n * 10 + c\n    n") == "1234"
+        assert run("let x =\n    let mut n = 0\n    while true && n < 5 do n <- n + 1\n    while false do n <- 100\n    n") == "5"
+    }
+}
+
+test "values at the top level" {
+    provide { goblish.Natives.None } {
+        assert run("let (a, b :: _) = (1, [2])\nlet x = 1").starts_with("refused")
+        assert run("let (a, (b, c)) = (1, (\"b\", [2]))\nlet d = (c, b, a)\nlet x = d") == "([2], \"b\", 1)"
+        assert run("let a = 1\nlet a = a + 1\nlet f () = a\nlet a = a * 10\nlet x = (a, f ())") == "(20, 2)"
+        // Only what's used is worked out.
+        assert run("let bad = 1 / 0\nlet x = 1") == "1"
+        assert run("let deep = List.map (fun n -> n * 2) (List.range 0 3)\nlet deeper = List.sum deep + List.len deep\nlet x = (deeper, deeper)") == "(9, 9)"
+    }
+}
+
+test "long lists and texts" {
+    provide { goblish.Natives.None } {
+        let items: Vec<str> = []
+        let holes: Vec<str> = []
+        for i in 0..1000 { items.push("$i") }
+        for i in 0..300 { holes.push("{$i}-") }
+        let all = std.text.join(items, ", ")
+        assert one("[$all]") == "[$all]"
+        let want = ""
+        for i in 0..300 { want.push("$i-") }
+        assert one("$$\"${std.text.join(holes, "")}\"") == "\"$want\""
+        assert run("let f a = match a with [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] -> 1 | _ -> 0\nlet x = (f (List.range 0 14), f (List.range 0 13), f (List.range 1 15))") == "(1, 0, 0)"
+    }
+}
+
+test "a function can be too large" {
+    provide { goblish.Natives.None } {
+        let items: Vec<str> = []
+        for _i in 0..70000 { items.push("1") }
+        assert one("(${std.text.join(items, ",")})").starts_with("refused: ")
+        let src = "let f a =\n"
+        for _i in 0..61000 { src.push("    let _=1\n") }
+        src.push("    a\nlet x = f 1")
+        assert run(src) == "refused: there's too much in this function"
+    }
+}
+
+test "the short form for fields in a pattern" {
+    provide { goblish.Natives.None } {
+        let types = "type P = { x: Int, y: Int }\ntype Q = { at: P, name: Str }\ntype S = Dot of P | No\nlet p = { x = 1, y = 2 }\nlet q = { at = p, name = \"q\" }\n"
+        let wrong = ""
+        for (src, want) in [
+            ("let x =\n    let { x, y } = p\n    (x, y)", "(1, 2)")
+            ("let x =\n    let { y } = p\n    y", "2")
+            // Mixed with the long form, inside others, over several lines, and with a comma at the end.
+            ("let x =\n    let { at = { x, y = other }, name } = q\n    (x, other, name)", "(1, 2, \"q\")")
+            ("let x =\n    let {\n        x\n        y\n    } = p\n    (x, y)", "(1, 2)")
+            ("let x =\n    let {\n        x,\n        y = z,\n    } = p\n    (x, z)", "(1, 2)")
+            ("let x =\n    let {\n        x\n            = z\n        y\n    } = p\n    (z, y)", "(1, 2)")
+            // Wherever there's a pattern.
+            ("let f { x, y } = x * 10 + y\nlet x = (f p, List.map (fun { y, x } -> y - x) [p])", "(12, [1])")
+            ("let x = match Dot p with Dot { x, y = 2 } when x > 0 -> x | Dot { y } -> y | No -> 0", "1")
+            ("let x =\n    let mut n = 0\n    for { x, y } in [p, p] do n <- n + x + y\n    n", "6")
+        ] {
+            let said = run("$types$src")
+            if said != want { wrong = "$wrong$src\n$said\n" }
+        }
+        for (src, want) in [
+            ("let x =\n    let { z } = p\n    z", "refused: ")
+            ("let x =\n    let { x, x } = p\n    x", "refused: ")
+            ("let x =\n    let mut { x, y } = p\n    x", "refused: expected a name, but found `{`")
+            ("let x =\n    let { x: Int } = p\n    x", "refused: expected `=` after the field's name, but found `:`")
+            ("let x =\n    let { x y } = p\n    x", "refused: expected `=` after the field's name")
+            ("let x =\n    let y = 1\n    let x = 2\n    { x, y }", "refused: expected `=` after the field's name, but found `,`")
+        ] {
+            let said = run("$types$src")
+            if !said.starts_with(want) { wrong = "$wrong$src\n$said\n" }
+        }
+        assert wrong == ""
+    }
+}

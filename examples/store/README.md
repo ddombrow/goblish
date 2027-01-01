@@ -5,7 +5,7 @@ A small Redis whose scripts are transactions, on Blood's `kv`. It speaks Redis's
 ```sh
 cd examples/store
 ./blood run --release store.main                                    # port 6379, only from this computer
-redis-cli -x SCRIPT.LOAD transfer < transfer.heme
+redis-cli -x SCRIPT.LOAD transfer < transfer.goblish
 redis-cli SET account:ann 100
 redis-cli CALL transfer ann bob 30                                  # 70 and 30
 redis-cli CALL transfer ann bob 100                                 # ERR ann has only 70
@@ -34,14 +34,14 @@ let run args = match args with
 - **An answer means that it's on the disk.** What many clients send at the same time is written together. If the computer stops in
   the middle of that, each script is there completely or not at all.
 - **Scripts are checked when they're loaded**, and one with a mistake doesn't take the place of the old one. They're kept in the
-  store. `run` has to be a `List<Str> => Reply`: see [`reply.heme`](reply.heme).
+  store. `run` has to be a `List<Str> => Reply`: see [`reply.goblish`](reply.goblish).
 - **For a script everything is text.** Clients can store any bytes, but a script that reads some that aren't UTF-8 fails.
 
 The commands are `PING`, `GET`, `SET key value`, `DEL`, `EXISTS`, `INCR`, `SCAN cursor [MATCH pattern] [COUNT count]`,
 `SCRIPT.LOAD name source` and `CALL name [argument]...`. There are no passwords, no times when keys end, and only version 2 of the
 protocol.
 
-[`limit.heme`](limit.heme) allows something so many times in so long, and [`richest.heme`](richest.heme) looks through many keys.
+[`limit.goblish`](limit.goblish) allows something so many times in so long, and [`richest.goblish`](richest.goblish) looks through many keys.
 
 On one computer, with 100 commands sent at once: a million calls a second of a script that does nothing, 57,000 of `transfer`, and
 91,000 `SET`s. A single `SET` takes 1 ms, and that's the disk. A `Store.get` in a script takes 0.6 µs, and half of that is for

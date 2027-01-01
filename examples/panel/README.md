@@ -6,9 +6,9 @@ programs run.
 ```sh
 ./blood build --release panel.main -o ~/.local/bin/panel      # with a whole path, as this runs in a folder of its own
 cd some/project
-panel ~/code/heme/examples/panel/history.heme                 # the files that git knows, and their history
-panel ~/code/heme/examples/panel/tests.heme                   # what `blood test --json` says, failures first
-panel ~/code/heme/examples/panel/tests.heme ./blood test --json
+panel ~/code/goblish/examples/panel/history.goblish                 # the files that git knows, and their history
+panel ~/code/goblish/examples/panel/tests.goblish                   # what `blood test --json` says, failures first
+panel ~/code/goblish/examples/panel/tests.goblish ./blood test --json
 ```
 
 ```fsharp
@@ -28,7 +28,7 @@ let plugin (args: List<Str>) = Ui.panel { title = "Counter", start = (0, []), vi
 ```
 
 - **The state can be anything.** `on` gets it with each event and gives the next one, and `view` says what it looks like. The host
-  only gets functions, and the state is inside of them: see `made` in [`ui.heme`](ui.heme). So the host needs no type for it.
+  only gets functions, and the state is inside of them: see `made` in [`ui.goblish`](ui.goblish). So the host needs no type for it.
 - **A script does nothing itself.** It gives a list of what it wants done. `Run` has a function for the output, which gets the
   state there is *by then*, so keys work while a program runs. With an effect instead, the script would wait, and so would you.
 - **You're asked before a program is run** for the first time, by its name. The answer is for any arguments, so think twice about

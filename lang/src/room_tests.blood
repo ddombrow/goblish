@@ -1,0 +1,161 @@
+/// Making room in the middle of a call.
+namespace goblish
+
+/// What `main` gives, and how many steps went into making room.
+priv fn roomy(src: str, megabytes: u64, shake: u64) -> (str, u64) needs { Natives } {
+    let p = match Host.new().compile(src) { .Ok(p) => p.clone(), .Err(all) => return ("refused: ${all[0].message}", 0) }
+    try {
+        let vm = Vm.new(p.code, Limits { max_steps: 200000000, max_bytes: megabytes * 1048576 })?
+        vm.heap.shake = shake
+        let (v, layout) = vm.work_out(p, "main", [], false)?
+        let out = vm.hand_out(p.code, layout, v ?? .Unit)?
+        (out.text() ?? "no text", vm.heap.tidied)
+    } catch {
+        Fault { message, .. } => (message.clone(), 0)
+        RunError { fault, .. } => (fault.message.clone(), 0)
+    }
+}
+
+/// The same for `x ()`, which may start tasks.
+priv fn with_tasks(src: str, bytes: u64) -> str needs { Natives } {
+    let host = Host.new()
+    host.tasks()
+    let p = match host.compile(src) { .Ok(p) => p.clone(), .Err(all) => return "refused: ${all[0].message}" }
+    try {
+        let one = p.start(Limits { max_steps: 200000000, max_bytes: bytes })?
+        match one.begin("x", [.Unit])? { .Done(a) => a.value.text() ?? "no text", _ => "it waits" }
+    } catch { e => e.fault.message.clone() }
+}
+
+test "there's room for tasks too" {
+    provide { goblish.Natives.None } {
+        let src = "let x () =\n    let mut n = 0\n    for i in [1..300] do\n        let t = List.repeat (100 + i * 37 % 1000) i\n        n <- n + List.sum (Task.all (List.map (fun k -> fun () -> k + List.len t % 2) [1..100])) - List.len t % 2 * 100\n    $\"{n}\""
+        for i in 0..40u64 { assert with_tasks(src, 300000 + i * 7919) == "1515000" }
+    }
+}
+
+test "what a call gives needs no room for the rest of it" {
+    provide { goblish.Natives.None } {
+        let src = "let main =\n    let rest = List.repeat 300000 1\n    Str.repeat (List.len rest * 10) \"a\""
+        let (said, steps) = roomy(src, 9, 0)
+        assert said.len() == 3000000 && steps > 0
+    }
+}
+
+test "making room counts as steps" {
+    provide { goblish.Natives.None } {
+        // What stays has to be looked at each time, so with less room there are more.
+        let src = "let main =\n    let all = List.map (fun i -> [i]) [1..100000]\n    let mut n = 0\n    for i in [1..5000] do n <- n + List.len (List.repeat 1000 i)\n    $\"{n + List.len all}\""
+        let .Ok(p) = Host.new().compile(src) else { assert false; return }
+        let steps: Vec<u64> = []
+        for m in [12u64, 24, 512] { steps.push(p.answer("main", [], Limits { max_steps: 200000000, max_bytes: m * 1048576 })?.steps) }
+        assert steps[0] > steps[1] * 5 / 4 && steps[1] > steps[2] * 5 / 4
+        // When hardly anything can go it isn't worth it, and that's a lack of memory and not of time.
+        let full = "let main =\n    let all = List.map (fun i -> [i, i, i]) [1..100000]\n    let mut n = 0\n    while true do n <- n + List.len (List.repeat 10 n)\n    $\"{n + List.len all}\""
+        assert roomy(full, 9, 0).0 == "this needed too much memory"
+    }
+}
+
+priv const LISTS: str = "let main =\n    let mut n = 0\n    for i in [1..20000] do\n        let t = List.repeat 1000 i\n        n <- n + List.len t\n    $\"{n}\""
+
+test "what isn't used any more is no limit" {
+    provide { goblish.Natives.None } {
+        for (src, want) in [
+            (LISTS, "20000000")
+            ("let add m i = Map.set $$\"{i % 5000}\" i m\nlet main = $\"{[0..99999] |> List.fold add Map.empty |> Map.values |> List.sum}\"", "487497500")
+            // Text, and in calls that aren't done yet.
+            ("let rec go n s = if n = 0 then Str.len s else go (n - 1) (Str.repeat 2000 \"ab\" |> Str.take (1000 + n % 7))\nlet main = $\"{go 50000 \"\"}\"", "1001")
+            ("let rec deep n =\n    let big = List.repeat 2000 n\n    if n = 0 then 0 else List.len big + deep (n - 1) - 1999\nlet main = $\"{List.sum (List.map (fun _ -> deep 100) [1..60])}\"", "6000")
+        ] {
+            let (said, steps) = roomy(src, 16, 0)
+            assert (said, steps > 0) == (want.clone(), true)
+            assert roomy(src, 512, 0) == (want.clone(), 0)
+        }
+    }
+}
+
+test "what's really used is one" {
+    provide { goblish.Natives.None } {
+        for src in [
+            "let main = [1..20000] |> List.map (fun i -> List.repeat 1000 i) |> List.len |> Int.to_str"
+            "let main =\n    let mut all = []\n    for i in [1..20000] do all <- List.repeat 1000 i :: all\n    $\"{List.len all}\""
+            "let rec deep n = 1 + deep (n + 1)\nlet main = $\"{deep 0}\""
+            "let main = Str.repeat 100000000 \"a\""
+            "let main =\n    let mut s = \"a\"\n    while true do s <- s + s\n    s"
+        ] { assert roomy(src, 16, 0) == ("this needed too much memory", 0) }
+    }
+}
+
+test "whatever is going on, it stays as it is" {
+    provide { goblish.Natives.None } {
+        for (src, want) in [
+            // Functions that hold something, and those that lack arguments or are given more than they take.
+            ("let add a b c = a + b * 10 + c * 100\nlet pick n = if n % 2 = 0 then add n else fun b c -> n * b * c\nlet main =\n    let mut s = 0\n    for i in [1..300] do s <- s + (pick i 2 3) + List.sum (List.map (add i 1) [i, i + 1])\n    $\"{s}\"", "")
+            ("let rec even l = match l with [] -> true | _ :: rest -> odd rest\nand odd l = match l with [] -> false | _ :: rest -> even rest\nlet main = $\"{[1..200] |> List.map (fun n -> List.range 0 n) |> List.filter even |> List.len}\"", "100")
+            ("type T = Leaf | Node of T * Int * T\nlet rec put x t = match t with Leaf -> Node (Leaf, x, Leaf) | Node (l, y, r) -> if x < y then Node (put x l, y, r) else Node (l, y, put x r)\nlet rec sum t = match t with Leaf -> 0 | Node (l, x, r) -> sum l + x + sum r\nlet main = $\"{[1..300] |> List.fold (fun t i -> put (i * 7919 % 1009) t) Leaf |> sum}\"", "")
+            ("let main =\n    let mut m = Map.empty\n    for i in [1..400] do\n        m <- Map.set $\"{i * 7919 % 211}\" [i, i + 1] m\n        if i % 5 = 0 then m <- Map.remove $\"{i}\" m\n    Debug.show (Map.to_list m)", "")
+            ("let words = Str.split \" \" \"the quick brown fox jumps over the lazy dog\"\nlet main = [1..60] |> List.map (fun i -> words |> List.sort_by (fun w -> Str.drop (i % 3) w) |> List.map (fun w -> $\"{w}{i}\") |> Str.join \"-\") |> Str.concat |> Str.len |> Int.to_str", "")
+            // Whole maps, in order, in any order, and with keys that are there twice.
+            ("let main =\n    let pairs = List.map (fun i -> (Int.to_str (i * 7919 % 97), [i])) [1..150]\n    let m = Map.of_list pairs\n    let n = Map.map (fun k v -> Str.len k :: v) m\n    let fields = List.map (fun i -> \"\\\"\" + Int.to_str (i * 31 % 13) + \"\\\":[\" + Int.to_str i + \"]\") [1..60]\n    let text = \"{\" + Str.join \",\" fields + \"}\"\n    Debug.show (Map.to_list n, Map.to_list (Map.of_list (Map.to_list n)), Json.parse text)", "")
+            // More arguments than it takes, ever deeper, and long lists.
+            ("let pick n = if n % 2 = 0 then fun a b -> a + b else fun a b -> a - b\nlet rec deep n a = if n = 0 then a else 1 + pick n (deep (n - 1) a) n\nlet rec far n = if n = 0 then fun a b c -> a + b + c else fun a b c -> 1 + far (n - 1) b c a\nlet main = $\"{deep 400 3} {far 400 1 2 3}\"", "")
+            ("let f a = [${"a + 1, a, 7, ".repeat(100)}a]\nlet main = $\"{[1..80] |> List.map (fun i -> List.sum (f i) + List.len (f i)) |> List.sum}\"", "")
+            ("let rec down n = if n = 0 then [] else n :: down (n - 1)\nlet main = $\"{down 500 |> List.group_by (fun x -> $\"{x % 7}\") |> Debug.show}\"", "")
+        ] {
+            let (plain, _) = roomy(src, 64, 0)
+            assert !plain.starts_with("this ") && !plain.starts_with("refused") && (want == "" || plain == want)
+            for seed in 1..40u64 { assert roomy(src, 64, seed * 2 + 1).0 == plain }
+        }
+    }
+}
+
+test "a call that had to be started with `begin` leaves nothing" {
+    provide { goblish.Natives.None } {
+        let host = Host.new()
+        host.effect("Host.put", "Str => Unit")?
+        let .Ok(p) = host.compile("let f n = Host.put (Str.repeat n \"ab\")") else { assert false; return }
+        let one = p.start(Limits { max_bytes: 1000000 })?
+        let used: Vec<u64> = []
+        for _i in 0..200u64 {
+            let why = try { one.call("f", [.Int(5000)])?; "" } catch { e => e.fault.message.clone() }
+            assert why.contains("`begin`")
+            one.tidy()
+            used.push(one.used())
+        }
+        assert used[199] == used[0]
+    }
+}
+
+test "there's room for what the host gives a call that waits" {
+    provide { goblish.Natives.None } {
+        let host = Host.new()
+        host.effect("Host.get", "Unit => Str")?
+        // What it has made before it waits isn't used any more, but not enough for that to go by itself.
+        let .Ok(p) = host.compile("let rec size n k = if k = 0 then n else size (List.len (List.repeat n k)) (k - 1)\nlet f n =\n    let all = size n 1\n    let text = Host.get ()\n    all + Str.len text") else { assert false; return }
+        for n in 0..12i64 {
+            let one = p.start(Limits { max_bytes: 4000000 })?
+            let .Asks { new, .. } = one.begin("f", [.Int(n * 300)])? else { assert false; return }
+            // Without any of that there's always enough.
+            let step = one.resume(new[0].id, .Ok(.Str("a".repeat(3970000))))?
+            assert step is .Done(a) && a.value.int() == .Some(3970000 + n * 300)
+        }
+    }
+}
+
+test "room that nothing was in isn't found again and again" {
+    // Values that hardly fit once, so that they move within the same place, and leave some room there.
+    let h = Heap.new(Limits { max_steps: 1000000000, max_bytes: 1000000 })
+    h.room(40000)?
+    for i in 0..40000i64 { h.vals.push(.Int(i)) }
+    let roots: Vec<Val> = [.List { block: NO_BLOCK, from: 0, len: 30000 }]
+    assert h.tidy([], 0, mut roots, true) && h.vals.len() == 30000
+    // Now nothing can go.
+    assert !h.tidy([], 0, mut roots, true)
+    // Unused room that's given back is worth it, even if no value goes.
+    let h = Heap.new(Limits { max_steps: 1000000000, max_bytes: 1000000 })
+    h.room(30000)?
+    for i in 0..5000i64 { h.vals.push(.Int(i)) }
+    let left = h.left
+    let roots: Vec<Val> = [.List { block: NO_BLOCK, from: 0, len: 5000 }]
+    assert h.tidy([], 0, mut roots, true) && h.left == left + 25000 * 16
+}

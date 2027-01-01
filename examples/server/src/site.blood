@@ -70,14 +70,14 @@ pub fn Hall.answer(hall: Hall, conn: http.ConnId, move answer: http.Response) {
 }
 
 /// What a script gets for a request, or `None` if it isn't text.
-pub fn request_value(req: http.Request, settings: Settings) -> Option<heme.Value> {
+pub fn request_value(req: http.Request, settings: Settings) -> Option<goblish.Value> {
     // The number of an upstream is its place in the settings.
-    let upstreams: Vec<(str, heme.Value)> = []
+    let upstreams: Vec<(str, goblish.Value)> = []
     for i in 0..settings.upstreams.len() { upstreams.push((settings.upstreams[i].name.clone(), .Handle { kind: "Upstream", id: i })) }
     let body = std.bytes.to_str(req.body_bytes()) catch { std.Malformed { .. } => return .None }
-    let query: Vec<(str, heme.Value)> = []
+    let query: Vec<(str, goblish.Value)> = []
     for (name, value) in http.Form.parse(std.bytes.to_str(req.query()) ?? "") { query.push((name.clone(), .Str(value.clone()))) }
-    let headers: Vec<(str, heme.Value)> = []
+    let headers: Vec<(str, goblish.Value)> = []
     let from = req.head.headers.off.to_u64()
     let lines = std.bytes.to_str(req.rx.view_range(from, from + req.head.headers.len.to_u64())) ?? ""
     for line in std.text.split(lines, "\r\n") {
@@ -94,7 +94,7 @@ pub fn request_value(req: http.Request, settings: Settings) -> Option<heme.Value
 priv const NOT_FOR_SCRIPTS: [str; 5] = ["connection", "content-length", "date", "keep-alive", "transfer-encoding"]
 
 /// What a script gives as an answer.
-pub fn response(given: heme.Value) -> Result<http.Response, str> {
+pub fn response(given: goblish.Value) -> Result<http.Response, str> {
     let status = if given.field("status") is .Some(s) { s.int() ?? 0 } else { 0 }
     if status < 200 || status > 599 { return .Err("$status is no status") }
     let r = http.Response.text(status.to_u16(), if given.field("body") is .Some(b) { b.text() ?? "" } else { "" })

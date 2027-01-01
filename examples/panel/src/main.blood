@@ -1,9 +1,9 @@
-/// Panels in the terminal that are scripts, as plugins of an editor could be. `ui.heme` is what they're made of.
+/// Panels in the terminal that are scripts, as plugins of an editor could be. `ui.goblish` is what they're made of.
 ///
 ///     ./blood build --release panel.main
-///     panel tests.heme                      runs `blood test --json` here
-///     panel tests.heme ./blood test --json
-///     panel history.heme                    the files that git knows, and their history
+///     panel tests.goblish                      runs `blood test --json` here
+///     panel tests.goblish ./blood test --json
+///     panel history.goblish                    the files that git knows, and their history
 ///
 /// A script never does anything itself. It says what it looks like and which programs it wants run, and gets their output as one
 /// more event, so its panel goes on working meanwhile. You're asked before a program is run for the first time.
@@ -16,10 +16,10 @@ priv const IDLE_NS: u64 = 1000000000
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, heme.Natives.None,
+        terminal.HostSys, std.os.Libc, std.os.ExitCleanup, goblish.Natives.None,
     } {
         let args = std.os.args()
-        let why = if args.len() == 0 { "which script? such as `panel tests.heme`" } else { show(args[0], args.view_of()[1..args.len()]) }
+        let why = if args.len() == 0 { "which script? such as `panel tests.goblish`" } else { show(args[0], args.view_of()[1..args.len()]) }
         if why == "" { return 0 }
         std.sys.Stdio.eprintln("panel: $why")
         1
@@ -27,7 +27,7 @@ pub fn main() -> u8 {
 }
 
 /// Reads a script and starts it.
-priv fn load(host: heme.Host, path: str, args: [str]) -> Result<Panel, str> needs { std.sys.Fs, heme.Natives } {
+priv fn load(host: goblish.Host, path: str, args: [str]) -> Result<Panel, str> needs { std.sys.Fs, goblish.Natives } {
     let src = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { .. } => return .Err("$path can't be read")
         std.Malformed { .. } => return .Err("$path isn't text in UTF-8")
@@ -39,10 +39,10 @@ priv fn changed_at(path: str) -> i64 needs { std.sys.Fs } { try { std.sys.Fs.sta
 
 /// Shows a panel until it's closed, and gives what's wrong if it can't be.
 priv fn show(path: str, args: [str]) -> str
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, heme.Natives }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, goblish.Natives }
 {
     // Beside the script.
-    let ui = "${path[0..(try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 })]}ui.heme"
+    let ui = "${path[0..(try { path.rfind("/")? + 1 } catch { std.NotFound { .. } => 0 })]}ui.goblish"
     let made_of = std.sys.Fs.read_text(ui) catch {
         std.sys.IoError { .. } => return "$ui can't be read"
         std.Malformed { .. } => return "$ui isn't text in UTF-8"

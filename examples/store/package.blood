@@ -3,7 +3,7 @@ Package {
     name: "store"
     src: "src"
     deps: [
-        Dep { name: "heme", source: .Path { path: "heme" } }
+        Dep { name: "goblish", source: .Path { path: "goblish" } }
         Dep { name: "kv", source: .Blood, caps: [.Fs] }
     ]
     // Only for the tests.

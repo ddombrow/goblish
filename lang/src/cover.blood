@@ -1,0 +1,249 @@
+/// Whether the patterns of a `match` cover everything, and whether each is of use.
+///
+/// Both are the same question: is there something that a row of patterns matches, and that no row before it does? It's
+/// answered as in Maranget's "Warnings for pattern matching", which also gives an example of what's missing.
+namespace goblish.check
+
+/// What a pattern looks at first.
+@derive(Copy, Eq)
+priv enum Head { Any, Or, Unit, Bool(bool), Int(i64), Str(u32), Tuple, Record(u32), Nil, Cons, Case(Case) }
+
+/// A pattern as it's written, and how loosely: 0 if it needs no parentheses anywhere, 1 for a case with something in it, and
+/// 2 for `a :: b`.
+priv struct Example { text: str, looseness: u32 = 0 }
+
+/// A pattern reduced to that and the patterns for what's in it, which are places in `Table.cells`.
+priv struct Cell { head: Head, args: Vec<u32> }
+
+/// `cells[0]` matches anything.
+priv struct Table { cells: Vec<Cell>, work: u64 = 2000000 }
+
+priv fn Table.add(mut t: Table, head: Head, move args: Vec<u32>) -> u32 {
+    t.cells.push(Cell { head, args })
+    (t.cells.len() - 1).to_u32()
+}
+
+pub fn Checker.cover(mut c: Checker, s: goblish.syntax.Script, what: Cover) {
+    let t = Table { cells: [Cell { head: .Any, args: [] }] }
+    let rows: Vec<Vec<u32>> = []
+    for (p, has_guard) in what.pats {
+        let cell = c.cell_of(s, p, mut t)
+        if what.must == .Match && c.useful(s, mut t, rows, [cell], 0) is .None && t.work > 0 {
+            c.complain(s.pat_spans[p], "nothing gets to this case", "the ones before it cover all it's for")
+        }
+        // With a `when`, it may still leave everything to the next ones.
+        if !has_guard { rows.push([cell]) }
+    }
+    let missing = if t.work == 0 { Option<Vec<Example>>.None } else { c.useful(s, mut t, rows, [0], 0) }
+    if t.work == 0 { return c.complain(what.span, "these patterns are too much to check", "use fewer of them, or a `match` inside another one") }
+    let .Some(example) = missing else { return }
+    let what_is = match what.must { .Match => "this `match`", .Param => "this parameter", .Let | .For => "this pattern" }
+    let is_plain = example[0].text == "_"
+    let hint = match what.must {
+        .Match => if is_plain { "end it with `| _ -> ...`" } else { "add a case for it, or end with `| _ -> ...`" }
+        .Let => "use `match` to say what happens then"
+        .Param | .For => "give it a name, and use `match`"
+    }
+    let message = if is_plain { "$what_is doesn't cover everything" } else { "$what_is doesn't cover `${example[0].text}`" }
+    c.complain(what.span, message, hint)
+}
+
+priv fn Checker.cell_of(c: Checker, s: goblish.syntax.Script, p: u32, mut t: Table) -> u32 {
+    match s.pats[p] {
+        .Any | .Var(_) => 0
+        .Unit => t.add(.Unit, [])
+        .Bool(b) => t.add(.Bool(b), [])
+        .Int(n) => t.add(.Int(n), [])
+        .Str(id) => {
+            // The same text can be in several places.
+            let first = id
+            t.work -= std.num.min(t.work, id.to_u64() / 4)
+            if t.work == 0 { return 0 }
+            for i in 0..id { if s.strings[i] == s.strings[id] { first = i; break } }
+            t.add(.Str(first), [])
+        }
+        .Tuple(list) => {
+            let args = c.cells_of(s, list, mut t)
+            t.add(.Tuple, args)
+        }
+        .Or(list) => {
+            let args = c.cells_of(s, list, mut t)
+            t.add(.Or, args)
+        }
+        .List(list) => {
+            let args = c.cells_of(s, list, mut t)
+            let rest = t.add(.Nil, [])
+            let i = args.len()
+            while i > 0 {
+                i -= 1
+                rest = t.add(.Cons, [args[i], rest])
+            }
+            rest
+        }
+        .Cons { head, tail } => {
+            let args = c.cells_of(s, [head, tail], mut t)
+            t.add(.Cons, args)
+        }
+        .Ctor { arg, .. } => {
+            let .Case(case) = c.out.pat_refs[p] else { return 0 }
+            let args: Vec<u32> = if arg == NONE { [] } else { [c.cell_of(s, arg, mut t)] }
+            t.add(.Case(case), args)
+        }
+        .Record(inits) => {
+            let .Con { con, .. } = c.out.env.nodes[c.out.env.find(c.out.pat_types[p])] else { return 0 }
+            let args: Vec<u32> = Vec.filled(c.out.env.types[con].parts.len(), 0u32)
+            for i in inits {
+                let slot = c.out.pat_slots[i.value]
+                if slot != NONE { args[slot] = c.cell_of(s, i.value, mut t) }
+            }
+            t.add(.Record(con), args)
+        }
+        .Typed { pat, .. } => c.cell_of(s, pat, mut t)
+    }
+}
+
+priv fn Checker.cells_of(c: Checker, s: goblish.syntax.Script, list: Vec<u32>, mut t: Table) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for p in list { out.push(c.cell_of(s, p, mut t)) }
+    out
+}
+
+/// Every head there is next to `head`, with how many things are in each, or nothing if there's no end to them.
+priv fn Checker.heads(c: Checker, head: Head) -> Vec<(Head, u64)> {
+    match head {
+        .Any | .Or | .Int(_) | .Str(_) | .Tuple => []
+        .Unit => [(head, 0)]
+        .Bool(_) => [(.Bool(true), 0), (.Bool(false), 0)]
+        .Record(con) => [(head, c.out.env.types[con].parts.len())]
+        .Nil | .Cons => [(.Nil, 0), (.Cons, 2)]
+        .Case(case) => {
+            let out: Vec<(Head, u64)> = []
+            let parts = c.out.env.types[case.con].parts.clone()
+            for i in 0..parts.len() { out.push((.Case(Case { con: case.con, case: i.to_u32() }), if parts[i].ty == NONE { 0 } else { 1 })) }
+            out
+        }
+    }
+}
+
+/// Adds what's left of `row` once its first pattern has seen `head`, if it lets that through.
+priv fn narrow(t: Table, row: Vec<u32>, head: Head, size: u64, mut out: Vec<Vec<u32>>) {
+    let cell = t.cells[row[0]].args.clone()
+    let own = t.cells[row[0]].head
+    if own == .Or {
+        for x in cell {
+            let one = row.clone()
+            one[0] = x
+            narrow(t, one, head, size, mut out)
+        }
+        return
+    }
+    if own != .Any && own != head { return }
+    let rest: Vec<u32> = if own == .Any { Vec.filled(size, 0u32) } else { cell }
+    for i in 1..row.len() { rest.push(row[i]) }
+    out.push(rest)
+}
+
+priv fn heads_in(t: Table, cell: u32, mut out: Vec<(Head, u64)>) {
+    let head = t.cells[cell].head
+    if head == .Or { for x in t.cells[cell].args { heads_in(t, x, mut out) } }
+    else if head != .Any {
+        for (h, _) in out { if h == head { return } }
+        out.push((head, t.cells[cell].args.len()))
+    }
+}
+
+/// Something that `row` matches and none of `rows` do, as text for each of its patterns.
+priv fn Checker.useful(c: Checker, s: goblish.syntax.Script, mut t: Table, rows: Vec<Vec<u32>>, row: Vec<u32>, depth: u64) -> Option<Vec<Example>> {
+    let cost = (rows.len() + 1) * (row.len() + 1)
+    if t.work <= cost || depth > 400 { t.work = 0 }
+    if t.work == 0 { return .None }
+    t.work -= cost
+    if row.len() == 0 { return if rows.len() == 0 { .Some([]) } else { .None } }
+    let head = t.cells[row[0]].head
+    if head == .Or {
+        for x in t.cells[row[0]].args.clone() {
+            let one = row.clone()
+            one[0] = x
+            if c.useful(s, mut t, rows, one, depth + 1) is .Some(found) { return .Some(found) }
+        }
+        return .None
+    }
+    if head != .Any { return c.useful_with(s, mut t, rows, row, head, t.cells[row[0]].args.len(), depth) }
+    let seen: Vec<(Head, u64)> = []
+    for r in rows { heads_in(t, r[0], mut seen) }
+    // Tuples are the only thing of their type.
+    let all: Vec<(Head, u64)> = if seen.len() == 0 { [] } else if seen[0].0 == .Tuple { seen.clone() } else { c.heads(seen[0].0) }
+    let missing = Example { text: "_" }
+    for (h, size) in all {
+        let is_seen = false
+        for (k, _) in seen { if k == h { is_seen = true } }
+        if !is_seen && missing.text == "_" {
+            let blanks: Vec<Example> = []
+            for _i in 0..size { blanks.push(Example { text: "_" }) }
+            missing = c.example(s, h, blanks)
+        }
+    }
+    if all.len() > 0 && missing.text == "_" {
+        for (h, size) in all { if c.useful_with(s, mut t, rows, row, h, size, depth) is .Some(found) { return .Some(found) } }
+        return .None
+    }
+    // None of the rows look for `missing`, so only those that take anything are left.
+    let left: Vec<Vec<u32>> = []
+    for r in rows { if takes_any(t, r[0]) { left.push(r[1..r.len()].to_vec()) } }
+    let .Some(found) = c.useful(s, mut t, left, row[1..row.len()].to_vec(), depth + 1) else { return .None }
+    let out: Vec<Example> = [missing]
+    for f in found { out.push(f.clone()) }
+    .Some(out)
+}
+
+priv fn takes_any(t: Table, cell: u32) -> bool {
+    if t.cells[cell].head == .Or { for x in t.cells[cell].args { if takes_any(t, x) { return true } } }
+    t.cells[cell].head == .Any
+}
+
+priv fn Checker.useful_with(c: Checker, s: goblish.syntax.Script, mut t: Table, rows: Vec<Vec<u32>>, row: Vec<u32>, head: Head, size: u64, depth: u64) -> Option<Vec<Example>> {
+    let left: Vec<Vec<u32>> = []
+    for r in rows { narrow(t, r, head, size, mut left) }
+    let own: Vec<Vec<u32>> = []
+    narrow(t, row, head, size, mut own)
+    let .Some(found) = c.useful(s, mut t, left, own[0], depth + 1) else { return .None }
+    let args: Vec<Example> = []
+    for i in 0..size { args.push(found[i].clone()) }
+    let out: Vec<Example> = [c.example(s, head, args)]
+    for i in size..found.len() { out.push(found[i].clone()) }
+    .Some(out)
+}
+
+/// `x` with parentheses if it's looser than `most`.
+priv fn Example.within(x: Example, most: u32) -> str { if x.looseness > most { "(${x.text})" } else { x.text.clone() } }
+
+/// The pattern with `head`, and `args` for what's in it.
+priv fn Checker.example(c: Checker, s: goblish.syntax.Script, head: Head, args: Vec<Example>) -> Example {
+    let plain = match head {
+        .Any | .Or => "_"
+        .Unit => "()"
+        .Bool(b) => "$b"
+        .Int(n) => "$n"
+        .Str(id) => "\"${s.strings[id]}\""
+        .Tuple => {
+            let all: Vec<str> = []
+            for a in args { all.push(a.text.clone()) }
+            "(${std.text.join(all, ", ")})"
+        }
+        .Record(con) => {
+            let fields: Vec<str> = []
+            for i in 0..args.len() { if args[i].text != "_" { fields.push("${c.out.env.types[con].parts[i].name} = ${args[i].text}") } }
+            if fields.len() == 0 { "_" } else { "{ ${std.text.join(fields, ", ")} }" }
+        }
+        .Nil => "[]"
+        .Cons => return Example { text: "${args[0].within(1)} :: ${args[1].text}", looseness: 2 }
+        .Case(case) => {
+            let info: view TypeInfo = c.out.env.types[case.con]
+            // Those of `Json` only have a name with their module.
+            let name = if case.con == JSON { "${info.module}.${info.parts[case.case].name}" } else { info.parts[case.case].name.clone() }
+            if args.len() > 0 { return Example { text: "$name ${args[0].within(0)}", looseness: 1 } }
+            name
+        }
+    }
+    Example { text: plain }
+}

@@ -1,17 +1,17 @@
 #!/bin/sh
 # Runs the project's Blood compiler for this example: `./blood test`, `./blood run server.main`, and so on.
 #
-# The example needs Blood's `http` package, which is downloaded the first time, so it isn't part of Heme's own workspace.
-# This makes one in `.blood/stage`, as a project of its own would be: the example, with copies of Heme in `heme` and `loop`.
+# The example needs Blood's `http` package, which is downloaded the first time, so it isn't part of Goblish's own workspace.
+# This makes one in `.blood/stage`, as a project of its own would be: the example, with copies of Goblish in `goblish` and `loop`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 stage="$here/.blood/stage"
-rm -rf "$stage/src" "$stage/heme" "$stage/loop" "$stage/routes" "$stage"/*.heme
-mkdir -p "$stage/heme" "$stage/loop"
-cp -R "$root/heme/src" "$root/heme/package.blood" "$stage/heme/"
+rm -rf "$stage/src" "$stage/goblish" "$stage/loop" "$stage/routes" "$stage"/*.goblish
+mkdir -p "$stage/goblish" "$stage/loop"
+cp -R "$root/lang/src" "$root/lang/package.blood" "$stage/goblish/"
 cp -R "$root/loop/src" "$root/loop/package.blood" "$stage/loop/"
-cp -R "$here/src" "$here/routes" "$here/package.blood" "$here/heme.api" "$here"/*.heme "$here/README.md" "$stage/"
+cp -R "$here/src" "$here/routes" "$here/package.blood" "$here/goblish.api" "$here"/*.goblish "$here/README.md" "$stage/"
 cp "$here/stage.blood" "$stage/workspace.blood"
 cd "$stage"
 if [ -e "$here/package.lock" ]; then
