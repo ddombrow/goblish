@@ -9,6 +9,7 @@ Added:
 - `goblish lsp` is a language server, for mistakes while typing, types, definitions, uses, new names, what can come next, what a function
   takes, and the outline of a file.
 - A tree-sitter grammar in `editors/tree-sitter-goblish`, with queries for colours and text objects.
+- Extensions for VS Code and Zed, in `editors`. They aren't in the shops yet, so their READMEs say how to install them.
 - `Calling.arrows` says if a function has effects, after which parameter.
 
 ## 0.5.0

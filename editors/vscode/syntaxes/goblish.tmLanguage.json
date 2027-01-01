@@ -1,0 +1,341 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Goblish",
+  "scopeName": "source.goblish",
+  "patterns": [
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "code": {
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#text"
+        },
+        {
+          "include": "#character"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#definition"
+        },
+        {
+          "include": "#keyword"
+        },
+        {
+          "include": "#name"
+        },
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "#operator"
+        }
+      ]
+    },
+    "comment": {
+      "name": "comment.line.double-slash.goblish",
+      "match": "//.*$"
+    },
+    "text": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.goblish",
+          "begin": "\\$\"\"\"",
+          "end": "\"\"\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.goblish"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.goblish"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.goblish",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "include": "#hole"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.triple.goblish",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.goblish"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.goblish"
+            }
+          },
+          "patterns": []
+        },
+        {
+          "name": "string.quoted.double.goblish",
+          "begin": "\\$\"",
+          "end": "\"|$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.goblish"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.goblish"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.goblish",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "name": "constant.character.escape.goblish",
+              "match": "\\\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[ntr0\\\\\"'])"
+            },
+            {
+              "name": "invalid.illegal.escape.goblish",
+              "match": "\\\\."
+            },
+            {
+              "include": "#hole"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.goblish",
+          "begin": "\"",
+          "end": "\"|$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.goblish"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.goblish"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.goblish",
+              "match": "\\\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[ntr0\\\\\"'])"
+            },
+            {
+              "name": "invalid.illegal.escape.goblish",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "hole": {
+      "begin": "\\{",
+      "end": "\\}|(?=^(let|type|import)\\b)",
+      "name": "meta.embedded.line.goblish",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.goblish"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.goblish"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}|(?=^(let|type|import)\\b)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.braces.begin.goblish"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.braces.end.goblish"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "character": {
+      "name": "constant.character.goblish",
+      "match": "\\'([ -&(-\\[\\]-~]|\\\\([ntr0\\\\\"']|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))\\'"
+    },
+    "number": {
+      "patterns": [
+        {
+          "name": "constant.numeric.goblish",
+          "match": "\\b0x[0-9a-fA-F_]+\\b|\\b0o[0-7_]+\\b|\\b0b[01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.goblish",
+          "match": "\\b[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9][0-9_]*)?\\b"
+        }
+      ]
+    },
+    "definition": {
+      "patterns": [
+        {
+          "match": "\\b(let)\\s+(rec)\\s+([a-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.goblish"
+            },
+            "2": {
+              "name": "keyword.other.goblish"
+            },
+            "3": {
+              "name": "entity.name.function.goblish"
+            }
+          }
+        },
+        {
+          "match": "\\b(let|and)\\s+(?!(?:mut|mutable|rec)\\b)([a-z_][A-Za-z0-9_]*)(?=\\s+[A-Za-z0-9_(\\[{\"-])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.goblish"
+            },
+            "2": {
+              "name": "entity.name.function.goblish"
+            }
+          }
+        },
+        {
+          "match": "\\b(type)\\s+([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.goblish"
+            },
+            "2": {
+              "name": "entity.name.type.goblish"
+            }
+          }
+        },
+        {
+          "match": "\\b(import)\\s+([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.goblish"
+            },
+            "2": {
+              "name": "entity.name.namespace.goblish"
+            }
+          }
+        }
+      ]
+    },
+    "keyword": {
+      "patterns": [
+        {
+          "name": "keyword.control.goblish",
+          "match": "\\b(if|then|else|elif|match|with|when|function|while|for|in|do)\\b"
+        },
+        {
+          "name": "storage.modifier.goblish",
+          "match": "\\b(mut|mutable)\\b"
+        },
+        {
+          "name": "keyword.other.goblish",
+          "match": "\\b(let|rec|and|type|import|of|fun|fn)\\b"
+        },
+        {
+          "name": "constant.language.goblish",
+          "match": "\\b(true|false)\\b"
+        }
+      ]
+    },
+    "name": {
+      "patterns": [
+        {
+          "match": "\\b([A-Z][A-Za-z0-9_]*)(\\.)([a-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.goblish"
+            },
+            "2": {
+              "name": "punctuation.accessor.goblish"
+            },
+            "3": {
+              "name": "entity.name.function.goblish"
+            }
+          }
+        },
+        {
+          "match": "\\b([A-Z][A-Za-z0-9_]*)(\\.)(?=[A-Z])",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.goblish"
+            },
+            "2": {
+              "name": "punctuation.accessor.goblish"
+            }
+          }
+        },
+        {
+          "name": "entity.name.type.goblish",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "entity.name.type.parameter.goblish",
+          "match": "'[a-z_][A-Za-z0-9_]*"
+        },
+        {
+          "match": "(\\|>)\\s*(?!(?:fun|fn|function|if|match)\\b)([a-z_][A-Za-z0-9_]*)\\b(?!\\.)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.goblish"
+            },
+            "2": {
+              "name": "entity.name.function.goblish"
+            }
+          }
+        },
+        {
+          "match": "(?<=[A-Za-z0-9_)])(\\.)([a-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.goblish"
+            },
+            "2": {
+              "name": "variable.other.property.goblish"
+            }
+          }
+        },
+        {
+          "name": "variable.other.goblish",
+          "match": "\\b[a-z_][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "operator": {
+      "name": "keyword.operator.goblish",
+      "match": "\\|>|\\|\\||&&|->|=>|<-|<>|<=|>=|::|\\.\\.|[=<>+\\-*/%@|]"
+    }
+  }
+}

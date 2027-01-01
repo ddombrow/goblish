@@ -1,0 +1,42 @@
+{
+  "name": "goblish",
+  "displayName": "Goblish",
+  "description": "Colours, mistakes while typing, types, completion and more for Goblish scripts",
+  "version": "0.5.0",
+  "publisher": "ddombrow",
+  "license": "MIT",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/ddombrow/goblish.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.91.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": "limited", "description": "Only colours, as the language server needs files on disk." }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "goblish", "aliases": ["Goblish"], "extensions": [".goblish"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "goblish", "scopeName": "source.goblish", "path": "./syntaxes/goblish.tmLanguage.json" },
+      { "scopeName": "markdown.goblish.codeblock", "path": "./syntaxes/markdown.json", "injectTo": ["text.html.markdown"], "embeddedLanguages": { "meta.embedded.block.goblish": "goblish" } }
+    ],
+    "configurationDefaults": {
+      "[goblish]": { "editor.insertSpaces": true, "editor.tabSize": 4 }
+    },
+    "configuration": {
+      "title": "Goblish",
+      "properties": {
+        "goblish.path": {
+          "type": "string",
+          "default": "goblish",
+          "scope": "machine",
+          "markdownDescription": "The `goblish` command, which is also the language server. Without a `/`, it's looked for in `PATH`."
+        }
+      }
+    },
+    "commands": [{ "command": "goblish.restart", "title": "Restart Language Server", "category": "Goblish" }]
+  },
+  "dependencies": { "vscode-languageclient": "12.0.0" }
+}
