@@ -1,5 +1,5 @@
 /// The `workspace.blood` that the script `blood` makes for this example.
 Workspace {
     members: [".", "goblish"]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
 }
