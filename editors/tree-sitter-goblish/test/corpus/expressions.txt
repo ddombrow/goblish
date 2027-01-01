@@ -1,0 +1,292 @@
+========================================
+How tightly operators bind
+========================================
+let a = x |> f || b && c = d
+let b = 1 + 2 * 3 - 4
+let c = 1 :: 2 :: [] @ d
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (binary
+        (binary
+          (identifier)
+          (identifier))
+        (binary
+          (identifier)
+          (binary
+            (identifier)
+            (identifier))))))
+  (let
+    (value_binding
+      (identifier)
+      (binary
+        (binary
+          (number)
+          (binary
+            (number)
+            (number)))
+        (number))))
+  (let
+    (value_binding
+      (identifier)
+      (binary
+        (binary
+          (number)
+          (binary
+            (number)
+            (list)))
+        (identifier)))))
+
+========================================
+Minus
+========================================
+let a = f -1 - 2
+let b = a -x.y
+let c = -f x
+let d = (-1, (-))
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (binary
+        (call
+          (identifier)
+          (negation
+            (number)))
+        (number))))
+  (let
+    (value_binding
+      (identifier)
+      (call
+        (identifier)
+        (negation
+          (field_access
+            (identifier)
+            (field_name
+              (identifier)))))))
+  (let
+    (value_binding
+      (identifier)
+      (negation
+        (call
+          (identifier)
+          (identifier)))))
+  (let
+    (value_binding
+      (identifier)
+      (tuple
+        (negation
+          (number))
+        (operator_function)))))
+
+========================================
+Names with dots
+========================================
+let a = List.map Ui.Dot r.x.y (f x).z
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (call
+        (qualified
+          (module)
+          (identifier))
+        (qualified
+          (module)
+          (constructor))
+        (field_access
+          (field_access
+            (identifier)
+            (field_name
+              (identifier)))
+          (field_name
+            (identifier)))
+        (field_access
+          (parenthesized
+            (call
+              (identifier)
+              (identifier)))
+          (field_name
+            (identifier)))))))
+
+========================================
+Records and lists
+========================================
+let a = { r.x with y = 1, z = 2 }
+let b = [1..n - 1]
+let c = []
+let d = { x = 1 }
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (record
+        (field_access
+          (identifier)
+          (field_name
+            (identifier)))
+        (field
+          (field_name
+            (identifier))
+          (number))
+        (field
+          (field_name
+            (identifier))
+          (number)))))
+  (let
+    (value_binding
+      (identifier)
+      (range
+        (number)
+        (binary
+          (identifier)
+          (number)))))
+  (let
+    (value_binding
+      (identifier)
+      (list)))
+  (let
+    (value_binding
+      (identifier)
+      (record
+        (field
+          (field_name
+            (identifier))
+          (number))))))
+
+========================================
+Brackets
+========================================
+let a = ()
+let b = (x : List<Int>)
+let c = (1, 2)
+let d = (+)
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (unit)))
+  (let
+    (value_binding
+      (identifier)
+      (typed
+        (identifier)
+        (named_type
+          (type_name)
+          (type_arguments
+            (named_type
+              (type_name)))))))
+  (let
+    (value_binding
+      (identifier)
+      (tuple
+        (number)
+        (number))))
+  (let
+    (value_binding
+      (identifier)
+      (operator_function))))
+
+========================================
+Text
+========================================
+let a = "// \"no\" comment\n"
+let b = $"{a + "x"} {{no}} {r.x}!"
+let c = """a "b" \
+ c"""
+let d = $"""
+  {f "}"} {{"""
+let e = 'a' + '\n' + '\u00e9'
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (string
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence))))
+  (let
+    (value_binding
+      (identifier)
+      (text
+        (hole
+          (binary
+            (identifier)
+            (string
+              (string_content))))
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (hole
+          (field_access
+            (identifier)
+            (field_name
+              (identifier))))
+        (string_content))))
+  (let
+    (value_binding
+      (identifier)
+      (string
+        (string_content))))
+  (let
+    (value_binding
+      (identifier)
+      (text
+        (string_content)
+        (hole
+          (call
+            (identifier)
+            (string
+              (string_content))))
+        (string_content)
+        (escape_sequence))))
+  (let
+    (value_binding
+      (identifier)
+      (binary
+        (binary
+          (character)
+          (character))
+        (character)))))
+
+========================================
+Numbers
+========================================
+let a = [0xFF, 0b1_0, 1_000, 1.5e-3, 2e5]
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (list
+        (number)
+        (number)
+        (number)
+        (number)
+        (number)))))

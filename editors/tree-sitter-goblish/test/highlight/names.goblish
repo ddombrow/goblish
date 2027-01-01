@@ -1,0 +1,19 @@
+let area (shape: Shape) n =
+// <- keyword
+//  ^ function
+//        ^ variable.parameter
+//               ^ type
+//                      ^ variable.parameter
+//                        ^ operator
+    List.map area $"{n}" |> first
+//  ^ namespace
+//       ^ function
+//                  ^ punctuation.special
+//                          ^ function
+
+let other = if Some shape.size = 1 then "a" else 'b'
+//          ^ keyword.control.conditional
+//             ^ constructor
+//                        ^ variable.other.member
+//                                      ^ string
+//                                               ^ constant.character

@@ -1,0 +1,94 @@
+========================================
+What is missing at the end of a definition
+========================================
+let a = f (1, [2
+let b = match x with
+let c = if a
+let d x =
+let e = "abc
+let f = $"{g 1
+let g = 1 +
+let h = 1
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (call
+        (identifier)
+        (tuple
+          (number)
+          (list
+            (number))))))
+  (let
+    (value_binding
+      (identifier)
+      (match
+        (identifier)
+        (arm))))
+  (let
+    (value_binding
+      (identifier)
+      (if
+        (identifier))))
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier))))
+  (let
+    (value_binding
+      (identifier)
+      (string
+        (string_content))))
+  (let
+    (value_binding
+      (identifier)
+      (text
+        (hole
+          (call
+            (identifier)
+            (number))))))
+  (let
+    (value_binding
+      (identifier)
+      (binary
+        (number))))
+  (let
+    (value_binding
+      (identifier)
+      (number))))
+
+========================================
+The end of the file
+========================================
+let a = { r with x = (1
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (record
+        (identifier)
+        (field
+          (field_name
+            (identifier))
+          (parenthesized
+            (number)))))))
+
+========================================
+What makes no sense
+:error
+========================================
+let a = 1 1.1. = )
+
+// About b.
+let b = 2
+
+---
+
+(source_file)

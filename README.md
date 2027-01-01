@@ -237,6 +237,8 @@ scripts of a folder. It uses `goblish.api` as `goblish check` does, and files th
 
 It wants the whole text at each change, counts columns in UTF-8 or UTF-16, and needs no settings.
 
+[`editors/tree-sitter-goblish`](editors/tree-sitter-goblish) is a grammar for tree-sitter, with queries for colours and text objects.
+
 ## Examples
 
 [`examples/tour.goblish`](examples/tour.goblish) is the language on one page. The others are programs with scripts:

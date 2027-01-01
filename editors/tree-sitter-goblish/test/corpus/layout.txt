@@ -1,0 +1,339 @@
+========================================
+Definitions
+========================================
+import Shapes
+
+// What it is.
+let a = 1
+let f x (y: Int) : Int = x
+let rec g x = h x
+and h x = g x
+
+---
+
+(source_file
+  (import
+    (module))
+  (comment)
+  (let
+    (value_binding
+      (identifier)
+      (number)))
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier)
+        (typed_pattern
+          (identifier)
+          (named_type
+            (type_name))))
+      (named_type
+        (type_name))
+      (identifier)))
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier))
+      (call
+        (identifier)
+        (identifier)))
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier))
+      (call
+        (identifier)
+        (identifier)))))
+
+========================================
+Blocks end by columns
+========================================
+let f x =
+    let mut n = 0
+    while n < 3 do
+        n <- n + 1
+        n <- n * 2
+    for (a, _) in x do n <- a
+    n
+let b = 1
+
+---
+
+(source_file
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier))
+      (block
+        (let
+          (value_binding
+            (identifier)
+            (number)))
+        (while
+          (binary
+            (identifier)
+            (number))
+          (block
+            (assignment
+              (identifier)
+              (binary
+                (identifier)
+                (number)))
+            (assignment
+              (identifier)
+              (binary
+                (identifier)
+                (number)))))
+        (for
+          (tuple_pattern
+            (identifier)
+            (wildcard))
+          (identifier)
+          (assignment
+            (identifier)
+            (identifier)))
+        (identifier))))
+  (let
+    (value_binding
+      (identifier)
+      (number))))
+
+========================================
+A line further right goes on, and so does an operator below
+========================================
+let f x =
+    g x
+        y
+    |> h
+
+---
+
+(source_file
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier))
+      (block
+        (binary
+          (call
+            (identifier)
+            (identifier)
+            (identifier))
+          (identifier))))))
+
+========================================
+A match in a match
+========================================
+let f a b =
+    match a with
+    | Some x ->
+        match b with
+        | 1 | 2 -> x
+        | _ when x > 1 -> 2
+    | None -> match b with
+              | 1 -> 1
+              | _ -> 2
+    | _ -> 0
+
+---
+
+(source_file
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier)
+        (identifier))
+      (block
+        (match
+          (identifier)
+          (arm
+            (constructor_pattern
+              (constructor)
+              (identifier))
+            (block
+              (match
+                (identifier)
+                (arm
+                  (or_pattern
+                    (number)
+                    (number))
+                  (identifier))
+                (arm
+                  (wildcard)
+                  (binary
+                    (identifier)
+                    (number))
+                  (number)))))
+          (arm
+            (constructor)
+            (match
+              (identifier)
+              (arm
+                (number)
+                (number))
+              (arm
+                (wildcard)
+                (number))))
+          (arm
+            (wildcard)
+            (number)))))))
+
+========================================
+On one line
+========================================
+let f = (match a with A -> 1 | B -> if c then 2 elif d then 3 else 4) + 1
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (binary
+        (parenthesized
+          (match
+            (identifier)
+            (arm
+              (constructor)
+              (number))
+            (arm
+              (constructor)
+              (if
+                (identifier)
+                (number)
+                (identifier)
+                (number)
+                (number)))))
+        (number)))))
+
+========================================
+Functions of cases
+========================================
+let f = List.map (fun | A -> 1 | B -> 2) (function A -> 1 | B -> 2)
+let g = fun x y -> x
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (call
+        (qualified
+          (module)
+          (identifier))
+        (parenthesized
+          (function
+            (arm
+              (constructor)
+              (number))
+            (arm
+              (constructor)
+              (number))))
+        (parenthesized
+          (function
+            (arm
+              (constructor)
+              (number))
+            (arm
+              (constructor)
+              (number)))))))
+  (let
+    (value_binding
+      (identifier)
+      (lambda
+        (parameters
+          (identifier)
+          (identifier))
+        (identifier)))))
+
+========================================
+Blocks in brackets
+========================================
+let f = [
+    1, 2
+    fun x ->
+        a
+        b
+    { a = 1, b =
+        2 }
+]
+let g = h (fun x ->
+    a
+    b) c
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (list
+        (number)
+        (number)
+        (lambda
+          (parameters
+            (identifier))
+          (block
+            (identifier)
+            (identifier)))
+        (record
+          (field
+            (field_name
+              (identifier))
+            (number))
+          (field
+            (field_name
+              (identifier))
+            (block
+              (number)))))))
+  (let
+    (value_binding
+      (identifier)
+      (call
+        (identifier)
+        (parenthesized
+          (lambda
+            (parameters
+              (identifier))
+            (block
+              (identifier)
+              (identifier))))
+        (identifier)))))
+
+========================================
+A comment in between
+========================================
+let f x =
+    // one
+    a
+    // two
+    |> b // three
+// four
+let g = 1
+
+---
+
+(source_file
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier))
+      (comment)
+      (block
+        (binary
+          (identifier)
+          (comment)
+          (identifier)))))
+  (comment)
+  (comment)
+  (let
+    (value_binding
+      (identifier)
+      (number))))

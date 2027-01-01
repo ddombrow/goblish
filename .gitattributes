@@ -1,0 +1,3 @@
+editors/tree-sitter-goblish/src/parser.c linguist-generated
+editors/tree-sitter-goblish/src/*.json linguist-generated
+editors/tree-sitter-goblish/src/tree_sitter/* linguist-generated

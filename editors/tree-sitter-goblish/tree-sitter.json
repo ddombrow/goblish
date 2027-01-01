@@ -1,0 +1,22 @@
+{
+  "grammars": [
+    {
+      "name": "goblish",
+      "camelcase": "Goblish",
+      "scope": "source.goblish",
+      "path": ".",
+      "file-types": ["goblish"],
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "tags": "queries/tags.scm",
+      "injection-regex": "^goblish$"
+    }
+  ],
+  "metadata": {
+    "version": "0.5.0",
+    "license": "MIT",
+    "description": "Goblish grammar for tree-sitter",
+    "links": { "repository": "https://github.com/ddombrow/goblish" }
+  },
+  "bindings": {}
+}

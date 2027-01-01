@@ -12,3 +12,4 @@ cd "$(dirname "$0")/.."
 (cd examples/store && ./blood lint && ./blood test -k store.)
 (cd examples/migrate && ./blood lint && ./blood test -k migrate.)
 (cd examples/play && ./blood lint && ./blood test -k play.)
+if command -v tree-sitter > /dev/null; then tools/check_grammar.sh; else echo "no tree-sitter here, so the grammar for editors is left out"; fi

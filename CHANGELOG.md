@@ -8,6 +8,7 @@ under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 Added:
 - `goblish lsp` is a language server, for mistakes while typing, types, definitions, uses, new names, what can come next, what a function
   takes, and the outline of a file.
+- A tree-sitter grammar in `editors/tree-sitter-goblish`, with queries for colours and text objects.
 - `Calling.arrows` says if a function has effects, after which parameter.
 
 ## 0.5.0

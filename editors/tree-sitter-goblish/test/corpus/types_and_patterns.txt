@@ -1,0 +1,131 @@
+========================================
+Types
+========================================
+type A = { x: Int, y: List<Map<Str, 'a>> }
+type B<'a, 'b> =
+    | One
+    | Two of Int * (Int -> Str => Ui.Look)
+type C = {
+    x: Int
+    y: Int
+}
+
+---
+
+(source_file
+  (type_definition
+    (type_name)
+    (record_type
+      (field_declaration
+        (field_name
+          (identifier))
+        (named_type
+          (type_name)))
+      (field_declaration
+        (field_name
+          (identifier))
+        (named_type
+          (type_name)
+          (type_arguments
+            (named_type
+              (type_name)
+              (type_arguments
+                (named_type
+                  (type_name))
+                (type_variable))))))))
+  (type_definition
+    (type_name)
+    (type_parameters
+      (type_variable)
+      (type_variable))
+    (union_type
+      (case
+        (constructor))
+      (case
+        (constructor)
+        (tuple_type
+          (named_type
+            (type_name))
+          (parenthesized_type
+            (function_type
+              (named_type
+                (type_name))
+              (function_type
+                (named_type
+                  (type_name))
+                (named_type
+                  (module)
+                  (type_name)))))))))
+  (type_definition
+    (type_name)
+    (record_type
+      (field_declaration
+        (field_name
+          (identifier))
+        (named_type
+          (type_name)))
+      (field_declaration
+        (field_name
+          (identifier))
+        (named_type
+          (type_name))))))
+
+========================================
+Patterns
+========================================
+let (a, { x, y = [1, _] }) = p
+let h :: t = l
+let f () -1 (Some x) Ui.Dot = match a with Ui.Some (x: Int) :: _ -> 1
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (tuple_pattern
+        (identifier)
+        (record_pattern
+          (field_pattern
+            (field_name
+              (identifier)))
+          (field_pattern
+            (field_name
+              (identifier))
+            (list_pattern
+              (number)
+              (wildcard)))))
+      (identifier)))
+  (let
+    (value_binding
+      (cons_pattern
+        (identifier)
+        (identifier))
+      (identifier)))
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (unit)
+        (negation
+          (number))
+        (parenthesized_pattern
+          (constructor_pattern
+            (constructor)
+            (identifier)))
+        (qualified
+          (module)
+          (constructor)))
+      (match
+        (identifier)
+        (arm
+          (cons_pattern
+            (constructor_pattern
+              (qualified
+                (module)
+                (constructor))
+              (typed_pattern
+                (identifier)
+                (named_type
+                  (type_name))))
+            (wildcard))
+          (number))))))
