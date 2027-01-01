@@ -3,7 +3,7 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
-## Unreleased
+## 0.5.0
 
 Heme is now called Goblish, as there's another language called Heme, with the same file ending and command. Scripts mean the same as
 before. What's below about 0.4.1 and earlier has the old name.

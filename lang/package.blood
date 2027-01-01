@@ -1,7 +1,7 @@
 /// Goblish: a small, pure, statically typed scripting language to embed in Blood programs.
 Package {
     name: "goblish"
-    version: "0.4.1"
+    version: "0.5.0"
     src: "src"
     caps: []
     test_caps: [.Fs, .Scheduler, .Stdio]
