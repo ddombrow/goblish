@@ -24,15 +24,15 @@ let total shapes = shapes |> List.map area |> List.sum
 
 Up to 0.4.1 this was called Heme. [CHANGELOG.md](CHANGELOG.md) says what to change.
 
-In `package.blood` of a program, or with `blood pkg add github:ddombrow/goblish@v0.6.1 --path lang`:
+In `package.blood` of a program, or with `blood pkg add github:ddombrow/goblish@v0.7.0 --path lang`:
 
 ```blood
 deps: [
-    Dep { name: "goblish", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.6.1", path: "lang" }, caps: [] }
+    Dep { name: "goblish", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.7.0", path: "lang" }, caps: [] }
     // Only for scripts that wait for several things at once
-    Dep { name: "goblish_tasks", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.6.1", path: "tasks" }, caps: [.Clock, .Scheduler] }
+    Dep { name: "goblish_tasks", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.7.0", path: "tasks" }, caps: [.Clock, .Scheduler] }
     // Only for programs with an event loop of their own
-    Dep { name: "goblish_loop", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.6.1", path: "loop" }, caps: [] }
+    Dep { name: "goblish_loop", source: .Git { url: "https://github.com/ddombrow/goblish.git", tag: "v0.7.0", path: "loop" }, caps: [] }
 ]
 ```
 
