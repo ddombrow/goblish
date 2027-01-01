@@ -229,11 +229,23 @@ module Ui
 `host.outline()` gives this text, so the program can write it, or a test can make sure that it's still right. The examples do the
 latter. Files that others import, and those that are modules of the host, don't have to define what's expected.
 
+### The usual form
+
+`goblish fmt` puts scripts in the usual form, and says which ones weren't. With `--check` it changes nothing, and fails if there are any.
+
+```sh
+./goblish fmt examples/*.goblish
+```
+
+It settles blanks, indents by 4, leaves at most one empty line, and lines up comments after code on lines below each other. Where lines end
+is up to you, however long they are. A script with a mistake in it stays as it is. The result is checked to be the same script before it's
+written. There's nothing to set.
+
 ### In an editor
 
 `goblish lsp` is a language server. An editor that has it for `.goblish` files shows mistakes while you type, types and comments of what's
-under the cursor, and what can come next or what a function takes. It goes to definitions, finds uses, and gives things another name in all
-scripts of a folder. It uses `goblish.api` as `goblish check` does, and files that are open count as they are in the editor.
+under the cursor, and what can come next or what a function takes. It goes to definitions, finds uses, gives things another name in all
+scripts of a folder, and formats as `goblish fmt` does. It uses `goblish.api` as `goblish check` does, and files that are open count as they are in the editor.
 
 It wants the whole text at each change, counts columns in UTF-8 or UTF-16, and needs no settings.
 

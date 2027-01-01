@@ -1,0 +1,260 @@
+/// Puts a script in the usual form. That's about blanks only: line breaks stay where they are, as does everything else.
+///
+/// Where a line goes isn't worked out from how it's indented now, but from what it's part of. The parser knows that, and leaves a
+/// `Mark` for each line. Afterwards the result is parsed again, and has to be the same script.
+namespace goblish.syntax
+
+/// Where a line goes, in terms of a token before it, the `base`.
+@derive(Copy, Eq)
+enum How {
+    /// The first column.
+    Top
+    /// One step right of the line that the base is on.
+    In
+    /// Below the base if that starts its line, and otherwise one step right of its line.
+    Hang
+    /// One step right of that.
+    HangIn
+    /// Right below the base, wherever that is.
+    Same
+    /// As far as the line that the base is on.
+    Flush
+}
+
+const NOWHERE: u64 = 4294967295
+
+/// What the parser says about a token.
+@derive(Copy)
+struct Mark {
+    how: How = .In
+    /// The token before, if it's `NOWHERE`.
+    base: u64 = 4294967295
+    /// The line has to be right of this token, or can also be right below it with `can_touch`. With `can_be_left`, all but right below
+    /// it is fine.
+    edge: u64 = 4294967295
+    can_touch: bool = false
+    can_be_left: bool = false
+    /// There's no blank between this and what it's for.
+    sticks: bool = false
+}
+
+priv const STEP: u64 = 4
+
+/// A line of the result, or several if there's a text with line breaks in it.
+priv struct Row { indent: u64, code: str = "", comment: str = "", after_blank: bool }
+
+priv struct Layout {
+    src: str
+    tokens: Vec<Token>
+    marks: Vec<Mark>
+    rows: Vec<Row> = []
+    /// For each token: the row it's in, and its new column, from 0.
+    row_of: Vec<u64> = []
+    cols: Vec<u64> = []
+    /// For rows that are in the source: the column they had there, from 1.
+    old_cols: Vec<u64> = []
+}
+
+/// The script in its usual form, or what's wrong with it. One with mistakes stays as it is, as it's unclear what belongs together.
+pub fn format(src: str) -> Result<str, Vec<Diagnostic>> {
+    let parsed = parse_marked(src)
+    if parsed.problems.len() > 0 { return .Err(parsed.problems.clone()) }
+    let l = Layout { src: src.clone(), tokens: parsed.tokens.clone(), marks: parsed.marks.clone() }
+    let out = l.write()
+    let again = parse_marked(out)
+    if difference(src, parsed, out, again) is .Some(span) {
+        return .Err([Diagnostic { message: "formatting this would change what the script says, so it stays as it is", hint: "indenting this in steps of $STEP, or brackets around what belongs together, may help", span }])
+    }
+    .Ok(out)
+}
+
+/// Where two scripts that should only differ in blanks aren't the same. That they are is seen from the same words, grouped in the same
+/// way.
+priv fn difference(src: str, a: Marked, out: str, b: Marked) -> Option<Span> {
+    for i in 0..a.tokens.len() {
+        let t = a.tokens[i]
+        if i >= b.tokens.len() || text_of(src, t) != text_of(out, b.tokens[i]) { return .Some(t.span) }
+    }
+    if b.problems.len() > 0 { return .Some(a.tokens[token_at(b.tokens, b.problems[0].span.from)].span) }
+    for (x, y) in [(a.script.expr_spans.clone(), b.script.expr_spans.clone()), (a.script.pat_spans.clone(), b.script.pat_spans.clone()), (a.script.type_spans.clone(), b.script.type_spans.clone())] {
+        for i in 0..x.len() {
+            if i >= y.len() || token_at(a.tokens, x[i].from) != token_at(b.tokens, y[i].from) || token_at(a.tokens, x[i].to) != token_at(b.tokens, y[i].to) { return .Some(x[i]) }
+        }
+        if x.len() != y.len() { return .Some(a.tokens[0].span) }
+    }
+    .None
+}
+
+/// The first token that starts at this place or after it.
+priv fn token_at(tokens: Vec<Token>, at: u32) -> u64 {
+    let (low, high) = (0u64, tokens.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if tokens[mid].span.from < at { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+priv fn text_of(src: str, t: Token) -> str { src[t.span.from.to_u64()..t.span.to.to_u64()].clone() }
+
+/// How many characters there are after the last line break.
+priv fn width(text: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(text) { if b == '\n' { n = 0 } else if b & 0xC0 != 0x80 { n += 1 } }
+    n
+}
+
+priv fn Row.width(r: Row) -> u64 { if r.code.contains("\n") { width(r.code) } else { r.indent + width(r.code) } }
+
+priv fn Layout.write(mut l: Layout) -> str {
+    let done: u64 = 0
+    for i in 0..l.tokens.len() {
+        let t = l.tokens[i]
+        let is_end = t.kind is .End
+        let col = if is_end || !t.first { 0 } else { l.column(i) }
+        let from = t.span.from.to_u64()
+        // The second half of an `elif` is where the first one is.
+        if from >= done || is_end { l.gap(i, done, std.num.max(from, done), col) }
+        if is_end { break }
+        if t.first {
+            l.rows[l.rows.len() - 1].indent = col
+            l.old_cols[l.rows.len() - 1] = t.span.col.to_u64()
+        } else if from >= done && l.is_apart(i) { l.rows[l.rows.len() - 1].code.push(" ") }
+        let row = l.rows.len() - 1
+        l.row_of.push(row)
+        l.cols.push(l.rows[row].width())
+        if from >= done { l.rows[row].code.push(text_of(l.src, t)) }
+        done = std.num.max(done, t.span.to.to_u64())
+    }
+    l.line_up()
+    // As the first line ends.
+    let first = l.src.find("\n") ?? 0
+    let end = if first > 0 && l.src.byte(first - 1) == '\r' { "\r\n" } else { "\n" }
+    let out = ""
+    for i in 0..l.rows.len() {
+        let r = l.rows[i]
+        if r.after_blank && i > 0 { out.push(end) }
+        out.push(" ".repeat(r.indent))
+        out.push(r.code)
+        out.push(r.comment)
+        out.push(end)
+    }
+    out
+}
+
+/// What's between two tokens: comments, and lines that start. It ends with the row that token `i` is in, which starts at `col`.
+priv fn Layout.gap(mut l: Layout, i: u64, from: u64, to: u64, col: u64) {
+    let is_new = i == 0
+    let is_blank = false
+    let old_col = l.tokens[i].span.col.to_u64()
+    let at = from
+    let line = from
+    while at < to {
+        let b = l.src.byte(at)
+        if b == '\n' {
+            // A line with nothing in it, or the end of one that had something.
+            if is_new { is_blank = true }
+            is_new = true
+            line = at + 1
+        }
+        if b != '/' { at += 1; continue }
+        let end = at
+        while end < to && l.src.byte(end) != '\n' { end += 1 }
+        let text = comment_of(l.src[at..end].clone())
+        if is_new {
+            let old = at - line + 1
+            let indent = l.comment_column(old, if l.tokens[i].kind is .End { 1 } else { old_col }, col)
+            l.rows.push(Row { indent, comment: text, after_blank: is_blank })
+            l.old_cols.push(0)
+            is_blank = false
+            // The end of its own line makes no blank one.
+            is_new = false
+        } else { l.rows[l.rows.len() - 1].comment = text }
+        at = end
+    }
+    if l.tokens[i].first && !(l.tokens[i].kind is .End) {
+        l.rows.push(Row { indent: 0, after_blank: is_blank })
+        l.old_cols.push(0)
+    }
+}
+
+/// With a blank after the slashes if there's a word, and none at the end.
+priv fn comment_of(text: str) -> str {
+    let end = text.len()
+    while end > 0 && (text.byte(end - 1) == ' ' || text.byte(end - 1) == '\t' || text.byte(end - 1) == '\r') { end -= 1 }
+    let b = if end > 2 { text.byte(2) } else { ' ' }
+    let is_word = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 128
+    if is_word { "// ${text[2..end]}" } else { text[0..end].clone() }
+}
+
+/// A comment on a line of its own goes with the code below it. If it's further right than that, it's the last thing in what's above.
+priv fn Layout.comment_column(l: Layout, old: u64, old_below: u64, below: u64) -> u64 {
+    if old <= old_below { return below }
+    let (i, least) = (l.rows.len(), NOWHERE)
+    while i > 0 {
+        i -= 1
+        let c = l.old_cols[i]
+        // Only the line above, and those that it's in.
+        if c == 0 || l.rows[i].indent >= least { continue }
+        least = l.rows[i].indent
+        if c > old { continue }
+        return std.num.max(below, if c == old { l.rows[i].indent } else { l.rows[i].indent + STEP })
+    }
+    below
+}
+
+/// Where the line that token `i` starts goes.
+priv fn Layout.column(l: Layout, i: u64) -> u64 {
+    let m = l.marks[i]
+    if i == 0 || m.how is .Top { return 0 }
+    let base = if m.base == NOWHERE { i - 1 } else { m.base }
+    let line = l.rows[l.row_of[base]].indent
+    let hang = if l.tokens[base].first { line } else { line + STEP }
+    let col = match m.how {
+        .In => line + STEP
+        .Hang => hang
+        .HangIn => hang + STEP
+        .Same => l.cols[base]
+        .Flush | .Top => line
+    }
+    if m.edge == NOWHERE { return col }
+    let edge = l.cols[m.edge]
+    let is_fine = if m.can_be_left { col != edge } else { col > edge || (col == edge && m.can_touch) }
+    if is_fine { col } else { edge + STEP }
+}
+
+/// Whether there's a blank between token `i` and the one before it, on the same line.
+priv fn Layout.is_apart(l: Layout, i: u64) -> bool {
+    let (a, b) = (l.tokens[i - 1].kind, l.tokens[i].kind)
+    // `{{` in a text would be a brace.
+    if (a is .HoleStart && b is .Sym(.BraceL)) || (a is .Sym(.BraceR) && b is .HoleEnd) { return true }
+    // All that's in a text is as it was.
+    if a is .TextStart | .Piece(_) | .HoleStart { return false }
+    if b is .TextEnd | .Piece(_) | .HoleStart | .HoleEnd { return false }
+    if a is .Sym(.ParenL | .SquareL | .Dot | .Range) { return false }
+    if b is .Sym(.ParenR | .SquareR | .Dot | .Range | .Comma | .Colon) { return false }
+    if a is .Sym(.BraceL) && b is .Sym(.BraceR) { return false }
+    // A minus has one before it, and the `<` and `>` of a type don't.
+    if l.marks[i - 1].sticks && a is .Sym(.Minus | .Lt) { return false }
+    !(l.marks[i].sticks && b is .Sym(.Lt | .Gt))
+}
+
+/// Comments after code on lines right below each other start in the same column, two blanks after the longest line.
+priv fn Layout.line_up(mut l: Layout) {
+    let i: u64 = 0
+    while i < l.rows.len() {
+        let end = i
+        let most: u64 = 0
+        while end < l.rows.len() {
+            let r = l.rows[end]
+            if r.code == "" || r.comment == "" || (end > i && (r.after_blank || r.indent != l.rows[i].indent)) { break }
+            most = std.num.max(most, r.width())
+            end += 1
+        }
+        for k in i..end {
+            let gap = most + 2 - l.rows[k].width()
+            l.rows[k].comment = "${" ".repeat(gap)}${l.rows[k].comment}"
+        }
+        i = std.num.max(end, i + 1)
+    }
+}

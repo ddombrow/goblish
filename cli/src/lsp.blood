@@ -333,6 +333,7 @@ priv fn Server.asked(mut s: Server, method: str, params: std.json.Value) -> Resu
         "textDocument/rename" => s.rename(p, params)
         "textDocument/completion" => .Ok(s.complete(p))
         "textDocument/signatureHelp" => .Ok(s.signature(p))
+        "textDocument/formatting" => .Ok(s.formatted(p))
         _ => .Ok(s.symbols(p))
     }
 }
@@ -342,7 +343,7 @@ priv fn is_answered(method: str) -> bool {
     false
 }
 
-priv const ANSWERS: [str; 9] = ["textDocument/hover", "textDocument/definition", "textDocument/references", "textDocument/documentHighlight", "textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol"]
+priv const ANSWERS: [str; 10] = ["textDocument/formatting", "textDocument/hover", "textDocument/definition", "textDocument/references", "textDocument/documentHighlight", "textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol"]
 
 priv fn Server.initialize(mut s: Server, params: std.json.Value) -> str {
     s.is_ready = true
@@ -355,7 +356,7 @@ priv fn Server.initialize(mut s: Server, params: std.json.Value) -> str {
     s.can_watch = is_on(can, ["workspace", "didChangeWatchedFiles", "dynamicRegistration"])
     let rename = if is_on(can, ["textDocument", "rename", "prepareSupport"]) { "{\"prepareProvider\":true}" } else { "true" }
     let encoding = if s.in_bytes { "utf-8" } else { "utf-16" }
-    "{\"capabilities\":{\"positionEncoding\":\"$encoding\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"documentSymbolProvider\":true,\"renameProvider\":$rename,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\" \",\"(\"]}},\"serverInfo\":{\"name\":\"goblish\"}}"
+    "{\"capabilities\":{\"positionEncoding\":\"$encoding\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,\"renameProvider\":$rename,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\" \",\"(\"]}},\"serverInfo\":{\"name\":\"goblish\"}}"
 }
 
 priv fn Server.hover(mut s: Server, p: Place) -> str {
@@ -440,6 +441,27 @@ priv fn Server.complete(mut s: Server, p: Place) -> str {
         out.push("{\"label\":${quoted(o.name)},\"kind\":$kind$detail,\"sortText\":\"$n\"}")
     }
     listed(out)
+}
+
+/// What changes to put a script in the usual form. One with a mistake in it stays as it is, and what's wrong has been said.
+priv fn Server.formatted(mut s: Server, p: Place) -> str {
+    let old = s.projects[p.project].folder.text(p.name)
+    let .Ok(new) = goblish.syntax.format(old) else { return "null" }
+    if new == old { return "[]" }
+    // Only what's between the first and the last line that differ, so that an editor keeps its place.
+    let (from, same) = (0u64, 0u64)
+    while same < std.num.min(old.len(), new.len()) && old.byte(same) == new.byte(same) {
+        same += 1
+        if old.byte(same - 1) == '\n' { from = same }
+    }
+    let (to, back, tail) = (old.len(), 0u64, 0u64)
+    while back < std.num.min(old.len(), new.len()) - from && old.byte(old.len() - back - 1) == new.byte(new.len() - back - 1) {
+        // What's after a line end is the same in both.
+        if old.byte(old.len() - back - 1) == '\n' { tail = back }
+        back += 1
+    }
+    to -= tail
+    "[{\"range\":${s.range_of(p.lines, from, to)},\"newText\":${quoted(new[from..new.len() - tail].clone())}}]"
 }
 
 priv fn Server.signature(mut s: Server, p: Place) -> str {

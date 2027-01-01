@@ -1,0 +1,54 @@
+namespace goblish.syntax
+
+priv fn formatted(src: str) -> str {
+    match format(src) {
+        .Ok(out) => out.clone()
+        .Err(problems) => problems[0].message.clone()
+    }
+}
+
+test "the usual form" {
+    for (src, want) in [
+        ("type Item={name:Str,price:Int , tags:List<Str>}\ntype Size=|Small|Large of Int\nlet items=[\n  {name=\"apple\",price=3,tags=[\"fruit\",\"red\"]},\n  { name = \"pear\", price=4, tags=[ \"fruit\" ] },\n      {name=\"brick\",price=20,tags=[]}\n  ]\n\n\n\nlet total list=\n  let mut sum=0\n  for i in list do\n    sum<-sum+i.price   \n  sum\nlet cheaper limit list=list|>List.filter(fun i->i.price<limit)\n", "type Item = { name: Str, price: Int, tags: List<Str> }\ntype Size = | Small | Large of Int\nlet items = [\n    { name = \"apple\", price = 3, tags = [\"fruit\", \"red\"] },\n    { name = \"pear\", price = 4, tags = [\"fruit\"] },\n    { name = \"brick\", price = 20, tags = [] }\n]\n\nlet total list =\n    let mut sum = 0\n    for i in list do\n        sum <- sum + i.price\n    sum\nlet cheaper limit list = list |> List.filter (fun i -> i.price < limit)\n"),
+        ("let describe size=\n  match size with\n    | 0->\"none\"\n    | n when n<0  ->\n          //debts\n          \"owed: \"+$$\"{ -n }\"\n    |n->\n      if n>100 then \"many\"\n      else\n         let half=n/2\n         $$\"twice {half}\"\nlet steps text=\n  text\n    |>Str.split \",\"\n    |>List.map(fun s->\n         let t=Str.trim s\n         t+\"!\")\n    |>Str.join \" \"\n", "let describe size =\n    match size with\n    | 0 -> \"none\"\n    | n when n < 0 ->\n        // debts\n        \"owed: \" + $$\"{-n}\"\n    | n ->\n        if n > 100 then \"many\"\n        else\n            let half = n / 2\n            $$\"twice {half}\"\nlet steps text =\n    text\n    |> Str.split \",\"\n    |> List.map (fun s ->\n        let t = Str.trim s\n        t + \"!\")\n    |> Str.join \" \"\n"),
+        ("let width=80 // columns\nlet height = 24      // lines\nlet title=\"Crates\"   //shown at the top\nlet test_1 ()=\n    width=80\nlet test_2 ()=\n    height=24\n", "let width = 80        // columns\nlet height = 24       // lines\nlet title = \"Crates\"  // shown at the top\nlet test_1 () =\n    width = 80\nlet test_2 () =\n    height = 24\n"),
+        ("let f x = x - 1 + -x * (- x)\nlet g = f -1\nlet h a = a -1\nlet i a = a-1\nlet j = [1 .. -2]", "let f x = x - 1 + -x * (-x)\nlet g = f -1\nlet h a = a -1\nlet i a = a - 1\nlet j = [1..-2]\n"),
+        ("let f ( x:Map < Str,List< Int > > ) (a , b):Int=if a<b&&b>a then 1 else 2", "let f (x: Map<Str, List<Int>>) (a, b): Int = if a < b && b > a then 1 else 2\n"),
+        ("type T<'a> ={a:'a->Int,b:( Int*Str )=>Unit}", "type T<'a> = { a: 'a -> Int, b: (Int * Str) => Unit }\n"),
+        ("type T = { a: Map<Int,\n               Int> }\nlet j = [1\n          .. -2]", "type T = { a: Map<Int,\n               Int> }\nlet j = [1\n             ..-2]\n"),
+        ("let add=( + )\nlet t = $$\"{ 1+2 }{{}} {  $$\"{ {a=1}.a }\"  }\"", "let add = (+)\nlet t = $$\"{1 + 2}{{}} {$$\"{ { a = 1 }.a}\"}\"\n"),
+        ("let f a =\n  if a then 1\n  elif not a then\n    2\n  else 3", "let f a =\n    if a then 1\n    elif not a then\n        2\n    else 3\n"),
+        ("let f a = if a then\n        1\n   else\n     2", "let f a = if a then\n        1\n    else\n        2\n"),
+        ("let f a b = if a then if b then 1\n                      else 2\n  else 3", "let f a b = if a then if b then 1\n                      else 2\n    else 3\n"),
+        ("let a = [1\n         2\n         3]\nlet b = [\n  1,\n      2 ]", "let a = [1\n         2\n         3]\nlet b = [\n    1,\n    2]\n"),
+        ("let a = \"\"\"x\n   y  \n\"\"\"  // c\nlet b   = 1 // d", "let a = \"\"\"x\n   y  \n\"\"\"        // c\nlet b = 1  // d\n"),
+        ("\n\n\n// a\n\n\n\n//b   \nlet f x =\n\n\n   x\n   // last\n//next\nlet g = 1\n\n\n", "// a\n\n// b\nlet f x =\n\n    x\n    // last\n// next\nlet g = 1\n"),
+        ("let f x =\n  \"\"\"a\nb\"\"\"\n", "let f x =\n    \"\"\"a\nb\"\"\"\n")
+    ] {
+        assert formatted(src) == want
+        assert formatted(want) == want
+    }
+}
+
+test "what can't be formatted" {
+    assert formatted("let a = ") == "expected an expression after `=`, but found the end of the script"
+    assert formatted("") == "" && formatted("\n// only this") == "// only this\n"
+    // The last line is another argument of the whole `match`, which can't be said in steps of 4.
+    assert formatted("let f x =\n    match x with\n    | _ ->\n        Error\n      (x)").starts_with("formatting this would change")
+}
+
+test "the scripts here are in the usual form" {
+    provide { std.sys.Host } {
+        let seen: u64 = 0
+        for folder in ["", "config/", "exercism/", "filter/", "game/", "goblin/", "migrate/migrations/", "panel/", "play/", "rules/", "server/", "server/routes/", "store/", "tasks/", "web/"] {
+            for e in std.sys.Fs.list("examples/$folder")? {
+                if !e.name.ends_with(".goblish") { continue }
+                let src = std.sys.Fs.read_text("examples/$folder${e.name}")?
+                // It's there for its mistake.
+                if e.name != "broken.goblish" { assert formatted(src) == src }
+                seen += 1
+            }
+        }
+        assert seen == 86
+    }
+}

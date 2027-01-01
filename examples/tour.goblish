@@ -7,7 +7,7 @@
 
 let answer = 42                     // Int, of 64 bits. Too large a result is a failure and never a wrong number.
 let half = 0.5                      // Float. The two don't mix by themselves: `Int.to_float answer * half`
-let name = "Goblish"                   // Str
+let name = "Goblish"                // Str
 let shout = $"{name} is {answer}!"  // With values in it
 let quoted = """All of this is
 one text, "quotes" and \ too."""    // As it's written. `$"""` can have values in it.
@@ -63,7 +63,7 @@ let squares n =
 type Point = { x: Int, y: Int }
 
 let origin = { x = 0, y = 0 }
-let right = { origin with x = 5 }   // A copy with something else in it
+let right = { origin with x = 5 }  // A copy with something else in it
 
 // One of several cases, each with something in it or not.
 type Shape =

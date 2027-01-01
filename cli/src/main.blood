@@ -1,4 +1,4 @@
-/// `goblish run`, `goblish check` and `goblish lsp`.
+/// `goblish run`, `goblish check`, `goblish fmt` and `goblish lsp`.
 ///
 ///     ./blood build goblish_cli.main --release -o goblish
 ///     ./goblish run examples/tour.goblish
@@ -13,7 +13,7 @@
 namespace goblish_cli
 
 @derive(cli.Command)
-@cli.Command(name: "goblish", about: "Runs and checks Goblish scripts, and helps editors with them")
+@cli.Command(name: "goblish", about: "Runs, checks and formats Goblish scripts, and helps editors with them")
 pub enum Command {
     @cli.Command(help: "Run a script's `main`, and write what it gives to stdout")
     Run {
@@ -30,6 +30,13 @@ pub enum Command {
     }
     @cli.Command(help: "Say what's wrong with scripts, without running them. What a program gives them has to be in a `goblish.api` next to them or above")
     Check {
+        @cli.Command(positional: true, value_name: "FILE", help: "The scripts")
+        files: Vec<str>
+    }
+    @cli.Command(help: "Put scripts in the usual form, and say which ones weren't. Only blanks and indenting change, and never where lines end")
+    Fmt {
+        @cli.Command(help: "Change nothing, and fail if a script isn't in that form")
+        check: bool
         @cli.Command(positional: true, value_name: "FILE", help: "The scripts")
         files: Vec<str>
     }
@@ -181,6 +188,36 @@ pub fn check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     is_fine
 }
 
+/// Formats scripts, or with `only_check` just says which ones would change. One with a mistake in it stays as it is. Gives whether all
+/// is well.
+pub fn format(paths: Vec<str>, only_check: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let is_fine = true
+    for path in paths {
+        let .Some(src) = source(path) else {
+            is_fine = false
+            continue
+        }
+        match goblish.syntax.format(src) {
+            .Err(problems) => {
+                show_problems(problems, path, src)
+                is_fine = false
+            }
+            .Ok(out) => {
+                if out == src { continue }
+                if only_check { is_fine = false } else {
+                    try { std.sys.write_text(path, out)? } catch { std.sys.IoError { kind, .. } => {
+                        std.sys.Stdio.eprintln("goblish: can't write $path: $kind")
+                        is_fine = false
+                        continue
+                    } }
+                }
+                std.sys.Stdio.write_out("$path\n")?
+            }
+        }
+    }
+    is_fine
+}
+
 /// Whether another script next to it imports it.
 priv fn is_imported(path: str) -> bool needs { std.sys.Fs } {
     let folder = folder_of(path)
@@ -248,6 +285,7 @@ pub fn main() -> u8 needs { goblish.Natives, std.sys.Env, std.sys.Fs, std.sys.St
                 run(file, args, limits, stats)?
             }
             .Check { files } => check(files)
+            .Fmt { check, files } => format(files, check)?
             .Lsp { .. } => serve()?
         }
         if is_fine { 0 } else { 1 }

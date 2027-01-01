@@ -167,6 +167,14 @@ test "what an editor asks" {
         let said = s.ask_at("completion", uri, 1, 15)?
         assert said.contains("{\"label\":\"width\",\"kind\":3,\"detail\":\"Int -> Int\",\"sortText\":\"100000\"}") && said.contains("{\"label\":\"Ring\",\"kind\":20")
         assert s.ask_at("signatureHelp", uri, 1, 21)? == "{\"signatures\":[{\"label\":\"Shapes.width : Int -> Int\",\"documentation\":\"How wide a `List<Int>` is.\\nNot a List<Str>.\",\"parameters\":[{\"label\":[15,18]}]}],\"activeSignature\":0,\"activeParameter\":0}"
+        let ugly = "file:///p/ugly.goblish"
+        assert s.open_file(ugly, "let é_=1")?.contains("means nothing")
+        assert s.ask("textDocument/formatting", "{\"textDocument\":{\"uri\":\"$ugly\"},\"options\":{\"tabSize\":2}}")? == "null"
+        let ugly = "file:///p/ugly2.goblish"
+        assert s.open_file(ugly, "let a = 1\nlet b=\"é𝄞\"\nlet c = 2\n")? == none(ugly, 1)
+        let form = "{\"textDocument\":{\"uri\":\"$ugly\"}}"
+        assert s.ask("textDocument/formatting", form)? == "[{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":2,\"character\":0}},\"newText\":\"let b = \\\"é𝄞\\\"\\n\"}]"
+        assert s.ask("textDocument/formatting", "{\"textDocument\":{\"uri\":\"$uri\"}}")?.contains("\"newText\":\"let b = a + a\\n\"")
         let symbols = "{\"textDocument\":{\"uri\":\"$other\"}}"
         let said = s.ask("textDocument/documentSymbol", symbols)?
         assert said.starts_with("[{\"name\":\"width\",\"detail\":\"Int -> Int\",\"kind\":12,") && said.contains("\"name\":\"Ring\",\"kind\":22")

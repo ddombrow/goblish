@@ -295,7 +295,7 @@ let around line at =
     // Most are just digits. If there are letters next to them, they may be more than that.
     let is_plain = part.to > at && not (is_letter (byte_at (part.from - 1) bytes)) && not (is_letter (byte_at part.to bytes))
     let word = if is_plain then part else grow (fun b -> is_digit b || b = '_' || is_letter b) at bytes
-    if word.to = at then nothing // It's on what comes after a word.
+    if word.to = at then nothing  // It's on what comes after a word.
     else if base_of (Str.slice word.from word.to line) <> 10 then word
     else if part.to = at then nothing
     else

@@ -42,6 +42,9 @@ exports.run = async () => {
   assert.ok(list.items.some(i => i.label === 'twice'));
   assert.strictEqual((await ask('DocumentRenameProvider', 'double')).size, 2);
   assert.ok((await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', uri)).some(s => s.name === 'a'));
+  await editor.edit(e => e.insert(new vscode.Position(1, 5), '  '));
+  await vscode.commands.executeCommand('editor.action.formatDocument');
+  assert.match(doc.lineAt(1).text, /^let a = /);
   await vscode.commands.executeCommand('goblish.restart');
   assert.ok((await until('answer after a restart', async () => { const all = await ask('HoverProvider'); return all.length && all; })).length);
   await editor.edit(e => e.replace(new vscode.Range(0, 0, doc.lineCount, 0), 'let f x ='));

@@ -8,6 +8,8 @@ under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 Added:
 - `goblish lsp` is a language server, for mistakes while typing, types, definitions, uses, new names, what can come next, what a function
   takes, and the outline of a file.
+- `goblish fmt` puts scripts in the usual form, and `goblish fmt --check` says which ones aren't. Editors can ask `goblish lsp` for it, and
+  programs `goblish.syntax.format`.
 - A tree-sitter grammar in `editors/tree-sitter-goblish`, with queries for colours and text objects.
 - Extensions for VS Code and Zed, in `editors`. They aren't in the shops yet, so their READMEs say how to install them.
 - `Calling.arrows` says if a function has effects, after which parameter.

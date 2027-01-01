@@ -80,6 +80,24 @@ test "check looks at every file" {
     }
 }
 
+test "fmt changes files, or says which ones it would" {
+    provide { std.sys.MemFs } {
+        for (name, text) in [("good", "let x = 1\n"), ("ugly", "let x=1"), ("bad", "let x=")] { std.sys.write_text("$name.goblish", text)? }
+        let all: Vec<str> = ["good.goblish", "ugly.goblish", "bad.goblish", "none.goblish"]
+        provide { std.sys.Stdio.Capture } {
+            assert format(["good.goblish"], true)? && !format(all, true)?
+            assert std.sys.Stdio.Capture.stdout_text()? == "ugly.goblish\n" && std.sys.Fs.read_text("ugly.goblish")? == "let x=1"
+        }
+        provide { std.sys.Stdio.Capture } {
+            assert !format(all, false)? && format(["ugly.goblish"], false)?
+            assert std.sys.Stdio.Capture.stdout_text()? == "ugly.goblish\n"
+            let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
+            assert err.contains("bad.goblish:1:7: ") && err.contains("none.goblish")
+        }
+        assert std.sys.Fs.read_text("ugly.goblish")? == "let x = 1\n" && std.sys.Fs.read_text("bad.goblish")? == "let x="
+    }
+}
+
 test "the tour runs" {
     provide { goblish.Natives.None } {
         let src = provide { std.sys.Host } { std.sys.Fs.read_text("examples/tour.goblish")? }
