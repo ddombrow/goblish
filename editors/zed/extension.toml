@@ -8,7 +8,7 @@ repository = "https://github.com/ddombrow/goblish"
 
 [grammars.goblish]
 repository = "https://github.com/ddombrow/goblish"
-rev = "88b7119033b9403a7f2a1355068eca2865331975"
+rev = "135a92e53479423c8a9cfa75c51ca0d22eb76499"
 path = "editors/tree-sitter-goblish"
 
 [language_servers.goblish]
