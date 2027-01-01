@@ -3,6 +3,15 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
+## Next
+
+Added:
+- Setups for Helix and Neovim, in `editors`.
+
+Fixed:
+- In the tree-sitter grammar, something unfinished in brackets that are closed already, such as `(fun x ->)`, keeps its tree and colours.
+  Its queries for indenting work in Helix.
+
 ## 0.6.0
 
 This one is for editors. Scripts and programs don't have to change.

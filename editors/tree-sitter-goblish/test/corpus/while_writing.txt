@@ -138,6 +138,72 @@ let a = { x // why
           (number))))))
 
 ========================================
+Something missing before a closing bracket
+========================================
+let f x =
+    x
+    |> List.map (fun a ->)
+    |> g (fun b ->
+    )
+let r = { a = }
+let t = $"{if x then}"
+
+---
+
+(source_file
+  (let
+    (function_binding
+      (identifier)
+      (parameters
+        (identifier))
+      (block
+        (binary
+          (binary
+            (identifier)
+            (call
+              (qualified
+                (module)
+                (member))
+              (parenthesized
+                (lambda
+                  (parameters
+                    (identifier))))))
+          (call
+            (identifier)
+            (parenthesized
+              (lambda
+                (parameters
+                  (identifier)))))))))
+  (let
+    (value_binding
+      (identifier)
+      (record
+        (field
+          (field_name)))))
+  (let
+    (value_binding
+      (identifier)
+      (text
+        (hole
+          (if
+            (identifier)))))))
+
+========================================
+Brackets that close something else
+:error
+========================================
+let [)
+let a = [)
+let b = (]
+let c = { x = )
+let d = [1, (2]
+let e = 1
+
+---
+
+(source_file)
+
+========================================
 What makes no sense
 :error
 ========================================

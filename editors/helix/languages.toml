@@ -1,0 +1,22 @@
+# For ~/.config/helix/languages.toml. `install.sh` does all the rest.
+
+[language-server.goblish]
+command = "goblish"
+args = ["lsp"]
+
+[[language]]
+name = "goblish"
+scope = "source.goblish"
+injection-regex = "^goblish$"
+file-types = ["goblish"]
+comment-token = "//"
+indent = { tab-width = 4, unit = "    " }
+roots = ["goblish.api"]
+language-servers = ["goblish"]
+auto-format = false
+
+[language.auto-pairs]
+'(' = ')'
+'[' = ']'
+'{' = '}'
+'"' = '"'

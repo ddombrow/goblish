@@ -249,7 +249,8 @@ scripts of a folder, and formats as `goblish fmt` does. It uses `goblish.api` as
 
 It wants the whole text at each change, counts columns in UTF-8 or UTF-16, and needs no settings.
 
-There are extensions for [VS Code](editors/vscode) and [Zed](editors/zed), which start it.
+There are extensions for [VS Code](editors/vscode) and [Zed](editors/zed), and setups for [Helix](editors/helix) and
+[Neovim](editors/neovim), which start it.
 [`editors/tree-sitter-goblish`](editors/tree-sitter-goblish) is a grammar for tree-sitter, with queries for colours and text objects.
 
 ## Examples

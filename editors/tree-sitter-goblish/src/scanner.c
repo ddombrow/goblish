@@ -186,6 +186,18 @@ static bool scan_text(TSLexer *lexer, enum Token kind) {
     return is_some;
 }
 
+static bool is_closing(enum Token token) { return token == PAREN_R || token == SQUARE_R || token == BRACE_R; }
+
+// Whether this closes the bracket that was opened last. A `}` can also be the end of a hole.
+static bool closes_last(const Scanner *s, enum Token token) {
+    for (unsigned i = s->count; i > 0; i--) {
+        uint8_t kind = s->levels[i - 1].kind;
+        if (kind == A_FREE) return token != SQUARE_R;
+        if (kind >= AN_ITEM) return token != PAREN_R;
+    }
+    return false;
+}
+
 // What's still missing when a definition is over.
 static bool fill_in(Scanner *s, TSLexer *lexer, const bool *valid) {
     if (valid[ARMS]) {
@@ -298,12 +310,19 @@ bool tree_sitter_goblish_external_scanner_scan(void *payload, TSLexer *lexer, co
         lexer->result_symbol = ARMS_IF_BAR;
         return push(s, SOME_ARMS, -1);
     }
+    // Editors close a bracket as soon as it's opened, so what's missing can also be in front of one.
+    // That only goes for what it closes: anywhere else it's a mistake, and filling in for that might never end.
+    if (is_closing(token) && closes_last(s, token) && valid[CUT_OFF] && !valid[token]) {
+        if (end_last(s, lexer, valid)) return true;
+        lexer->result_symbol = CUT_OFF;
+        return true;
+    }
     if (valid[OPEN] && is_first) {
         if (!(col > edge || (is_in_inline_item(s) && col > 0 && !goes_on))) return false;
         lexer->result_symbol = OPEN;
         return push(s, A_BLOCK, col);
     }
-    if (valid[ITEM] && token != COMMA && token != SQUARE_R && token != BRACE_R) {
+    if (valid[ITEM] && token != COMMA && !is_closing(token)) {
         if (valid[FREE]) {
             // `{ r with x = 1 }` has something free first, and `{ x = 1 }` doesn't.
             bool is_field = word[0] && skip_to(lexer) == '=';
