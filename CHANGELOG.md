@@ -3,7 +3,7 @@
 What's under a version is what its release says. Before 1.0, `0.X.0` can break scripts or hosts, and says how to change them
 under "To change". `0.X.Y` breaks nothing: it fixes things, or adds small ones.
 
-## Next
+## 0.7.0
 
 For Blood 0.0.30. It also works with 0.0.28. On ARM, Blood now takes Clang 18 or newer, or Apple's Clang 17 or newer.
 

@@ -1,7 +1,7 @@
 /// Runs what waits in Goblish with Blood's tasks.
 Package {
     name: "goblish_tasks"
-    version: "0.6.1"
+    version: "0.7.0"
     src: "src"
     caps: [.Clock, .Scheduler]
     deps: [Dep { name: "goblish" }]
