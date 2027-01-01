@@ -10,6 +10,19 @@ async function until(what, f) {
   assert.fail(`no ${what} after 10 seconds`);
 }
 
+// Without a `goblish`, there's one message and not also the client's own, and colours still work.
+async function without() {
+  const said = [];
+  const real = vscode.window.showErrorMessage;
+  vscode.window.showErrorMessage = (...all) => { said.push(all[0]); return Promise.resolve(undefined); };
+  assert.notStrictEqual(vscode.window.showErrorMessage, real, 'this can no longer be watched');
+  // This restarts it.
+  await vscode.workspace.getConfiguration('goblish').update('path', '/no/goblish', vscode.ConfigurationTarget.Global);
+  await until('message', () => said.length);
+  await new Promise(r => setTimeout(r, 500));
+  assert.deepStrictEqual(said.map(s => /didn't start/.test(s)), [true], said.join('\n'));
+}
+
 exports.run = async () => {
   const uri = vscode.Uri.file(path.join(process.env.GOBLISH_TEST, 'main.goblish'));
   const doc = await vscode.workspace.openTextDocument(uri);
@@ -35,5 +48,6 @@ exports.run = async () => {
   await vscode.commands.executeCommand('cursorBottom');
   await vscode.commands.executeCommand('type', { text: '\n' });
   assert.strictEqual(doc.lineAt(1).text, '    ');
+  await without();
   console.log('goblish: all fine');
 };

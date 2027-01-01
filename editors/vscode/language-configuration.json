@@ -12,7 +12,7 @@
   "wordPattern": "[A-Za-z_][A-Za-z0-9_]*",
   "folding": { "offSide": true },
   "indentationRules": {
-    "increaseIndentPattern": "^(?!\\s*//).*(=|->|<-|\\b(then|else|do)|[\\[({])\\s*(//.*)?$",
+    "increaseIndentPattern": "^(?:[^\"/]|'\"'|\"(?:[^\"\\\\]|\\\\.)*\"|/(?!/))*(=|->|<-|\\b(then|else|do)|[\\[({])\\s*(//.*)?$",
     "decreaseIndentPattern": "^\\s*((else|elif)\\b|[\\])}])"
   }
 }

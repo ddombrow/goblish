@@ -43,7 +43,7 @@ unsigned tree_sitter_goblish_external_scanner_serialize(void *payload, char *buf
 void tree_sitter_goblish_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {
     Scanner *s = payload;
     s->count = 0;
-    for (unsigned i = 0; i + 2 < length; i += 3) {
+    for (unsigned i = 0; i + 2 < length && s->count < MOST_LEVELS; i += 3) {
         s->levels[s->count++] = (Level){(uint8_t)buffer[i], (int16_t)((uint8_t)buffer[i + 1] | ((uint8_t)buffer[i + 2] << 8))};
     }
 }
@@ -86,6 +86,19 @@ static bool same(const char *a, const char *b) {
     return *a == *b;
 }
 
+// Past blanks and comments. Gives what's there.
+static int32_t skip_to(TSLexer *lexer) {
+    while (!lexer->eof(lexer)) {
+        if (lexer->lookahead == '/') {
+            lexer->advance(lexer, false);
+            if (lexer->lookahead != '/') return '/';
+            while (!lexer->eof(lexer) && lexer->lookahead != '\n') lexer->advance(lexer, false);
+        } else if (is_blank(lexer->lookahead)) lexer->advance(lexer, false);
+        else break;
+    }
+    return lexer->lookahead;
+}
+
 // What the next thing is, and for `-` whether there's a blank after it.
 static enum Token look(TSLexer *lexer, char word[12], bool *is_loose) {
     int32_t c = lexer->lookahead;
@@ -125,6 +138,21 @@ static enum Token look(TSLexer *lexer, char word[12], bool *is_loose) {
     }
 }
 
+static bool is_hex(int32_t c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+// Whether an escape is whole, after its backslash. Those that aren't yet count as text.
+static bool is_escape(TSLexer *lexer) {
+    int32_t c = lexer->lookahead;
+    if (c == 'u' || c == 'U') {
+        for (int left = c == 'u' ? 4 : 8; left > 0; left--) {
+            lexer->advance(lexer, false);
+            if (!is_hex(lexer->lookahead)) return false;
+        }
+        return true;
+    }
+    return c == 'n' || c == 't' || c == 'r' || c == '0' || c == '\\' || c == '"' || c == '\'';
+}
+
 // The text up to a closing quote, an escape or a hole.
 static bool scan_text(TSLexer *lexer, enum Token kind) {
     bool is_long = kind == LONG_PLAIN || kind == LONG_PIECE;
@@ -134,8 +162,12 @@ static bool scan_text(TSLexer *lexer, enum Token kind) {
     while (!lexer->eof(lexer)) {
         int32_t c = lexer->lookahead;
         if (has_holes && (c == '{' || c == '}')) break;
-        if (!is_long && (c == '"' || c == '\\' || c == '\n')) break;
-        if (c == '"') {
+        if (!is_long && (c == '"' || c == '\n')) break;
+        if (c == '\\' && !is_long) {
+            lexer->mark_end(lexer);
+            lexer->advance(lexer, false);
+            if (is_escape(lexer)) return is_some;
+        } else if (c == '"') {
             // One or two of them are text.
             lexer->mark_end(lexer);
             unsigned n = 0;
@@ -274,8 +306,7 @@ bool tree_sitter_goblish_external_scanner_scan(void *payload, TSLexer *lexer, co
     if (valid[ITEM] && token != COMMA && token != SQUARE_R && token != BRACE_R) {
         if (valid[FREE]) {
             // `{ r with x = 1 }` has something free first, and `{ x = 1 }` doesn't.
-            while (is_blank(lexer->lookahead)) lexer->advance(lexer, false);
-            bool is_field = word[0] && lexer->lookahead == '=';
+            bool is_field = word[0] && skip_to(lexer) == '=';
             if (!is_field) {
                 lexer->result_symbol = FREE;
                 return push(s, A_FREE, -1);

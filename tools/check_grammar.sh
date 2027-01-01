@@ -15,5 +15,6 @@ find ../../examples -name .blood -prune -o -name '*.goblish' -print > "$tmp/scri
 tree-sitter parse -q --paths "$tmp/scripts" > "$tmp/trees" 2>&1 || { cat "$tmp/trees" >&2; exit 1; }
 # Zed gets the grammar from GitHub, as of this commit.
 rev=$(sed -n 's/^rev = "\(.*\)"/\1/p' ../zed/extension.toml)
-git diff --quiet "$rev" -- grammar.js src || echo "note: editors/zed/extension.toml has an older grammar than this; once this is on GitHub, set its rev"
+# A clone without all history may not have it.
+! git cat-file -e "$rev^{commit}" 2> /dev/null || git diff --quiet "$rev" -- grammar.js src/scanner.c src/grammar.json || echo "note: editors/zed/extension.toml has an older grammar than this; once this is on GitHub, set its rev"
 echo "ok: the grammar takes $(wc -l < "$tmp/scripts" | tr -d ' ') scripts"

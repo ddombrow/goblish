@@ -26,9 +26,9 @@
 
 (function_binding name: (identifier) @function)
 (call function: (identifier) @function)
-(call function: (qualified name: (identifier) @function))
+(call function: (qualified name: (member) @function))
 (binary operator: "|>" right: (identifier) @function)
-(binary operator: "|>" right: (qualified name: (identifier) @function))
+(binary operator: "|>" right: (qualified name: (member) @function))
 (parameters (identifier) @variable.parameter)
 (parameters (typed_pattern pattern: (identifier) @variable.parameter))
 

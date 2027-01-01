@@ -69,8 +69,7 @@ let d = (-1, (-))
         (negation
           (field_access
             (identifier)
-            (field_name
-              (identifier)))))))
+            (field_name))))))
   (let
     (value_binding
       (identifier)
@@ -100,24 +99,21 @@ let a = List.map Ui.Dot r.x.y (f x).z
       (call
         (qualified
           (module)
-          (identifier))
+          (member))
         (qualified
           (module)
           (constructor))
         (field_access
           (field_access
             (identifier)
-            (field_name
-              (identifier)))
-          (field_name
-            (identifier)))
+            (field_name))
+          (field_name))
         (field_access
           (parenthesized
             (call
               (identifier)
               (identifier)))
-          (field_name
-            (identifier)))))))
+          (field_name))))))
 
 ========================================
 Records and lists
@@ -136,15 +132,12 @@ let d = { x = 1 }
       (record
         (field_access
           (identifier)
-          (field_name
-            (identifier)))
+          (field_name))
         (field
-          (field_name
-            (identifier))
+          (field_name)
           (number))
         (field
-          (field_name
-            (identifier))
+          (field_name)
           (number)))))
   (let
     (value_binding
@@ -163,8 +156,7 @@ let d = { x = 1 }
       (identifier)
       (record
         (field
-          (field_name
-            (identifier))
+          (field_name)
           (number))))))
 
 ========================================
@@ -244,8 +236,7 @@ let e = 'a' + '\n' + '\u00e9'
         (hole
           (field_access
             (identifier)
-            (field_name
-              (identifier))))
+            (field_name)))
         (string_content))))
   (let
     (value_binding

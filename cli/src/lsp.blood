@@ -416,7 +416,19 @@ priv fn Server.rename(mut s: Server, p: Place, params: std.json.Value) -> Result
     .Ok("{\"changes\":{${std.text.join(out, ",")}}}")
 }
 
-priv fn is_function(ty: str) -> bool { ty.contains(" -> ") || ty.contains(" => ") }
+/// Whether the type's own arrow is there, and not only one in its parts, as in `List<Int -> Int>`.
+pub fn is_function(ty: str) -> bool {
+    let depth: i64 = 0
+    let last: u8 = ' '
+    for c in std.bytes.of_str(ty) {
+        let is_arrow = c == '>' && (last == '-' || last == '=')
+        if is_arrow && depth == 0 { return true }
+        if c == '(' || c == '<' || c == '{' || c == '[' { depth += 1 }
+        if !is_arrow && (c == ')' || c == '>' || c == '}' || c == ']') { depth -= 1 }
+        last = c
+    }
+    false
+}
 
 priv fn Server.complete(mut s: Server, p: Place) -> str {
     let out: Vec<str> = []

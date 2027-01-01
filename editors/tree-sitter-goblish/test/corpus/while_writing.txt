@@ -75,10 +75,67 @@ let a = { r with x = (1
       (record
         (identifier)
         (field
-          (field_name
-            (identifier))
+          (field_name)
           (parenthesized
             (number)))))))
+
+========================================
+An escape that isn't whole
+========================================
+let a = "hello\
+let b = "x\u00
+let c = $"\q{1} \n\
+let d = 2
+
+---
+
+(source_file
+  (let
+    (value_binding
+      (identifier)
+      (string
+        (string_content))))
+  (let
+    (value_binding
+      (identifier)
+      (string
+        (string_content))))
+  (let
+    (value_binding
+      (identifier)
+      (text
+        (string_content)
+        (hole
+          (number))
+        (string_content)
+        (escape_sequence)
+        (string_content))))
+  (let
+    (value_binding
+      (identifier)
+      (number))))
+
+========================================
+A record without fields
+========================================
+type R = {}
+let a = { x // why
+          = 1 }
+
+---
+
+(source_file
+  (type_definition
+    (type_name)
+    (record_type))
+  (let
+    (value_binding
+      (identifier)
+      (record
+        (field
+          (field_name)
+          (comment)
+          (number))))))
 
 ========================================
 What makes no sense

@@ -21,17 +21,14 @@ git fetch -q --tags origin
 [ -n "$(tools/notes.sh "$version")" ] || stop "CHANGELOG.md says nothing about $version"
 
 # Nothing here had changes, so this only takes back what's done below.
-trap 'git checkout -q -- lang/package.blood tasks/package.blood loop/package.blood' EXIT
-for p in lang tasks loop; do
-    sed "s/^    version: \".*\"/    version: \"$version\"/" "$p/package.blood" > "$p/package.blood.new"
-    mv "$p/package.blood.new" "$p/package.blood"
-done
+trap 'git checkout -q -- lang tasks loop editors' EXIT
+files=$(tools/set_version.sh "$version")
 tools/check_version.sh "$version"
 tools/check.sh
 tools/check_pin.sh
 [ "$dry" != --dry ] || { git diff --stat; echo "$tag would be next"; exit; }
 
-git add CHANGELOG.md lang/package.blood tasks/package.blood loop/package.blood
+git add CHANGELOG.md $files
 git diff --cached --quiet || git commit -qm "Goblish $version"
 trap - EXIT
 git tag -a "$tag" -m "Goblish $version"

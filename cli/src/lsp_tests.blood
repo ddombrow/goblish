@@ -71,6 +71,11 @@ test "files and their addresses" {
     assert path_of("untitled:x") == .None && path_of("file:///a%zz") == .Some("/a%zz") && path_of("file:///%ff") == .None
 }
 
+test "which types are functions" {
+    for ty in ["Int -> Int", "Str => Unit", "(Int -> Int) -> Int", "List<Int -> Int> -> Int", "{ f : Int -> Int } -> Int"] { assert is_function(ty) }
+    for ty in ["Int", "List<Int -> Int>", "Option<Str => Unit>", "(Int -> Int, Int)", "{ f : Int -> Int }"] { assert !is_function(ty) }
+}
+
 test "how a session starts and ends" {
     provide { std.sys.MemFs } {
         let s = Server {}

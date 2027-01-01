@@ -9,7 +9,7 @@ It isn't in the shop. To install it from here, with Node:
 ```sh
 npm ci --ignore-scripts
 npx @vscode/vsce package
-code --install-extension goblish-0.5.0.vsix
+code --install-extension goblish-*.vsix
 ```
 
 To only try it: `npm ci --ignore-scripts`, and then `code --extensionDevelopmentPath="$PWD" ../../examples`.

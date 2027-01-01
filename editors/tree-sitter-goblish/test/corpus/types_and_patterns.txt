@@ -17,13 +17,11 @@ type C = {
     (type_name)
     (record_type
       (field_declaration
-        (field_name
-          (identifier))
+        (field_name)
         (named_type
           (type_name)))
       (field_declaration
-        (field_name
-          (identifier))
+        (field_name)
         (named_type
           (type_name)
           (type_arguments
@@ -60,13 +58,11 @@ type C = {
     (type_name)
     (record_type
       (field_declaration
-        (field_name
-          (identifier))
+        (field_name)
         (named_type
           (type_name)))
       (field_declaration
-        (field_name
-          (identifier))
+        (field_name)
         (named_type
           (type_name))))))
 
@@ -86,11 +82,9 @@ let f () -1 (Some x) Ui.Dot = match a with Ui.Some (x: Int) :: _ -> 1
         (identifier)
         (record_pattern
           (field_pattern
-            (field_name
-              (identifier)))
+            (field_name))
           (field_pattern
-            (field_name
-              (identifier))
+            (field_name)
             (list_pattern
               (number)
               (wildcard)))))

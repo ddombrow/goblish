@@ -226,7 +226,7 @@ let g = fun x y -> x
       (call
         (qualified
           (module)
-          (identifier))
+          (member))
         (parenthesized
           (function
             (arm
@@ -284,12 +284,10 @@ let g = h (fun x ->
             (identifier)))
         (record
           (field
-            (field_name
-              (identifier))
+            (field_name)
             (number))
           (field
-            (field_name
-              (identifier))
+            (field_name)
             (block
               (number)))))))
   (let

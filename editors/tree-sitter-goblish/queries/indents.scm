@@ -2,6 +2,8 @@
 [
   (function_binding)
   (value_binding)
+  (assignment)
+  (type_definition)
   (lambda)
   (arm)
   (if)

@@ -77,8 +77,8 @@ module.exports = grammar({
       field('body', must($, choice($.record_type, $.union_type))),
     ),
     type_parameters: $ => seq('<', $.type_variable, repeat(seq(',', $.type_variable)), must($, '>')),
-    record_type: $ => seq('{', repeat1(seq($.field_declaration, optional(','))), must($, '}')),
-    field_declaration: $ => seq(field('name', $.field_name), must($, ':'), field('type', $.type)),
+    record_type: $ => seq('{', repeat(seq($.field_declaration, optional(','))), must($, '}')),
+    field_declaration: $ => seq(field('name', alias($.identifier, $.field_name)), must($, ':'), field('type', $.type)),
     union_type: $ => seq(optional('|'), $.case, repeat(seq('|', $.case))),
     case: $ => seq(field('name', $.constructor), optional(seq('of', field('type', $.type)))),
 
@@ -133,8 +133,8 @@ module.exports = grammar({
     ),
     _literal: $ => choice($.number, $.character, $.string, $.boolean),
 
-    field_access: $ => prec(PREC.field, seq(field('value', $._operand), token.immediate('.'), field('field', $.field_name))),
-    qualified: $ => seq(field('module', $.module), token.immediate('.'), field('name', choice($.identifier, $.constructor))),
+    field_access: $ => prec(PREC.field, seq(field('value', $._operand), token.immediate('.'), field('field', alias($.identifier, $.field_name)))),
+    qualified: $ => seq(field('module', $.module), token.immediate('.'), field('name', choice(alias($.identifier, $.member), $.constructor))),
 
     call: $ => prec(PREC.call, seq(field('function', $._operand), repeat1(field('argument', choice($._operand, alias($.negative, $.negation)))))),
     /// `f -x`, and not `f - x`.
@@ -188,7 +188,7 @@ module.exports = grammar({
     list: $ => seq('[', items($, $.expression), must($, ']')),
     range: $ => seq('[', $._item, field('from', $.expression), '..', field('to', $.expression), $._item_end, must($, ']')),
     record: $ => seq('{', optional(seq(free($, field('base', $._operand)), 'with')), items($, $.field), must($, '}')),
-    field: $ => seq(field('name', $.field_name), must($, '='), field('value', $._body)),
+    field: $ => seq(field('name', alias($.identifier, $.field_name)), must($, '='), field('value', $._body)),
 
     // Patterns
 
@@ -210,7 +210,7 @@ module.exports = grammar({
     typed_pattern: $ => seq('(', field('pattern', $.pattern), ':', field('type', $.type), must($, ')')),
     list_pattern: $ => seq('[', items($, $.pattern), must($, ']')),
     record_pattern: $ => seq('{', items($, $.field_pattern), must($, '}')),
-    field_pattern: $ => seq(field('name', $.field_name), optional(seq('=', field('pattern', $.pattern)))),
+    field_pattern: $ => seq(field('name', alias($.identifier, $.field_name)), optional(seq('=', field('pattern', $.pattern)))),
 
     // Text
 
@@ -238,7 +238,6 @@ module.exports = grammar({
     character: _ => token(/'([ -&(-\[\]-~]|\\([ntr0\\"']|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))'/),
     boolean: _ => choice('true', 'false'),
     identifier: _ => /[a-z_][a-zA-Z0-9_]*/,
-    field_name: $ => $.identifier,
     _upper: _ => /[A-Z][a-zA-Z0-9_]*/,
     constructor: $ => $._upper,
     /// What's before a `.` is always one.
